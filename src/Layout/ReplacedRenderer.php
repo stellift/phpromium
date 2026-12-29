@@ -26,7 +26,7 @@ final class ReplacedRenderer
     private const DARK_TICK_COLOR = [153, 200, 255, 1.0];
     private const TICK_INSET = 3;
     private const TICK_SIZE = 7;
-    private const PLACEHOLDER_OPACITY = 0.62;
+    private const PLACEHOLDER_COLOR = [117, 117, 117, 1.0];
     private const MISSING_IMAGE_COLOR = [236, 236, 236, 1.0];
     private const MISSING_IMAGE_MIN_SIZE = 8;
     private const NEGLIGIBLE_OVERFLOW = 0.5;
@@ -113,8 +113,7 @@ final class ReplacedRenderer
         $value = self::maskedText($node);
         $isEmpty = $value === '';
         $text = $isEmpty ? $node->attribute('placeholder') ?? '' : $value;
-        $color = TextStyle::color($node->style);
-        $color[3] *= $isEmpty ? self::PLACEHOLDER_OPACITY : 1;
+        $color = $isEmpty ? self::placeholderColor($node) : TextStyle::color($node->style);
         $font = Font::pick($node->style);
         $size = $node->style['font-size'];
         $isMultiline = $node->tag === 'textarea';
@@ -144,6 +143,18 @@ final class ReplacedRenderer
             $caretX = max($box->contentX, $edge - ($after === '' ? 0 : $font->width($after, $size)));
             $this->display->add(new RectangleItem($caretX, $baseline - $size * 0.85, 1, $size * 1.1, TextStyle::caretColor($node->style), $node));
         }
+    }
+
+    /** @return array{int,int,int,float} */
+    private static function placeholderColor(Node $node): array
+    {
+        if ($node->placeholderStyle === null) {
+            return self::PLACEHOLDER_COLOR;
+        }
+        $color = TextStyle::color($node->placeholderStyle);
+        $color[3] *= (float) ($node->placeholderStyle['opacity'] ?? 1);
+
+        return $color;
     }
 
     private static function maskedText(Node $node): string

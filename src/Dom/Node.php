@@ -30,6 +30,8 @@ final class Node
     /** @var array<string,mixed> */
     public array $style = [];
     public ?CustomProperties $customProperties = null;
+    /** @var ?array<string,mixed> */
+    public ?array $placeholderStyle = null;
     public ?Node $before = null;
     public ?Node $after = null;
     public ?Node $shadowRoot = null;

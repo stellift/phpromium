@@ -10,6 +10,7 @@ use Phpromium\Dom\Node;
 final class TreeStyler
 {
     private const PSEUDO_ELEMENTS = ['before', 'after'];
+    private const PLACEHOLDER = 'placeholder';
 
     /** @var array<int,SchemeDependent> by the object id of the node */
     public private(set) array $schemeDependents = [];
@@ -47,9 +48,13 @@ final class TreeStyler
         }
         $node->style = $record->style;
         $node->customProperties = $record->customProperties;
-        $node->before = $node->after = null;
+        $node->before = $node->after = $node->placeholderStyle = null;
         if ($record->style['display'] === 'none') {
             return;
+        }
+        if (isset($node->attributes['placeholder']) && $candidates->rulesFor(self::PLACEHOLDER) !== []) {
+            $selection = $this->selectAuthorRules($node, $path, $candidates, self::PLACEHOLDER);
+            $node->placeholderStyle = $selection->rules === [] ? null : $this->computer->compute($record, [], null, $selection->rules, null)->style;
         }
         $this->counters->update($record->style, $depth);
         [$before, $after] = $this->resolvePseudoElements($node, $record, $path, $defaults, $candidates);
