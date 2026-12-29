@@ -50,6 +50,26 @@ final class LineBuilder
         return $height;
     }
 
+    /** @param list<InlineItem> $items */
+    public function buildEmpty(array $items, float $left, float $top, float $free): void
+    {
+        $start = count($this->container->children);
+        $this->build($items, $left, $top, $free, true);
+        self::flatten(array_slice($this->container->children, $start), $top);
+    }
+
+    /** @param list<Fragment> $fragments */
+    private static function flatten(array $fragments, float $top): void
+    {
+        foreach ($fragments as $fragment) {
+            if ($fragment instanceof BoxFragment && $fragment->box->isInline) {
+                $fragment->y = $top;
+                $fragment->height = 0.0;
+                self::flatten($fragment->children, 0.0);
+            }
+        }
+    }
+
     /** @param list<Fragment> $children */
     private function attach(array $children, float $top, float $height): void
     {
@@ -130,7 +150,7 @@ final class LineBuilder
             $width += $this->spaceExpansion;
         }
         if ($item->text !== '') {
-            if ($state->lastText?->box === $item->box && $this->spaceExpansion === 0.0) {
+            if ($state->lastText?->box === $item->box && $this->spaceExpansion === 0.0 && $state->metrics->wordSpacing === 0.0) {
                 $state->lastText->text .= $item->text;
                 $state->lastText->width += $width;
             } else {

@@ -6,7 +6,7 @@ namespace Phpromium\Layout\Inline;
 
 final class LineBreaker
 {
-    private const TOLERANCE = 0.5;
+    public const TOLERANCE = 0.02;
 
     /** @var list<InlineItem> */
     public private(set) array $line = [];
@@ -20,6 +20,7 @@ final class LineBreaker
     private array $segment = [];
     private float $segmentWidth = 0.0;
     private ?InlineItem $segmentContent = null;
+    private ?int $trailingSpace = null;
 
     public function hasSegment(): bool
     {
@@ -47,6 +48,16 @@ final class LineBreaker
         $this->segmentWidth += $item->width;
         if ($item->kind !== InlineKind::Open && $item->kind !== InlineKind::Absolute) {
             $this->segmentContent ??= $item;
+            $this->trailingSpace = null;
+        }
+    }
+
+    public function addUnbreakableSpace(InlineItem $item): void
+    {
+        if ($this->trailingSpace === null) {
+            $this->trailingSpace = count($this->segment);
+            $this->segment[] = $item;
+            $this->segmentWidth += $item->width;
         }
     }
 
@@ -54,6 +65,7 @@ final class LineBreaker
     {
         $isPreserved = $item->kind === InlineKind::PreservedSpace;
         if (!$isPreserved && ($this->space !== null || !$this->hasContent)) {
+            $this->space = $this->space !== null && $item->wraps ? $item : $this->space;
             return;
         }
         $this->space = $item;
@@ -79,7 +91,7 @@ final class LineBreaker
 
     public function canBreakBeforeSegment(): bool
     {
-        return $this->hasContent && ($this->space ?? $this->segmentContent)->wraps;
+        return $this->hasContent && ($this->space?->wraps ?? ($this->segmentContent->wraps || $this->segmentContent->breaksBefore));
     }
 
     public function overflows(float $available): bool
@@ -89,11 +101,29 @@ final class LineBreaker
 
     public function commitSegment(): void
     {
+        $trailing = $this->trailingSpace === null ? [] : array_splice($this->segment, $this->trailingSpace);
         array_push($this->line, ...$this->pending, ...$this->segment);
         $this->width += $this->pendingWidth + $this->segmentWidth;
         $this->hasContent = $this->hasContent || $this->segmentContent !== null;
         $this->resetPending();
         $this->resetSegment();
+        if ($trailing !== []) {
+            $this->pending = $trailing;
+            $this->pendingWidth = array_sum(array_column($trailing, 'width'));
+            $this->width -= $this->pendingWidth;
+            $this->space = $trailing[0];
+        }
+    }
+
+    /** @return list<InlineItem> */
+    public function takeTrailingOpenings(): array
+    {
+        $start = count($this->segment);
+        while ($this->segment[$start - 1]->kind === InlineKind::Open) {
+            $this->segmentWidth -= $this->segment[--$start]->width;
+        }
+
+        return array_splice($this->segment, $start);
     }
 
     /** @return list<InlineItem> */
@@ -135,5 +165,6 @@ final class LineBreaker
         $this->segment = [];
         $this->segmentWidth = 0.0;
         $this->segmentContent = null;
+        $this->trailingSpace = null;
     }
 }

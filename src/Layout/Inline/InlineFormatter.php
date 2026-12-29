@@ -39,11 +39,12 @@ final class InlineFormatter extends Formatter
             return $this->y;
         }
         if ($this->breaker->hasContent) {
+            $this->breaker->endLine();
             $this->breaker->commitSegment();
             $this->finishLine(isLast: true, hasMore: false);
         } elseif ($this->breaker->line !== [] || $this->breaker->hasUncommittedItems()) {
             $this->breaker->commitSegment();
-            $this->builder->build($this->breaker->line, $this->left, $this->top + $this->y, $this->available(), true);
+            $this->builder->buildEmpty($this->breaker->line, $this->left, $this->top + $this->y, $this->available());
         }
 
         return $this->y;
@@ -53,12 +54,21 @@ final class InlineFormatter extends Formatter
     {
         switch ($item->kind) {
             case InlineKind::Word:
-                if ($item->breaksBefore) {
+                if ($item->breaksBefore && $this->breaker->hasSegment()) {
+                    $openings = $this->breaker->takeTrailingOpenings();
                     $this->flushSegment();
+                    array_map($this->breaker->add(...), $openings);
                 }
                 $this->breaker->add($item);
                 break;
             case InlineKind::Space:
+                if (!$item->wraps && $this->breaker->hasSegment()) {
+                    $this->breaker->addUnbreakableSpace($item);
+                    break;
+                }
+                $this->flushSegment();
+                $this->breaker->addSpace($item);
+                break;
             case InlineKind::PreservedSpace:
                 $this->flushSegment();
                 $this->breaker->addSpace($item);
@@ -71,9 +81,13 @@ final class InlineFormatter extends Formatter
                 $this->breaker->addClose($item);
                 break;
             case InlineKind::Atomic:
-                $this->flushSegment();
+                if ($item->wraps) {
+                    $this->flushSegment();
+                }
                 $this->breaker->add($this->layoutAtomic($item));
-                $this->flushSegment();
+                if ($item->wraps) {
+                    $this->flushSegment();
+                }
                 break;
             case InlineKind::LineBreak:
                 $this->forceBreak($item);
@@ -135,7 +149,7 @@ final class InlineFormatter extends Formatter
     private function moveBelowFloats(float $width): void
     {
         $floats = $this->context->floats;
-        while ($width > $this->available() + 0.5 && ($next = $floats->nextBottom($this->pageY())) !== null) {
+        while ($width > $this->available() + LineBreaker::TOLERANCE && ($next = $floats->nextBottom($this->pageY())) !== null) {
             $this->y = $next - $this->context->originY - $this->top;
             $this->updateRange();
         }
@@ -191,7 +205,7 @@ final class InlineFormatter extends Formatter
         $clamp = $this->context->lineClamp;
         $items = $this->breaker->line;
         $width = $this->breaker->width;
-        if ($items !== [] && (($hasMore && $clamp?->isLastLine()) || ($width > $this->available() + 0.5 && $this->showsEllipsis()))) {
+        if ($items !== [] && (($hasMore && $clamp?->isLastLine()) || ($width > $this->available() + LineBreaker::TOLERANCE && $this->showsEllipsis()))) {
             $fallback = new InlineItem(InlineKind::Word, $this->box);
             $items = Ellipsis::apply($items, $this->available(), $fallback);
             $width = array_sum(array_column($items, 'width'));
@@ -216,6 +230,7 @@ final class InlineFormatter extends Formatter
         if ($this->context->lineClamp?->isExhausted()) {
             return;
         }
+        $this->breaker->endLine();
         $this->breaker->commitSegment();
         $this->finishLine(isLast: true, hasMore: true);
         $cleared = $this->context->floats->clear($item->box, $this->pageY());

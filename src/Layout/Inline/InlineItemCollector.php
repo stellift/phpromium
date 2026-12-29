@@ -16,6 +16,8 @@ final class InlineItemCollector
 
     /** @var list<InlineItem> */
     private array $items = [];
+    private string $lastWord = '';
+    private bool $canBreakAfterWord = false;
 
     private function __construct(private readonly BoxTree $tree) {}
 
@@ -35,13 +37,16 @@ final class InlineItemCollector
     private function addBoxes(array $boxes, Box $parent): void
     {
         foreach ($boxes as $box) {
+            if (!$box->isText && !$box->isInline) {
+                $this->lastWord = '';
+            }
             match (true) {
                 $box->isText => $this->addText($box, $parent),
                 $box->node->tag === 'br' => $this->items[] = new InlineItem(InlineKind::LineBreak, $box),
                 $box->node->tag === 'wbr' => $this->items[] = new InlineItem(InlineKind::Word, $box, breaksBefore: true),
                 $box->isAbsolute => $this->items[] = new InlineItem(InlineKind::Absolute, $box),
                 $box->isFloating => $this->items[] = new InlineItem(InlineKind::Floating, $box),
-                $box->isInline => $this->addInlineBox($box),
+                $box->isInline => $this->addInlineBox($box, $parent),
                 default => $this->items[] = new InlineItem(InlineKind::Atomic, $box, wraps: self::wraps($parent)),
             };
         }
@@ -52,12 +57,13 @@ final class InlineItemCollector
         return !in_array($box->style['white-space'], ['nowrap', 'pre'], true) && !str_contains($box->style['text-wrap'] ?? '', 'nowrap');
     }
 
-    private function addInlineBox(Box $box): void
+    private function addInlineBox(Box $box, Box $parent): void
     {
         $edges = $box->edges(0);
         $this->items[] = new InlineItem(InlineKind::Open, $box, $box->margin('left', 0) + $edges->left);
         $this->addBoxes($this->tree->children($box), $box);
         $this->items[] = new InlineItem(InlineKind::Close, $box, $box->margin('right', 0) + $edges->right);
+        $this->canBreakAfterWord = $this->canBreakAfterWord || self::wraps($parent);
     }
 
     private function addText(Box $box, Box $parent): void
@@ -74,6 +80,7 @@ final class InlineItemCollector
         foreach (explode("\n", str_replace("\r", '', $text)) as $index => $line) {
             if ($index > 0) {
                 $this->items[] = new InlineItem(InlineKind::LineBreak, $box);
+                $this->lastWord = '';
             }
             if ($isPreserved) {
                 $this->addPreservedLine($box, str_replace("\t", self::TAB, $line), $wraps, $breaksAnywhere);
@@ -95,6 +102,7 @@ final class InlineItemCollector
         foreach (preg_split('/( +)/', $line, -1, self::SPLIT_FLAGS) as $part) {
             if ($part[0] === ' ') {
                 $this->items[] = new InlineItem(InlineKind::PreservedSpace, $box, $metrics->width($part), $part);
+                $this->lastWord = '';
             } else {
                 $this->addWord($box, $metrics, $part, true, $breaksAnywhere);
             }
@@ -104,24 +112,29 @@ final class InlineItemCollector
     private function addCollapsedText(Box $box, string $text, bool $wraps, bool $breaksAnywhere): void
     {
         $metrics = InlineMetrics::of($box);
+        $isSplittable = $wraps && ($breaksAnywhere || WordSplitter::hasBreaks($text));
         $space = new InlineItem(InlineKind::Space, $box, $metrics->width(' '), ' ', $wraps);
         foreach (preg_split('/([ \t\r\n\f]+)/', $text, -1, self::SPLIT_FLAGS) as $part) {
             if (strspn($part, self::WHITESPACE) > 0) {
                 $this->items[] = $space;
+                $this->lastWord = '';
             } else {
-                $this->addWord($box, $metrics, $part, $wraps, $breaksAnywhere);
+                $this->addWord($box, $metrics, $part, $wraps, $breaksAnywhere, $isSplittable);
             }
         }
     }
 
-    private function addWord(Box $box, InlineMetrics $metrics, string $word, bool $wraps, bool $breaksAnywhere): void
+    private function addWord(Box $box, InlineMetrics $metrics, string $word, bool $wraps, bool $breaksAnywhere, bool $isSplittable = true): void
     {
-        if (!$wraps) {
-            $this->items[] = new InlineItem(InlineKind::Word, $box, $metrics->width($word), $word, false);
+        $breaksBefore = $this->lastWord !== '' && $this->canBreakAfterWord && WordSplitter::breaksBetween($this->lastWord, $word);
+        $this->lastWord = $word;
+        $this->canBreakAfterWord = $wraps;
+        if (!$wraps || !$isSplittable) {
+            $this->items[] = new InlineItem(InlineKind::Word, $box, $metrics->width($word), $word, $wraps, $breaksBefore);
             return;
         }
         foreach (WordSplitter::split($word, $breaksAnywhere) as $index => $part) {
-            $this->items[] = new InlineItem(InlineKind::Word, $box, $metrics->width($part), $part, true, $index > 0);
+            $this->items[] = new InlineItem(InlineKind::Word, $box, $metrics->width($part), $part, true, $index > 0 || $breaksBefore);
         }
     }
 }
