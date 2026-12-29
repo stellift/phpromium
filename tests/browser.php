@@ -183,6 +183,7 @@ foreach ([
     'style' => static fn() => $part('text')->setAttribute('class', 'wide'),
     'text' => static fn() => $part('text')->children[0]->text = 'other',
     'child' => static fn() => $part('text')->append(Phpromium\Dom\Node::text('more')),
+    'parent' => static fn() => $part('text')->parent->insertBefore($part('text')->children[count($part('text')->children) - 1], $part('text')->sibling(1)),
     'value' => static fn() => $part('field')->setAttribute('value', 'two'),
     'focus' => static fn() => $page->focus($part('field')),
     'caret' => static fn() => Phpromium\Dom\TextCaret::place($part('field'), 0, 1),
@@ -242,6 +243,51 @@ foreach ([
 }
 Phpromium\Css\InteractionState::hover(null);
 $page->focus(null);
+$page = new Phpromium\Browser\Page(new Phpromium\Net\HttpClient(), 'https://example.com/', <<<'HTML'
+    <!DOCTYPE html><style>
+    .flex { display: flex; gap: 4px } .grid { display: grid; grid-template-columns: auto 1fr } .left { float: left; width: 80px } .right { float: right; margin: 9px }
+    .pin { position: absolute; right: 3px; bottom: 2px } .near { position: relative; min-height: 30px } .columns { column-count: 2 } .big { font-size: 24px } .gap { margin: 17px 0 }
+    .none { display: none } .inline { display: inline-block } .inside { list-style-position: inside } .tall { height: 50% } .clear { clear: both } .fixed { position: fixed; top: 5px }
+    table { border-collapse: collapse } td { border: 2px solid; padding: 3px }
+    </style>
+    <div class=near><p class=gap>alpha beta gamma</p><div class=left>float</div><p class=gap>delta <b>epsilon</b> zeta</p><div class=pin>pinned</div></div>
+    <div class=flex><div>one</div><div class=near>two<span class=pin>x</span></div><div>three four five</div></div>
+    <div class=grid><div>cell</div><div><p>wide cell</p></div><div class=right>r</div><div>last</div></div>
+    <ol><li>first</li><li class=inside>second</li><li><p>third</p></li></ol>
+    <table><tr><td>a</td><td>b c</td></tr><tr><td colspan=2><div>d</div></td></tr></table>
+    <div class=columns><p>column text that is long enough to break into lines</p><p>more text here</p><div>end</div></div>
+    <div style="height:90px"><div class=tall><i>half</i></div></div>
+    HTML, 1000, false);
+$describeItem = static function (object $item): array {
+    $values = [$item::class];
+    foreach (get_object_vars($item) as $name => $value) {
+        $values[$name] = $value instanceof Phpromium\Dom\Node ? (in_array($value, $value->parent->children ?? [], true) ? spl_object_id($value) : $value->tag . $value->text) : (is_scalar($value) || $value === null ? $value : null);
+    }
+
+    return $values;
+};
+$classes = ['', 'flex', 'grid', 'left', 'right', 'pin', 'near', 'columns', 'big', 'gap', 'none', 'inline', 'inside', 'tall', 'clear', 'fixed'];
+$random = new Random\Randomizer(new Random\Engine\Mt19937(7));
+$mismatches = $keptCount = 0;
+for ($round = 0; $round < 400; $round++) {
+    $elements = array_values(array_filter($page->document->findDescendant(static fn($node) => $node->tag === 'body')->descendants(), static fn($node) => $node->isElement() && $node->tag !== 'body'));
+    $target = $elements[$random->getInt(0, count($elements) - 1)];
+    $other = $elements[$random->getInt(0, count($elements) - 1)];
+    match ($random->getInt(0, 5)) {
+        0, 1 => $target->setAttribute('class', $classes[$random->getInt(0, count($classes) - 1)]),
+        2 => $target->append(Phpromium\Dom\Node::text(' word' . $round)),
+        3 => $target->append(new Phpromium\Dom\Node(['div', 'p', 'span', 'li', 'td'][$random->getInt(0, 4)]))->append(Phpromium\Dom\Node::text("new $round")),
+        4 => $target->contains($other) || $other->contains($target) ? null : $target->append($other),
+        5 => count($elements) > 40 && count($target->descendants()) < 20 ? $target->detach() : null,
+    };
+    $page->refresh();
+    $fresh = new Phpromium\Layout\LayoutEngine($page->images, 1000);
+    $fresh->run($page->root());
+    $keptCount += count(array_filter($elements, static fn($node) => $node->box !== null));
+    $mismatches += $fresh->height === $page->layout->height && array_map($describeItem, $fresh->items) === array_map($describeItem, $page->layout->items) ? 0 : 1;
+}
+$check('kept boxes give the layout of fresh ones', $mismatches === 0 && $keptCount > 0);
+$mismatches === 0 || print("mismatches: $mismatches\n");
 $press(ord('q'), 4);
 $check('ctrl+q', $read('isRunning') === false);
 exit($failures === 0 ? 0 : 1);
