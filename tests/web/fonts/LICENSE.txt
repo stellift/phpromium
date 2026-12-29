@@ -1,13 +1,20 @@
-serif.ttf, serif.woff, serif.woff2 (subset of Liberation Serif 2.1.5):
-Digitized data copyright (c) 2010 Google Corporation.
-Copyright (c) 2012 Red Hat, Inc. with Reserved Font Name Liberation.
+This file covers every font in this directory.
 
-bold.otf, bold.woff2 (subset of Montserrat Bold 9.000):
+serif.ttf, serif.woff, serif.woff2: subset of Liberation Serif 2.1.5, renamed to "Test Serif"
+because the original name is reserved.
+Digitized data copyright (c) 2010 Google Corporation
+	with Reserved Font Arimo, Tinos and Cousine.
+Copyright (c) 2012 Red Hat, Inc.
+	with Reserved Font Name Liberation.
+
+bold.otf, bold.woff2: subset of Montserrat Bold.
+Copyright 2024 The Montserrat.Git Project Authors (https://github.com/JulietaUla/Montserrat.git)
 Copyright 2011 The Montserrat Project Authors (https://github.com/JulietaUla/Montserrat)
 
-These fonts are licensed under the SIL Open Font License, Version 1.1, copied below.
+These two families are licensed under the SIL Open Font License, Version 1.1, copied below,
+also available with a FAQ at https://openfontlicense.org
 
-variable.ttf was drawn for these tests and has the license of this repository.
+variable.ttf: drawn for these tests, under the license of this repository.
 
 -----------------------------------------------------------
 SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
