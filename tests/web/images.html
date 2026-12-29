@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<style>
+body{margin:0}
+.fit{width:100px;height:100px;object-fit:cover;border-radius:10px}
+.icon{width:24px;height:24px;fill:currentcolor;color:#c00000}
+.photo{background-image:url(../images/plain.gif);height:10px}
+</style>
+<img id="sized" src="../images/baseline-420.jpg" width="106" height="74">
+<img id="missing" src="../images/does-not-exist.png" width="40" height="20">
+<img id="reserved" src="../images/other.png" width="400" height="200" style="width:200px;height:auto">
+<img id="cover" class="fit" src="../images/lossy.webp">
+<picture><source type="image/avif" srcset="never.avif"><source type="image/webp" srcset="../images/lossless-palette.webp"><img id="picture" src="never.png"></picture>
+<div class="photo"></div>
+<svg id="icon" class="icon" viewBox="0 0 24 24"><path d="M0 0h24v24H0z"></path></svg>
+<div style="height:5000px"></div>
+<img id="lazy" loading="lazy" src="../images/interlaced.gif">
+<img id="framed" src="../images/lossy.webp" style="height:60px;border:5px solid;padding:5px"><div id="masked" style="width:48px;height:48px;background:url(../images/icon.svg)"></div>
