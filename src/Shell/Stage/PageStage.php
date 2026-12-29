@@ -45,6 +45,12 @@ final class PageStage
         $this->coveredKey = '';
     }
 
+    /** @param list<string> $rows */
+    public function replace(int $top, array $rows): void
+    {
+        array_splice($this->current, $top, count($rows), $rows);
+    }
+
     public function expectChange(): void
     {
         $this->isChanging = true;

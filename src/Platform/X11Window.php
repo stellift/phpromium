@@ -24,7 +24,11 @@ final class X11Window implements Display
     private const LEAVE_WINDOW_MASK = 0x20;
     private const POINTER_MOTION_MASK = 0x40;
     private const EXPOSURE_MASK = 0x8000;
+    private const VISIBILITY_CHANGE_MASK = 0x10000;
     private const STRUCTURE_NOTIFY_MASK = 0x20000;
+    private const FOCUS_CHANGE_MASK = 0x200000;
+    private const FULLY_COVERED = 2;
+    private const FOCUS_GRABBED = 1;
     private const Z_PIXMAP = 2;
     private const CURSOR_ATTRIBUTE = 0x4000;
     private const WHITE = 0xffff;
@@ -39,6 +43,9 @@ final class X11Window implements Display
     private readonly X11Connection $connection;
     private KeyboardMap $keyboard;
     private readonly KeyComposer $composer;
+    private bool $hasFocus = true;
+    private bool $isVisible = true;
+    private bool $isMapped = true;
     /** @var list<array{string,int,int}> */
     private array $typed = [];
     /** @var ?Closure(): list<string> */
@@ -71,7 +78,7 @@ final class X11Window implements Display
 
     private function createWindow(int $parent): void
     {
-        $eventMask = self::KEY_PRESS_MASK | self::BUTTON_PRESS_MASK | self::BUTTON_RELEASE_MASK | self::LEAVE_WINDOW_MASK | self::POINTER_MOTION_MASK | self::EXPOSURE_MASK | self::STRUCTURE_NOTIFY_MASK;
+        $eventMask = self::KEY_PRESS_MASK | self::BUTTON_PRESS_MASK | self::BUTTON_RELEASE_MASK | self::LEAVE_WINDOW_MASK | self::POINTER_MOTION_MASK | self::EXPOSURE_MASK | self::VISIBILITY_CHANGE_MASK | self::STRUCTURE_NOTIFY_MASK | self::FOCUS_CHANGE_MASK;
         $geometry = pack('vvvvv', 0, 0, $this->width, $this->height, 0);
         $this->connection->request(
             X11Request::CreateWindow,
@@ -173,7 +180,23 @@ final class X11Window implements Display
         $this->connection->request(X11Request::PutImage, self::Z_PIXMAP, $target . $area . implode('', $rows));
     }
 
-    /** @return list<string|int>|null */
+    /** @return list<string|bool> */
+    private function focusEvent(string $packet): array
+    {
+        return ord($packet[8]) === self::FOCUS_GRABBED ? ['none'] : $this->attentionEvent(hasFocus: X11Event::of($packet) === X11Event::FocusIn);
+    }
+
+    /** @return list<string|bool> */
+    private function attentionEvent(?bool $hasFocus = null, ?bool $isVisible = null, ?bool $isMapped = null): array
+    {
+        $this->hasFocus = $hasFocus ?? $this->hasFocus;
+        $this->isVisible = $isVisible ?? $this->isVisible;
+        $this->isMapped = $isMapped ?? $this->isMapped;
+
+        return ['attention', $this->hasFocus && $this->isVisible && $this->isMapped];
+    }
+
+    /** @return list<string|int|bool>|null */
     public function nextEvent(float $wait): ?array
     {
         if ($this->typed !== []) {
@@ -195,6 +218,9 @@ final class X11Window implements Display
             X11Event::MotionNotify => ['move', ...self::position($packet)],
             X11Event::LeaveNotify => ['leave'],
             X11Event::Expose => ['expose'],
+            X11Event::FocusIn, X11Event::FocusOut => $this->focusEvent($packet),
+            X11Event::VisibilityNotify => $this->attentionEvent(isVisible: ord($packet[8]) !== self::FULLY_COVERED),
+            X11Event::MapNotify, X11Event::UnmapNotify => $this->attentionEvent(isMapped: X11Event::of($packet) === X11Event::MapNotify),
             X11Event::ConfigureNotify => $this->resizeEvent($packet),
             X11Event::SelectionNotify => ['paste', $this->clipboard->receive($packet)],
             X11Event::SelectionRequest => $this->shareClipboard($packet),

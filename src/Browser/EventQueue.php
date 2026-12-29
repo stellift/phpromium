@@ -9,18 +9,18 @@ use Phpromium\Platform\Display;
 
 final class EventQueue
 {
-    /** @var list<list<string|int>> */
+    /** @var list<list<string|int|bool>> */
     private array $deferred = [];
 
     public function __construct(private readonly Display $window) {}
 
-    /** @return list<string|int>|null */
+    /** @return list<string|int|bool>|null */
     public function next(float $wait): ?array
     {
         return array_shift($this->deferred) ?? $this->window->nextEvent($wait);
     }
 
-    /** @param Closure(list<string|int>): bool $handle tells whether the event was consumed */
+    /** @param Closure(list<string|int|bool>): bool $handle tells whether the event was consumed */
     public function handleArrived(Closure $handle, float $wait = 0): void
     {
         for ($event = $this->window->nextEvent($wait); $event !== null; $event = $this->window->nextEvent(0)) {

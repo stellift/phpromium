@@ -13,7 +13,12 @@ enum X11Event: int
     case ButtonRelease = 5;
     case MotionNotify = 6;
     case LeaveNotify = 8;
+    case FocusIn = 9;
+    case FocusOut = 10;
     case Expose = 12;
+    case VisibilityNotify = 15;
+    case UnmapNotify = 18;
+    case MapNotify = 19;
     case ConfigureNotify = 22;
     case SelectionRequest = 30;
     case SelectionNotify = 31;

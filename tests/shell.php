@@ -26,7 +26,9 @@ use Phpromium\Shell\Session\SettingsDatabase;
 use Phpromium\Shell\Session\ThemeChoice;
 use Phpromium\Shell\Pixels;
 use Phpromium\Shell\Start\StartSites;
+use Phpromium\Shell\Stage\LivingGround;
 use Phpromium\Shell\Stage\Reveal;
+use Phpromium\Shell\Stage\Sky;
 use Phpromium\Shell\InternalPages;
 use Phpromium\Shell\LoadingBar;
 use Phpromium\Shell\Motion\Motion;
@@ -473,6 +475,44 @@ foreach ([true, false] as $isAnimated) {
     }
     $check('slow steps still show the circle', $slow >= 8 && $display->screen->rows === $shell->compose());
     $check('the circle ends with the new theme and rests', $frames > 20 && !$shell->isRevealing);
+}
+
+foreach ([Theme::light(), Theme::dark()] as $theme) {
+    $now = 10.0;
+    $ground = new LivingGround($now);
+    $page = Sky::rows(800, 600, $theme);
+    for ($y = 200; $y < 240; $y++) {
+        $page[$y] = substr_replace($page[$y], Theme::pixels($theme->ink, 100), 1200, 400);
+    }
+    $screen = $ground->cover($page, $theme);
+    $isFirstResting = $screen === $page;
+    $step = static function () use ($ground, &$screen, &$now): array {
+        $now += LivingGround::STEP_TIME + 0.001;
+        $changed = [];
+        foreach ($ground->step($now) as $top => $rows) {
+            array_splice($screen, $top, count($rows), $rows);
+            array_push($changed, ...array_keys(array_fill($top, count($rows), true)));
+        }
+
+        return $changed;
+    };
+    $ground->follow(80, 90, $now);
+    for ($count = 0; $count < 30; $count++) {
+        $step();
+    }
+    $isNear = $screen[90] !== $page[90] && substr($screen[90], 1600) === substr($page[90], 1600) && $screen[300] === $page[300];
+    $isKept = array_all(range(200, 239), static fn(int $y) => substr($screen[$y], 1200, 400) === substr($page[$y], 1200, 400));
+    $check("the $theme->name ground starts at rest and glows only near the pointer", $isFirstResting && $isNear && $isKept);
+    $check("a repainted $theme->name page keeps the moving ground", $ground->cover($page, $theme) === $screen);
+    $ground->leave();
+    for ($count = 0; $count < 60; $count++) {
+        $step();
+    }
+    $check("the $theme->name glow cools down", array_slice($screen, 0, 280) === array_slice($page, 0, 280));
+    while ($ground->isMoving($now) && $now < 60) {
+        $step();
+    }
+    $check("the $theme->name ground comes to rest", $screen === $page && $now < 40 && $ground->timeUntilStep($now) === INF && $step() === []);
 }
 
 $shell = new Shell(1100, 760, false);

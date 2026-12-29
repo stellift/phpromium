@@ -22,6 +22,7 @@ use Phpromium\Shell\Session\SessionStore;
 use Phpromium\Shell\Sidebar\Control;
 use Phpromium\Shell\Sidebar\Hit;
 use Phpromium\Shell\Sidebar\Sidebar;
+use Phpromium\Shell\Stage\LivingGround;
 use Phpromium\Shell\Stage\PageStage;
 use Phpromium\Shell\Stage\Sky;
 use Phpromium\Shell\Start\StartSites;
@@ -55,6 +56,8 @@ final class Shell
     private readonly FaviconLoader $favicons;
     private readonly Preferences $preferences;
     private ?Command $command = null;
+    private ?LivingGround $ground = null;
+    private bool $isWatched = true;
     private bool $isResizing = false;
     /** @var array{int,int} */
     private array $pointer = [0, 0];
@@ -205,6 +208,7 @@ final class Shell
         $this->stage->expectChange();
         $this->stage->show($tab->snapshot?->rows($this->viewportWidth, $this->viewportHeight) ?: Sky::rows($this->viewportWidth, $this->viewportHeight, $this->view->theme));
         $tab->snapshot = null;
+        $this->ground = null;
         $this->view->damagePage();
     }
 
@@ -228,6 +232,8 @@ final class Shell
         if ($page->isInternal && $this->stage->isEmpty() && !$this->isBare) {
             $this->stage->show(Sky::rows($this->viewportWidth, $this->viewportHeight, $this->view->theme));
         }
+        $isLively = $page->url === PageLoader::HOME_URL && $this->motion->isEnabled && !$this->isBare;
+        $this->ground = $isLively ? $this->ground ?? new LivingGround($this->motion->now()) : null;
         $this->stage->expectChange();
         if (Address::host($page->url) !== Address::host($tab->url)) {
             $tab->favicon = null;
@@ -301,7 +307,7 @@ final class Shell
             $this->stage->changeAtOnce();
             $this->view->release();
         }
-        $this->stage->show($canvas->rows);
+        $this->stage->show($this->ground?->cover($canvas->rows, $this->view->theme) ?? $canvas->rows);
         $this->view->damagePage();
         $this->tick();
     }
@@ -314,7 +320,15 @@ final class Shell
 
     public function timeUntilFrame(): float
     {
-        return $this->motion->isMoving() || $this->loading->isRunning() ? max(0.0, $this->nextFrame - $this->motion->now()) : INF;
+        $now = $this->motion->now();
+        $wait = $this->motion->isMoving() || $this->loading->isRunning() ? max(0.0, $this->nextFrame - $now) : INF;
+
+        return $this->canMoveGround() ? min($wait, $this->ground->timeUntilStep($now)) : $wait;
+    }
+
+    private function canMoveGround(): bool
+    {
+        return $this->ground !== null && $this->isWatched && !$this->isInTransition && !$this->palette->isOpen && !$this->motion->isMoving(PageStage::DISSOLVE) && !$this->motion->isMoving(PageStage::VEIL);
     }
 
     public function tick(): void
@@ -335,6 +349,12 @@ final class Shell
             $this->loading->update();
         }
         $this->view->flush();
+        if ($this->canMoveGround()) {
+            foreach ($this->ground->step($now) as $top => $rows) {
+                $this->stage->replace($top, $rows);
+                $this->view->presentPart($top, $rows);
+            }
+        }
     }
 
     private function damageMoved(string $name): void
@@ -368,7 +388,7 @@ final class Shell
         }
     }
 
-    /** @param list<string|int> $event */
+    /** @param list<string|int|bool> $event */
     public function handle(array $event): bool
     {
         return match ($event[0]) {
@@ -378,10 +398,19 @@ final class Shell
             'release' => $this->release(),
             'move' => $this->movePointer($event[1], $event[2]),
             'leave' => $this->leavePointer(),
+            'attention' => $this->watch($event[1]),
             'paste' => $this->palette->paste($event[1]),
             'quit' => $this->order(new Command(CommandKind::Quit)),
             default => false,
         };
+    }
+
+    private function watch(bool $isWatched): bool
+    {
+        $this->isWatched = $isWatched;
+        $isWatched && $this->ground?->wake($this->motion->now());
+
+        return true;
     }
 
     private function repaint(): bool
@@ -400,6 +429,8 @@ final class Shell
 
     public function pressKey(Key $key): bool
     {
+        $this->ground?->wake($this->motion->now());
+
         return $this->pressShortcut($key) || $this->palette->type($key);
     }
 
@@ -632,7 +663,9 @@ final class Shell
             $this->sidebar->drag($y, $this->view->sidebarLayout()) && $this->view->damage($this->view->sidebarLayout()->list());
             return true;
         }
+        $page = $this->view->layout->page;
         $isInPage = $this->view->layout->isInPage($x, $y);
+        $isInPage ? $this->ground?->follow($x - $page->left, $y - $page->top, $this->motion->now()) : $this->ground?->leave();
         $hit = $isInPage ? null : $this->hitAt($x, $y);
         $this->sidebar->hover($hit);
         $this->useCursor(match (true) {
@@ -664,6 +697,7 @@ final class Shell
 
     private function leavePointer(): bool
     {
+        $this->ground?->leave();
         $this->sidebar->isHolding() || $this->isResizing || $this->sidebar->hover(null);
 
         return true;

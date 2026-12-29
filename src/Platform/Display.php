@@ -22,6 +22,6 @@ interface Display
 
     public function close(): void;
 
-    /** @return list<string|int>|null */
+    /** @return list<string|int|bool>|null */
     public function nextEvent(float $wait): ?array;
 }

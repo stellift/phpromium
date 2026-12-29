@@ -17,19 +17,21 @@ final class Corners
     /**
      * @param list<string> $rows
      * @param list<string> $behind
+     * @param int $first the position of the first row in a picture of the given height, when only a part is rounded
      * @return list<string>
      */
-    public static function round(array $rows, array $behind, int $left, int $top, int $radius): array
+    public static function round(array $rows, array $behind, int $left, int $top, int $radius, int $first = 0, ?int $height = null): array
     {
-        $height = count($rows);
+        $height ??= count($rows);
         $width = intdiv(strlen($rows[0] ?? ''), 4);
         if ($width < 2 * $radius || $height < 2 * $radius) {
             return $rows;
         }
         foreach (self::profile($radius) as $distance => [$outside, $edge]) {
             foreach ([$distance, $height - 1 - $distance] as $y) {
-                $under = $behind[$top + $y];
-                $rows[$y] = self::roundRow($rows[$y], $under, $left, $width, $outside, $edge);
+                if (isset($rows[$y - $first])) {
+                    $rows[$y - $first] = self::roundRow($rows[$y - $first], $behind[$top + $y], $left, $width, $outside, $edge);
+                }
             }
         }
 

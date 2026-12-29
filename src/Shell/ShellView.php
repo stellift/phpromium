@@ -120,6 +120,13 @@ final class ShellView
         Pixels::draw($this->surface, $this->pageRows(), $this->layout->page->left, $this->layout->page->top);
     }
 
+    /** @param list<string> $rows */
+    public function presentPart(int $top, array $rows): void
+    {
+        $page = $this->layout->page;
+        $this->display?->present(Corners::round($rows, $this->groundRows(), $page->left, $page->top, ShellLayout::CARD_RADIUS, $top, $this->layout->pageHeight()), $page->left, $page->top + $top);
+    }
+
     public function damagePanel(): void
     {
         $this->isPanelDamaged = true;
