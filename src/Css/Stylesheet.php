@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Phpromium\Css;
 
+use Closure;
 use Phpromium\Dom\Node;
 
 final class Stylesheet
@@ -27,9 +28,11 @@ final class Stylesheet
     private array $shadowRules = [];
     /** @var ?list<Sheet> */
     private ?array $sheets = null;
+    private readonly Containers $containers;
 
     public function __construct()
     {
+        $this->containers = new Containers();
         $this->replaceSheets([], [], '');
     }
 
@@ -78,7 +81,8 @@ final class Stylesheet
             $this->root = $this->computer->createRoot();
         }
         self::$userAgentRules ??= new RuleSet([SheetParser::parse(UserAgentStyles::SHEET)]);
-        $styler = new TreeStyler($this->computer, self::$userAgentRules, $this->shadowRulesOf(...), $this->baseUrl);
+        $styler = new TreeStyler($this->computer, self::$userAgentRules, $this->shadowRulesOf(...), $this->baseUrl, $this->containers);
+        $this->containers->forgetAnswers();
         Viewport::$rootFontSize = $this->rootFontSize;
         $fontSize = $styler->measureRoot($root, $this->root, $this->rules);
         if ($fontSize !== $this->rootFontSize) {
@@ -86,6 +90,12 @@ final class Stylesheet
             $this->root = $this->computer->createRoot();
         }
         $styler->apply($root, $this->root, $this->rules, $this->path);
+    }
+
+    /** @param Closure(Node): ?array{float,float} $measure */
+    public function remeasureContainers(Closure $measure): bool
+    {
+        return $this->containers->remeasure($measure);
     }
 
     private function shadowRulesOf(Node $shadowRoot): RuleSet

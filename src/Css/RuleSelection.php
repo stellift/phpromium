@@ -11,6 +11,7 @@ final class RuleSelection
     /** @var list<StyleRule> in cascade order */
     public readonly array $rules;
     public readonly string $key;
+    private readonly bool $hasContainerQueries;
     /** @var array<string,RuleSelection> */
     private array $subsets = [];
 
@@ -22,6 +23,7 @@ final class RuleSelection
     {
         $this->rules = $rules;
         $this->key = implode(',', array_map(static fn(StyleRule $rule) => $rule->block->id, $rules));
+        $this->hasContainerQueries = array_any($rules, static fn(StyleRule $rule) => $rule->block->containerQueries !== []);
     }
 
     public function match(Node $node): self
@@ -36,6 +38,27 @@ final class RuleSelection
             }
         }
 
+        return $this->without($rejected);
+    }
+
+    public function matchContainers(Containers $containers, ?Node $innermost): self
+    {
+        if (!$this->hasContainerQueries) {
+            return $this;
+        }
+        $rejected = [];
+        foreach ($this->rules as $position => $rule) {
+            if ($rule->block->containerQueries !== [] && !$containers->satisfy($innermost, $rule->block->containerQueries)) {
+                $rejected[$position] = true;
+            }
+        }
+
+        return $rejected === [] ? $this : $this->without($rejected);
+    }
+
+    /** @param array<int,true> $rejected */
+    private function without(array $rejected): self
+    {
         return $this->subsets[implode(',', array_keys($rejected))] ??= new self(array_values(array_diff_key($this->rules, $rejected)));
     }
 

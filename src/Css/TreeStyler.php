@@ -22,6 +22,7 @@ final class TreeStyler
         private readonly RuleSet $userAgentRules,
         private readonly Closure $shadowRules,
         private readonly string $baseUrl,
+        private readonly Containers $containers,
     ) {
         $this->counters = new Counters();
         $this->generated = new GeneratedContent($this->counters);
@@ -106,7 +107,7 @@ final class TreeStyler
             $selection = $path->select($host, $node, $pseudoElement)->match($node)->append($selection);
         }
 
-        return $selection;
+        return $selection->matchContainers($this->containers, $pseudoElement === '' ? $node->renderedParent() : $node);
     }
 
     /** @return array{?StyleRecord,?StyleRecord} */

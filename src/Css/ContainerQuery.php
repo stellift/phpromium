@@ -4,32 +4,41 @@ declare(strict_types=1);
 
 namespace Phpromium\Css;
 
-final class ContainerQuery
+final readonly class ContainerQuery
 {
-    /** @param array{float,float} $size */
-    public static function matches(string $query, array $size): bool
+    private const NAME = '/^\s*(?!(?:not|and|or)\b)([a-z_-][\w-]*)\s+(?=\(|not\b|style\()/i';
+
+    private function __construct(public string $name, public string $condition, public bool $needsHeight) {}
+
+    public static function parse(string $source): ?self
     {
-        return Condition::evaluate($query, static fn(string $feature, string $function) => self::testFeature($feature, $function, $size)) === true;
+        $isNamed = preg_match(self::NAME, $source, $match) === 1;
+        $condition = trim($isNamed ? substr($source, strlen($match[0])) : $source);
+        $needsHeight = preg_match('/height|block-size|aspect-ratio|orientation/i', $condition) === 1;
+        $query = new self($isNamed ? $match[1] : '', $condition, $needsHeight);
+
+        return $query->evaluate(1, 1) === null ? null : $query;
     }
 
-    /** @param array{float,float} $size */
-    private static function testFeature(string $feature, string $function, array $size): ?bool
+    public function matches(float $width, float $height): bool
     {
-        if ($function !== '') {
-            return null;
-        }
-        [$width, $height] = $size;
-        $orientation = $width > $height ? 'landscape' : 'portrait';
-        if (preg_match('/^orientation\s*:\s*(\w+)$/i', $feature, $match)) {
-            return strtolower($match[1]) === $orientation;
-        }
+        return $this->evaluate($width, $height) === true;
+    }
 
-        return (new FeatureRange([
+    private function evaluate(float $width, float $height): ?bool
+    {
+        $range = new FeatureRange([
             'width' => $width,
             'inline-size' => $width,
             'height' => $height,
             'block-size' => $height,
-            'aspect-ratio' => $height > 0 ? $width / $height : 0.0,
-        ]))->test($feature);
+            'aspect-ratio' => $width / max(1, $height),
+        ]);
+
+        return Condition::evaluate($this->condition, static fn(string $feature, string $function): ?bool => match (true) {
+            $function !== '' => null,
+            preg_match('/^orientation\s*:\s*(\w+)$/i', $feature, $match) === 1 => strtolower($match[1]) === ($width > $height ? 'landscape' : 'portrait'),
+            default => $range->test($feature),
+        });
     }
 }

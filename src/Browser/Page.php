@@ -15,6 +15,7 @@ use Phpromium\Net\Url;
 final class Page
 {
     private const POLL_INTERVAL = 0.02;
+    private const MAX_STYLE_PASSES = 3;
 
     public readonly Node $document;
     public readonly ResourceLoader $resources;
@@ -91,15 +92,12 @@ final class Page
     public function refresh(): void
     {
         $this->stylesheets->load($this->document, $this->baseUrl, $this->stylesheet);
-        $this->applyStyles();
-        $this->relayout();
-    }
-
-    private function applyStyles(): void
-    {
-        ContainerSizes::forgetAnswers();
-        $this->stylesheet->apply($this->root());
         $this->fonts->forgetPlan();
+        $passes = 0;
+        do {
+            $this->stylesheet->apply($this->root());
+            $this->relayout();
+        } while (++$passes < self::MAX_STYLE_PASSES && $this->stylesheet->remeasureContainers($this->layout->contentSize(...)));
     }
 
     public function relayout(): void

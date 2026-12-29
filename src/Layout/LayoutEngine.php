@@ -121,6 +121,15 @@ final class LayoutEngine
         return $fragment === null ? null : [$fragment->visibleWidth(), $fragment->visibleHeight()];
     }
 
+    /** @return ?array{float,float} */
+    public function contentSize(Node $element): ?array
+    {
+        $fragment = $this->index->of($element)[0] ?? null;
+        $edges = $fragment?->box->edges($fragment->width);
+
+        return $fragment === null ? null : [max(0.0, $fragment->width - $edges->horizontal), max(0.0, $fragment->height - $edges->vertical)];
+    }
+
     public function scrollTo(Node $element, float $x, float $y): bool
     {
         $fragment = $this->index->of($element)[0] ?? null;

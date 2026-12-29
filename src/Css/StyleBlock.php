@@ -13,12 +13,13 @@ final class StyleBlock
     private ?array $selectors = null;
     private ?Declarations $declarations = null;
 
+    /** @param list<ContainerQuery> $containerQueries */
     public function __construct(
         private readonly string $prelude,
         private readonly string $body,
         public readonly string $layer,
         private readonly string $baseUrl,
-        public readonly ?ContainerCondition $container = null,
+        public readonly array $containerQueries = [],
     ) {
         $this->id = self::$created++;
     }

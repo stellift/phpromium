@@ -12,6 +12,8 @@ final class SheetParser
     private const PROPERTY_BLOCK = '/^--[\w-]+\s*:/';
 
     private int $anonymousLayers = 0;
+    /** @var list<ContainerQuery> */
+    private array $containerQueries = [];
 
     private function __construct(private readonly Sheet $sheet) {}
 
@@ -54,14 +56,19 @@ final class SheetParser
         if ($name === 'layer') {
             $layer = $this->declareLayer($condition, $layer);
         }
+        $containerQuery = $name === 'container' ? ContainerQuery::parse($condition) : null;
         $isActive = match ($name) {
             'media' => MediaQuery::matches($condition),
             'supports' => SupportsQuery::matches($condition),
-            'layer', 'container' => true,
+            'container' => $containerQuery !== null,
+            'layer' => true,
             default => false,
         };
         if ($isActive) {
-            $parent === null ? $this->parseRules($body, $layer, $depth + 1, $container) : $this->parseStyleRule($parent, $body, $layer, $depth + 1, $container);
+            $outerQueries = $this->containerQueries;
+            $this->containerQueries = $containerQuery === null ? $outerQueries : [...$outerQueries, $containerQuery];
+            $parent === null ? $this->parseRules($body, $layer, $depth + 1) : $this->parseStyleRule($parent, $body, $layer, $depth + 1);
+            $this->containerQueries = $outerQueries;
         } else {
             $this->parseDescriptors($name, $condition, $body);
         }
@@ -134,7 +141,7 @@ final class SheetParser
     private function addBlock(string $prelude, string $body, string $layer): void
     {
         if ($body !== '') {
-            $this->sheet->rules->add(new StyleBlock($prelude, $body, $layer, $this->sheet->baseUrl, $container), $prelude);
+            $this->sheet->rules->add(new StyleBlock($prelude, $body, $layer, $this->sheet->baseUrl, $this->containerQueries), $prelude);
         }
     }
 }

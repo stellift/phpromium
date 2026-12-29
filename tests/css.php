@@ -209,6 +209,8 @@ foreach ([
 }
 $check('@media, @supports and nesting', $style('@media (width>1px){@supports (display:grid){.a{order:1}}}', 'order'), '1');
 $check('@container', $style('@container side (max-width:300px){.a{order:1}}@container(max-width:_max($b)){.a{order:2}}@container (min-width:300px){.a{flex-grow:3}}', 'order'), null);
+$containerPage = new Page(new HttpClient(), 'https://example.com/', '<style>.w{container-type:inline-size;padding:10px}.n{container:side / inline-size}.i{color:red}@container (min-width:400px){.i{color:blue}.i::before{content:"x"}}@container side (width < 300px){.i{order:1}}@container (height > 1px){.i{order:2}}</style><div class=w style="width:376px"><p class=i>a</p></div><div class=w style="width:500px"><p class=i>b</p></div><div class=n style="width:200px"><p class=i>c</p></div><p class=i>d</p>', 1280, false);
+$check('container queries', array_map(static fn(Node $node) => [$node->style['color'], $node->style['order'] ?? null, $node->before !== null], array_values(array_filter($containerPage->document->descendants(), static fn(Node $node) => $node->tag === 'p'))), [['red', null, false], ['blue', null, true], ['red', '1', false], ['red', null, false]]);
 $check('nesting with &', $style('.a{order:1;&.b{order:2}}', 'order'), '2');
 $check('nesting without &', $style('.p{order:9;.a{order:3}}', 'order', $child), '3');
 $check('nesting with a parent list', $style('.q,.p{> .a{order:4}}', 'order', $child), '4');
