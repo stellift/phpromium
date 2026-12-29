@@ -61,12 +61,7 @@ final class MaglevTier implements Tier
 
     public function compile(CodeObject $code): ?Closure
     {
-        $state = $this->stateOf($code);
-        if ($state->isDisabled || (!$state->isGeneric && !BytecodeAnalysis::hasLoopOrCall($code))) {
-            return null;
-        }
-
-        return $this->enter(...);
+        return $this->stateOf($code)->isDisabled ? null : $this->enter(...);
     }
 
     private function stateOf(CodeObject $code): OptimizationState
@@ -76,7 +71,7 @@ final class MaglevTier implements Tier
             if (!BytecodeAnalysis::isSupported($code)) {
                 $state->disable();
             }
-            $state->isGeneric = !BytecodeAnalysis::isSpecializable($code);
+            $state->isGeneric = !BytecodeAnalysis::hasLoopOrCall($code) || !BytecodeAnalysis::isSpecializable($code);
         }
 
         return $this->states[$code];
