@@ -280,7 +280,7 @@ final class Engine
         if ($compiled !== null) {
             return $compiled($this, $function, $self, $arguments, $newTarget, null);
         }
-        $registers = $code->registerCount > 0 ? array_fill(0, $code->registerCount, null) : [];
+        $registers = $code->initialRegisters;
         for ($index = $code->literal->parameterCount - 1; $index >= 0; $index--) {
             $registers[$index] = $arguments[$index] ?? null;
         }

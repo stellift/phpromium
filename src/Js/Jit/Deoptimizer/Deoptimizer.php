@@ -66,7 +66,7 @@ final class Deoptimizer
         $frames = [];
         foreach ($info->frame->withParents() as $frame) {
             $live = array_combine(array_keys($frame->registers), array_splice($values, 0, count($frame->registers)));
-            $registers = $live + $this->undefinedRegisters($frame->function);
+            $registers = $live + $this->initialRegisters($frame->function);
             $frames[] = new TranslatedFrame($frame->function, $frame->pc, $registers, $frame->resultRegister);
         }
 
@@ -75,7 +75,7 @@ final class Deoptimizer
 
     private function translateInterpreterEntry(ScriptFunction $function, FrameDescription $frame): TranslatedFrame
     {
-        $registers = $this->undefinedRegisters($function);
+        $registers = $this->initialRegisters($function);
         for ($index = 0; $index < $function->code->literal->parameterCount; $index++) {
             $registers[$index] = TaggedValue::decode($frame->readStack(($index + 1) * IsolateData::WORD));
         }
@@ -83,9 +83,9 @@ final class Deoptimizer
         return new TranslatedFrame($function, 0, $registers, null);
     }
 
-    /** @return array<int,null> */
-    private function undefinedRegisters(ScriptFunction $function): array
+    /** @return list<mixed> */
+    private function initialRegisters(ScriptFunction $function): array
     {
-        return $function->code->registerCount > 0 ? array_fill(0, $function->code->registerCount, null) : [];
+        return $function->code->initialRegisters;
     }
 }

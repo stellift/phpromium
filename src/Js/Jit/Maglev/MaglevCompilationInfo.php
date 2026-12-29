@@ -49,7 +49,7 @@ final class MaglevCompilationInfo
     {
         return $this->osrOffset === null
             ? ($this->code->literal->parameterCount > 0 ? range(0, $this->code->literal->parameterCount - 1) : [])
-            : array_keys($this->analysis->liveIn($this->osrOffset));
+            : array_values(array_filter(array_keys($this->analysis->liveIn($this->osrOffset)), fn(int $register) => $register < $this->code->registerCount - count($this->code->constants)));
     }
 
     public function loadGlobal(string $name): mixed

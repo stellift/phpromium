@@ -129,7 +129,7 @@ final class MaglevGraphBuilder
     public function buildInlineFunction(BasicBlock $block): ?ValueNode
     {
         $this->block = $block;
-        $this->state = new InterpreterFrameState($this->undefinedRegisters(), clone $this->callSite->aspects);
+        $this->state = new InterpreterFrameState($this->initialRegisters(), clone $this->callSite->aspects);
         foreach ($this->callSite->arguments as $register => $argument) {
             $this->set($register, $argument->resolve());
         }
@@ -169,9 +169,9 @@ final class MaglevGraphBuilder
     }
 
     /** @return array<int,ValueNode> */
-    private function undefinedRegisters(): array
+    private function initialRegisters(): array
     {
-        return array_fill(0, $this->info->code->registerCount, $this->graph->undefined());
+        return array_map($this->graph->constant(...), $this->info->code->initialRegisters);
     }
 
     private function returnRegister(): int
@@ -193,7 +193,7 @@ final class MaglevGraphBuilder
     private function buildEntry(): void
     {
         $this->block = $this->newBlock();
-        $this->state = new InterpreterFrameState($this->undefinedRegisters(), new KnownNodeAspects());
+        $this->state = new InterpreterFrameState($this->initialRegisters(), new KnownNodeAspects());
         foreach ($this->info->entryRegisters() as $index => $register) {
             $initial = new InitialValue($index, $this->info->observedTypes[$register] ?? NodeType::UNKNOWN);
             $this->state->registers[$register] = $this->block->nodes[] = $initial;

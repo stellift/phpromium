@@ -25,7 +25,7 @@ final class InterpreterTier implements Tier
     private static function interpret(Engine $engine, ScriptFunction $callee, mixed $self, array $arguments, mixed $newTarget, ?Frame $frame): mixed
     {
         $code = $callee->code;
-        $registers = $frame->registers ?? array_slice($arguments, 0, $code->literal->parameterCount) + array_fill(0, $code->registerCount, null);
+        $registers = $frame->registers ?? array_slice($arguments, 0, $code->literal->parameterCount) + $code->initialRegisters;
 
         return $engine->resume(new Frame(
             $callee,

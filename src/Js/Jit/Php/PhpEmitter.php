@@ -202,7 +202,7 @@ final class PhpEmitter
         $parameterCount = min($count, $this->code->literal->parameterCount);
         $initial = '';
         for ($register = 0; $register < $count; $register++) {
-            $initial .= "\$r$register = " . ($register < $parameterCount ? "\$arguments[$register] ?? null" : 'null') . ";\n";
+            $initial .= "\$r$register = " . ($register < $parameterCount ? "\$arguments[$register] ?? null" : $this->literal($this->code->initialRegisters[$register])) . ";\n";
         }
         $restore = $count > 0 ? '[' . $this->allRegisters() . "] = \$frame->registers;\n" : '';
 
@@ -248,11 +248,18 @@ final class PhpEmitter
 
     private function instructions(): string
     {
+        $firstConstant = $this->code->registerCount - count($this->code->constants);
+        $constants = [];
+        foreach ($this->code->constants as $index => $value) {
+            $constants[$firstConstant + $index] = self::typeOf($value);
+        }
+        $constants = array_filter($constants);
+        $this->known = $constants;
         $source = '';
         foreach ($this->code->instructions as $pc => $instruction) {
             if (isset($this->labels[$pc])) {
                 $source .= "L$pc:\n";
-                $this->known = [];
+                $this->known = $constants;
             }
             $source .= $this->instruction($pc, $instruction) . "\n";
         }
@@ -396,7 +403,12 @@ final class PhpEmitter
 
     private function loadConstant(int $target, mixed $value): string
     {
-        $type = match (true) {
+        return $this->assign($target, $this->literal($value), self::typeOf($value));
+    }
+
+    private static function typeOf(mixed $value): ?string
+    {
+        return match (true) {
             is_int($value) => self::INTEGER,
             is_float($value) => self::NUMBER,
             is_string($value) => self::STRING,
@@ -404,8 +416,6 @@ final class PhpEmitter
             $value === null, $value === JsNull::Null => self::NULLISH,
             default => null,
         };
-
-        return $this->assign($target, $this->literal($value), $type);
     }
 
     private function move(int $target, int $source): string

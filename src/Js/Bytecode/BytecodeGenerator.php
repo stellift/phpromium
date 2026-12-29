@@ -24,10 +24,6 @@ final class BytecodeGenerator
     private const LOGICAL_JUMPS = ['&&' => Op::JUMP_IF_FALSE, '||' => Op::JUMP_IF_TRUE];
     private const UNARY = ['-' => Op::NEGATE, '+' => Op::TO_NUMBER, '!' => Op::NOT, '~' => Op::BIT_NOT, 'typeof' => Op::TYPEOF];
     private const WRITES_LAST = ['Literal' => 1, 'NullLiteral' => 1, 'Identifier' => 1, 'BinaryExpression' => 1, 'CallExpression' => 1, 'MemberExpression' => 1];
-    private const JUMP_OPERAND = [
-        Op::JUMP => 1, Op::JUMP_LOOP => 1, Op::SET_HANDLER => 1, Op::JUMP_IF_TRUE => 2, Op::JUMP_IF_FALSE => 2,
-        Op::JUMP_IF_NULLISH => 2, Op::JUMP_IF_DEFINED => 2, Op::ITERATOR_NEXT => 3, Op::UNPACK_ITERATOR_RESULT => 3,
-    ];
 
     private const COMPLETION_NORMAL = 0;
     private const COMPLETION_THROW = 1;
@@ -62,6 +58,7 @@ final class BytecodeGenerator
         $generator->generateFunction();
         $code->instructions = $generator->resolveLabels();
         $code->registerCount = $generator->registerCount;
+        RegisterOptimizer::optimize($code);
     }
 
     private function emit(int $op, mixed $a = null, mixed $b = null, mixed $c = null, mixed $d = null): int
@@ -80,7 +77,7 @@ final class BytecodeGenerator
     private function resolveLabels(): array
     {
         foreach ($this->instructions as &$instruction) {
-            $operand = self::JUMP_OPERAND[$instruction[0]] ?? null;
+            $operand = Operands::JUMP_TARGET[$instruction[0]] ?? null;
             if ($operand !== null && $instruction[$operand] instanceof Label) {
                 $instruction[$operand] = $instruction[$operand]->position;
             }

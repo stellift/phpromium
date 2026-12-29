@@ -49,7 +49,8 @@ final class BytecodeAnalysis
 
         return count($code->instructions) <= self::MAX_INSTRUCTIONS
             && count($loops) === count(array_unique($loops))
-            && array_all($code->instructions, self::isSupportedInstruction(...));
+            && array_all($code->instructions, self::isSupportedInstruction(...))
+            && array_all($code->constants, static fn(mixed $constant) => TaggedValue::encode($constant) !== null);
     }
 
     public static function hasFeedback(CodeObject $code): bool

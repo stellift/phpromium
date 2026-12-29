@@ -291,28 +291,70 @@ final class Interpreter
                             $registers[$a] = !$operators->looseEquals($registers[$b], $registers[$c]);
                             break;
                         case self::STRICT_EQUAL:
-                            $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
-                            $registers[$a] = $operators->strictEquals($registers[$b], $registers[$c]);
+                            $left = $registers[$b];
+                            $right = $registers[$c];
+                            if (is_string($right)) {
+                                $code->feedback[$pc] |= is_string($left) ? Feedback::STRING : Feedback::ANY;
+                                $registers[$a] = $left === $right;
+                                break;
+                            }
+                            $code->feedback[$pc] |= Feedback::ofPair($left, $right);
+                            $registers[$a] = $left === $right || $operators->strictEquals($left, $right);
                             break;
                         case self::STRICT_NOT_EQUAL:
-                            $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
-                            $registers[$a] = !$operators->strictEquals($registers[$b], $registers[$c]);
+                            $left = $registers[$b];
+                            $right = $registers[$c];
+                            if (is_string($right)) {
+                                $code->feedback[$pc] |= is_string($left) ? Feedback::STRING : Feedback::ANY;
+                                $registers[$a] = $left !== $right;
+                                break;
+                            }
+                            $code->feedback[$pc] |= Feedback::ofPair($left, $right);
+                            $registers[$a] = $left !== $right && !$operators->strictEquals($left, $right);
                             break;
                         case self::LESS:
-                            $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
-                            $registers[$a] = $operators->less($registers[$b], $registers[$c]);
+                            $left = $registers[$b];
+                            $right = $registers[$c];
+                            if (is_int($left) && is_int($right)) {
+                                $code->feedback[$pc] |= Feedback::INTEGER;
+                                $registers[$a] = $left < $right;
+                                break;
+                            }
+                            $code->feedback[$pc] |= Feedback::ofPair($left, $right);
+                            $registers[$a] = $operators->less($left, $right);
                             break;
                         case self::LESS_EQUAL:
-                            $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
-                            $registers[$a] = $operators->lessOrEqual($registers[$b], $registers[$c]);
+                            $left = $registers[$b];
+                            $right = $registers[$c];
+                            if (is_int($left) && is_int($right)) {
+                                $code->feedback[$pc] |= Feedback::INTEGER;
+                                $registers[$a] = $left <= $right;
+                                break;
+                            }
+                            $code->feedback[$pc] |= Feedback::ofPair($left, $right);
+                            $registers[$a] = $operators->lessOrEqual($left, $right);
                             break;
                         case self::GREATER:
-                            $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
-                            $registers[$a] = $operators->less($registers[$c], $registers[$b]);
+                            $left = $registers[$b];
+                            $right = $registers[$c];
+                            if (is_int($left) && is_int($right)) {
+                                $code->feedback[$pc] |= Feedback::INTEGER;
+                                $registers[$a] = $left > $right;
+                                break;
+                            }
+                            $code->feedback[$pc] |= Feedback::ofPair($left, $right);
+                            $registers[$a] = $operators->less($right, $left);
                             break;
                         case self::GREATER_EQUAL:
-                            $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
-                            $registers[$a] = $operators->lessOrEqual($registers[$c], $registers[$b]);
+                            $left = $registers[$b];
+                            $right = $registers[$c];
+                            if (is_int($left) && is_int($right)) {
+                                $code->feedback[$pc] |= Feedback::INTEGER;
+                                $registers[$a] = $left >= $right;
+                                break;
+                            }
+                            $code->feedback[$pc] |= Feedback::ofPair($left, $right);
+                            $registers[$a] = $operators->lessOrEqual($right, $left);
                             break;
                         case self::INSTANCE_OF:
                             $registers[$a] = $operators->instanceOf($registers[$b], $registers[$c]);
@@ -337,7 +379,8 @@ final class Interpreter
                             $registers[$a] = $conversions->toNumeric($registers[$b]);
                             break;
                         case self::NOT:
-                            $registers[$a] = !Conversions::truthy($registers[$b]);
+                            $value = $registers[$b];
+                            $registers[$a] = is_bool($value) ? !$value : ($value === null || !Conversions::truthy($value));
                             break;
                         case self::BIT_NOT:
                             $code->feedback[$pc] |= Feedback::of($registers[$b]);
@@ -351,13 +394,15 @@ final class Interpreter
                             $pc = $a;
                             continue 2;
                         case self::JUMP_IF_TRUE:
-                            if (Conversions::truthy($registers[$a])) {
+                            $value = $registers[$a];
+                            if ($value === true || ($value !== false && $value !== null && Conversions::truthy($value))) {
                                 $pc = $b;
                                 continue 2;
                             }
                             break;
                         case self::JUMP_IF_FALSE:
-                            if (!Conversions::truthy($registers[$a])) {
+                            $value = $registers[$a];
+                            if ($value !== true && ($value === false || $value === null || !Conversions::truthy($value))) {
                                 $pc = $b;
                                 continue 2;
                             }
