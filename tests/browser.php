@@ -68,6 +68,13 @@ $click('#go');
 $call('followScriptNavigation');
 $check('location navega', $read('page')->url === 'about:phpromium');
 
+$call('navigate', new Request('file://' . __DIR__ . '/web/scroller.html'));
+$call('click', 5, 50, 60);
+$check('wheel scrolls the inner scroller', $node('inner')->scrollY === 70.0 && $read('scroll') === 0.0);
+$call('click', 5, 50, 60);
+$call('click', 5, 50, 60);
+$check('wheel continues in the page', $node('inner')->scrollY === 100.0 && $read('scroll') === 70.0);
+
 foreach ([['http://a/b/c', '../d', 'http://a/d'], ['http://a/b/c', '?x', 'http://a/b/c?x'], ['http://a', 'x', 'http://a/x'], ['https://a/b/', '//c/d', 'https://c/d'], ['http://a/b/c', '.', 'http://a/b/']] as [$base, $reference, $expected]) {
     $check("resolve $reference", Url::resolve($base, $reference) === $expected);
 }
