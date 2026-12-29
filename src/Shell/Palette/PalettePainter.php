@@ -6,8 +6,8 @@ namespace Phpromium\Shell\Palette;
 
 use Phpromium\Graphics\Canvas;
 use Phpromium\Graphics\PixelBounds;
-use Phpromium\Shell\Icons\Elephant;
 use Phpromium\Shell\Icons\IconPainter;
+use Phpromium\Shell\Icons\Mark;
 use Phpromium\Shell\Sidebar\TabRow;
 use Phpromium\Shell\Text;
 use Phpromium\Shell\Theme;
@@ -51,7 +51,7 @@ final class PalettePainter
     private function paintInput(Canvas $canvas, TextField $field, Theme $theme): void
     {
         $line = new PixelBounds(0, 0, $canvas->width, PaletteLayout::INPUT_HEIGHT);
-        Elephant::Mini->draw($canvas, self::PROMPT_LEFT, intdiv(PaletteLayout::INPUT_HEIGHT - self::PROMPT_SIZE, 2), self::PROMPT_SIZE, $theme);
+        Mark::draw($canvas, self::PROMPT_LEFT, intdiv(PaletteLayout::INPUT_HEIGHT - self::PROMPT_SIZE, 2), self::PROMPT_SIZE, $theme);
         $font = Typeface::text();
         $caret = $font->width($field->part(0, $field->caret), self::INPUT_SIZE);
         $visible = $canvas->width - self::INPUT_LEFT - self::INPUT_RIGHT;

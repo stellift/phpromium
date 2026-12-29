@@ -9,6 +9,7 @@ use Phpromium\Browser\Page;
 use Phpromium\Browser\PageLoader;
 use Phpromium\Graphics\Canvas;
 use Phpromium\Graphics\PixelBounds;
+use Phpromium\Layout\HitTester;
 use Phpromium\Platform\Cursor;
 use Phpromium\Platform\Display;
 use Phpromium\Shell\Icons\FaviconLoader;
@@ -21,8 +22,11 @@ use Phpromium\Shell\Session\SessionStore;
 use Phpromium\Shell\Sidebar\Control;
 use Phpromium\Shell\Sidebar\Hit;
 use Phpromium\Shell\Sidebar\Sidebar;
+use Phpromium\Shell\Stage\Entrance;
 use Phpromium\Shell\Stage\PageStage;
 use Phpromium\Shell\Stage\Sky;
+use Phpromium\Shell\Start\Poster;
+use Phpromium\Shell\Start\StartSites;
 use Phpromium\Shell\Tabs\Address;
 use Phpromium\Shell\Tabs\Snapshot;
 use Phpromium\Shell\Tabs\Tab;
@@ -54,6 +58,9 @@ final class Shell
     private readonly Preferences $preferences;
     private ?Command $command = null;
     private bool $isResizing = false;
+    private bool $hasEntered = false;
+    /** @var array{int,int} */
+    private array $pointer = [0, 0];
     private bool $isGrabbing = false;
     private float $nextFrame = 0;
     private Cursor $cursor = Cursor::Arrow;
@@ -78,8 +85,7 @@ final class Shell
         $this->tabs = new TabList(new Tab(PageLoader::HOME_URL));
         $this->visits = new Visits();
         $this->favicons = new FaviconLoader();
-        $this->internalPages = new InternalPages(new StartSites($this->visits, $this->favicons));
-        $this->internalPages->theme = $this->preferences->theme;
+        $this->internalPages = new InternalPages(new StartSites($this->visits, $this->favicons), $this->preferences);
         $palette = new Palette($this->tabs, $this->visits);
         $this->loading = new Loading($motion);
         $this->stage = new PageStage($motion);
@@ -218,6 +224,20 @@ final class Shell
         $this->setStatus($status);
         $this->visits->add($page->url, $tab->label());
         $this->remember();
+        $this->hasEntered || $this->enter($page);
+    }
+
+    private function enter(Page $page): void
+    {
+        $this->hasEntered = true;
+        $tile = $page->url === PageLoader::HOME_URL && $this->motion->isEnabled && !$this->isBare ? $page->document->find('a') : null;
+        $mark = $tile?->find('svg');
+        if ($mark === null) {
+            return;
+        }
+        [$left, $top, $width, $height] = HitTester::bounds($page->layout->items, $tile);
+        $area = new PixelBounds((int) $left + ShellLayout::CARD_RADIUS, (int) $top + ShellLayout::CARD_RADIUS, (int) ($left + $width), (int) ($top + $height));
+        $this->stage->enter(new Entrance($area, HitTester::bounds($page->layout->items, $mark), Poster::pick($this->view->theme, $this->preferences->colors)));
     }
 
     public function describe(Tab $tab, Page $page): void
@@ -262,6 +282,10 @@ final class Shell
 
     public function presentPage(Canvas $canvas): void
     {
+        if ($this->view->isHeld) {
+            $this->stage->changeAtOnce();
+            $this->view->release();
+        }
         $this->stage->show($canvas->rows);
         $this->view->damagePage();
         $this->tick();
@@ -304,6 +328,7 @@ final class Shell
             'tab', 'open', Sidebar::SELECTION => $this->view->damage($layout->list()),
             ShellView::HIGHLIGHT => $this->view->damagePanel(),
             ShellView::PANEL, PageStage::VEIL, PageStage::DISSOLVE => $this->view->damagePage(),
+            Entrance::MOTION => $this->motion->isMoving(Entrance::MOTION) ? $this->view->damageEntrance() : $this->view->damagePage(),
             default => null,
         };
     }
@@ -378,7 +403,7 @@ final class Shell
             $key->symbol === Key::BACK_TAB => $this->stepTab(-1),
             $key->is('T') => $this->reopenTab(),
             $key->is('B') => $this->toggleSidebar(),
-            $key->is('D') => $this->switchTheme(),
+            $key->is('D') => $this->switchTheme($this->appearanceCenter()),
             $key->is('t') => $this->palette->toggle(true),
             $key->is('l') => $this->palette->toggle(false),
             $key->is('r') => $this->reload(),
@@ -454,14 +479,45 @@ final class Shell
         $this->motion->isMoving(self::SIDEBAR) || $this->moveSidebar();
     }
 
-    private function switchTheme(): bool
+    public function switchColors(): void
     {
+        $this->preferences->colors = ($this->preferences->colors + 1) % Poster::COUNT;
+        $this->preferences->save();
+        $this->hold($this->view->layout->page, $this->pointer, true, Theme::CRIMSON);
+        $this->order(new Command(CommandKind::Reload));
+    }
+
+    /**
+     * @param array{int,int} $center
+     * @param array{int,int,int,float} $accent
+     */
+    private function hold(PixelBounds $area, array $center, bool $isOpening, array $accent): void
+    {
+        if ($this->motion->isEnabled && !$this->isBare && $this->view->display !== null && !$this->stage->isEmpty()) {
+            $this->view->hold($area, $center[0], $center[1], $isOpening, $accent);
+        }
+    }
+
+    /** @return array{int,int} */
+    private function appearanceCenter(): array
+    {
+        $button = $this->view->sidebarLayout()->bounds(Control::Appearance);
+
+        return [intdiv($button->left + $button->right, 2), intdiv($button->top + $button->bottom, 2)];
+    }
+
+    /** @param array{int,int} $center */
+    private function switchTheme(array $center): bool
+    {
+        $this->hold($this->view->layout->window, $center, !$this->view->theme->isDark, Theme::BLUE);
         $theme = $this->view->theme = $this->view->theme->opposite();
-        $this->preferences->theme = $this->internalPages->theme = $theme->name;
+        $this->preferences->theme = $theme->name;
         $this->preferences->save();
         $this->view->damageAll();
         if (str_starts_with($this->tabs->active->url, 'about:')) {
             $this->order(new Command(CommandKind::Reload));
+        } else {
+            $this->view->release();
         }
 
         return true;
@@ -487,6 +543,7 @@ final class Shell
 
     public function press(int $button, int $x, int $y): bool
     {
+        $this->pointer = [$x, $y];
         if ($button === self::BACK_BUTTON || $button === self::FORWARD_BUTTON) {
             return $this->travel($button === self::BACK_BUTTON ? -1 : 1);
         }
@@ -525,7 +582,7 @@ final class Shell
             Control::Reload => $this->reload(),
             Control::Address => $this->palette->toggle(false),
             Control::NewTab => $this->palette->toggle(true),
-            Control::Appearance => $this->switchTheme(),
+            Control::Appearance => $this->switchTheme($this->pointer),
             Control::Edge => $this->isResizing = ShellLayout::allowsSidebar($this->view->layout->width),
             Control::CloseTab => $this->closeTab($tab),
             Control::Tab => $this->pressTab($tab, $y),

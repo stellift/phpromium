@@ -18,6 +18,7 @@ use Phpromium\Platform\Display;
 use Phpromium\Platform\TimingDisplay;
 use Phpromium\Shell\Command;
 use Phpromium\Shell\CommandKind;
+use Phpromium\Shell\InternalPages;
 use Phpromium\Shell\Shell;
 use Phpromium\Shell\Tabs\Tab;
 use Phpromium\Web\ScriptHost;
@@ -464,6 +465,11 @@ final class Browser
     {
         $previous = $this->page->url;
         $url = Url::resolve($this->page->baseUrl, $reference);
+        if ($url === InternalPages::COLORS_URL && $previous === PageLoader::HOME_URL) {
+            $this->shell->switchColors();
+            $this->obeyShell();
+            return;
+        }
         if (Url::isLocalFile($url) && !Url::isLocalFile($previous)) {
             return;
         }

@@ -30,6 +30,7 @@ final class PageStage
     private array $covered = [];
     private string $coveredKey = '';
     private bool $isChanging = false;
+    private ?Entrance $entrance = null;
 
     public function __construct(private readonly Motion $motion) {}
 
@@ -52,6 +53,29 @@ final class PageStage
         $this->isChanging = true;
     }
 
+    public function changeAtOnce(): void
+    {
+        $this->isChanging = false;
+        $this->motion->place(self::DISSOLVE, 1);
+    }
+
+    public function enter(Entrance $entrance): void
+    {
+        $this->entrance = $entrance;
+        $this->motion->animate(Entrance::MOTION, 1, Entrance::DURATION);
+    }
+
+    /** @return ?array{list<string>,int,int} the only pixels that change now, with their place in the page */
+    public function enteringRows(): ?array
+    {
+        if ($this->entrance === null || $this->motion->value(self::VEIL) > 0 || $this->motion->isMoving(self::DISSOLVE)) {
+            return null;
+        }
+        $rows = $this->entrance->rows($this->motion->value(Entrance::MOTION));
+
+        return [$rows, $this->entrance->area->left, $this->entrance->area->top];
+    }
+
     public function isEmpty(): bool
     {
         return $this->current === [];
@@ -63,7 +87,7 @@ final class PageStage
         $isDissolving = $this->motion->isMoving(self::DISSOLVE);
         $veil = $this->motion->value(self::VEIL);
         $key = "$width:$height:$veil:$theme->name";
-        if ($veil > 0 && !$isDissolving && $key === $this->coveredKey) {
+        if ($veil > 0 && $this->entrance === null && !$isDissolving && $key === $this->coveredKey) {
             return $this->covered;
         }
         $rows = match (true) {
@@ -71,6 +95,10 @@ final class PageStage
             $isDissolving => $this->dissolved(),
             default => $this->current,
         };
+        if ($this->entrance !== null) {
+            $this->entrance = $this->motion->isMoving(Entrance::MOTION) ? $this->entrance : null;
+            $rows = $this->entrance?->cover($rows, $this->motion->value(Entrance::MOTION)) ?? $rows;
+        }
         $rows = Pixels::fitWidth($rows, $width);
         if ($veil <= 0) {
             $this->covered = [];

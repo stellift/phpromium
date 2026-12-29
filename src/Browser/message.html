@@ -1,21 +1,30 @@
 <!doctype html>
 <title>{{title}}</title>
 <style>
-body{font-family:'shell text',sans-serif;margin:0;background:#f1f6fb;color:#0d1526;font-size:15px}
-.c{max-width:520px;margin:0 auto;padding:9vh 24px 40px;text-align:center}
-.elephant{display:block;width:220px;height:220px;margin:0 auto 12px}
-h1{font-size:30px;line-height:1.15;letter-spacing:-.8px;margin:0 0 12px}
-p{line-height:1.55;color:#46566f;margin:0 0 24px;overflow-wrap:break-word}
-code{font:11px 'shell accent',monospace;color:#46566f}
-a{display:inline-block;background:#0d1526;color:#fff;font-weight:600;border-radius:12px;padding:14px 24px;text-decoration:none}
-.dark{background:#0a0f1c;color:#e9f1fb}
-.dark p,.dark code{color:#9aaccb}
-.dark a{background:#74d4ff;color:#0a0f1c}
+{{swatches}}
+*{box-sizing:border-box}
+body{margin:0;font:18px/28px 'shell text',sans-serif}
+.page{display:flex;height:100vh;min-height:360px;overflow:hidden}
+.scene{position:relative;flex:none;width:50vw;max-width:75vh;overflow:hidden}
+.scene svg{position:absolute;width:60vh;height:49.550vh}
+.leaving svg{left:32vh;bottom:0}
+.broken svg{width:44vh;height:36.300vh}
+.broken .m0{left:6vh;bottom:-1vh;transform:rotate(180deg)}
+.broken .m1{left:9vh;bottom:30vh;transform:rotate(18deg)}
+.broken .m2{left:12vh;bottom:52vh;transform:rotate(-14deg)}
+main{align-self:flex-end;min-width:0;max-width:680px;padding:7vh 6vh}
+h1{margin:0 0 18px;font-size:min(56px,5vw);line-height:1.05;font-weight:700;letter-spacing:-.04em}
+p{margin:0 0 6px;overflow-wrap:anywhere}
+.address{font:11px/22px 'shell accent',monospace}
+.retry{display:inline-block;margin-top:28px;padding:18px 32px;font-weight:600;text-decoration:none}
 </style>
-<body class="{{theme}}">
-<div class=c>
-{{elephant}}
+<body class="{{page}}">
+<div class=page>
+<div class="scene {{scene}}">{{drawing}}</div>
+<main>
 <h1>{{title}}</h1>
-<p>{{message}}<br><code>{{url}}</code></p>
-<a href="{{url}}">Try again</a>
+<p>{{message}}</p>
+<p class=address>{{url}}</p>
+<a class="retry {{button}}" href="{{url}}">Try again</a>
+</main>
 </div>

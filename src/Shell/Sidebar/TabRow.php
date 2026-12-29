@@ -9,9 +9,9 @@ use Phpromium\Graphics\PixelBounds;
 use Phpromium\Graphics\RoundedRectangle;
 use Phpromium\Shell\Corners;
 use Phpromium\Shell\Dither\Bayer;
-use Phpromium\Shell\Icons\Elephant;
 use Phpromium\Shell\Icons\Icon;
 use Phpromium\Shell\Icons\IconPainter;
+use Phpromium\Shell\Icons\Mark;
 use Phpromium\Shell\Pixels;
 use Phpromium\Shell\Tabs\Address;
 use Phpromium\Shell\Tabs\Tab;
@@ -85,7 +85,7 @@ final class TabRow
         }
         $host = Address::host($tab->url);
         if ($host === '') {
-            str_starts_with($tab->url, 'about:') ? Elephant::Tiny->draw($canvas, $x, $y, self::ICON_SIZE, $theme) : IconPainter::draw($canvas, Icon::File, $x, $y, $theme->muted);
+            str_starts_with($tab->url, 'about:') ? Mark::draw($canvas, $x, $y, self::ICON_SIZE, $theme) : IconPainter::draw($canvas, Icon::File, $x, $y, $theme->muted);
             return;
         }
         $area = new PixelBounds($x, $y, $x + self::ICON_SIZE, $y + self::ICON_SIZE);

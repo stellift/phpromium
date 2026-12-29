@@ -1,52 +1,46 @@
 <!doctype html>
 <title>Página inicial</title>
 <style>
+{{swatches}}
 *{box-sizing:border-box}
-body{margin:0;background:#f1f6fb;color:#0d1526;font:15px 'shell text',sans-serif}
-.page{position:relative;height:100vh;min-height:420px;overflow:hidden}
-.elephant{position:absolute;left:-12vh;top:21vh;width:90vh;height:90vh}
-main{position:absolute;top:50%;left:78vh;right:28px;max-width:560px;height:348px;margin-top:-186px}
-h1{margin:0;font-size:54px;line-height:62px;font-weight:600;letter-spacing:-.04em}
-p{margin:4px 0 22px;font-size:16px;line-height:24px}
-form{display:flex;height:64px;padding:6px;background:#fff;border:2px solid #0d1526;border-radius:14px}
-input{height:48px;margin:0;border:0;border-radius:9px;background:#fff;color:#0d1526;font:18px 'shell text',sans-serif}
-input[name=q]{flex:1;min-width:0;padding:0 14px}
-input[type=submit]{padding:0 20px;background:#0d1526;color:#fff;font-size:16px;font-weight:600}
-nav{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:20px}
-nav a{display:flex;align-items:center;gap:10px;min-width:0;height:44px;padding:0 10px;border-radius:10px;background:#d6e9f9;color:#0d1526;font-weight:500;text-decoration:none}
-nav a:hover{background:#b9dcf7}
-nav b{flex:none;width:24px;height:24px;border-radius:6px;background:#1e5bff;color:#fff;font-size:14px;line-height:24px;font-weight:600;text-align:center}
-nav img{flex:none}
-nav span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dark{background:#0a0f1c;color:#e9f1fb}
-.dark p{color:#9aaccb}
-.dark form{border-color:#73d2ff}
-.dark form,.dark input{background:#141e34;color:#e9f1fb}
-.dark input[type=submit]{background:#73d2ff;color:#0a0f1c}
-.dark nav a{background:#1b2844;color:#e9f1fb}
-.dark nav a:hover{background:#263a63}
-@media (min-width:1500px){
-main{max-width:660px;height:410px;margin-top:-215px}
-h1{font-size:70px;line-height:78px}
-p{font-size:18px;margin-bottom:26px}
-form{height:72px;padding:8px}
-input{height:52px;font-size:20px}
-nav a{height:52px;padding:0 14px;font-size:16px}
-}
+body{margin:0;font:16px 'shell text',sans-serif}
+main{display:grid;grid-template:repeat(4,25vh) / 50vh 1fr 1fr;height:100vh;overflow:hidden}
+a{color:inherit;text-decoration:none}
+.mark{position:relative;grid-row:span 2;overflow:hidden}
+.mark svg{position:absolute;left:4vh;bottom:0;width:42vh;height:34.700vh}
+header{position:relative;grid-column:span 2}
+h1{position:absolute;left:4vh;right:0;top:0;margin:0;font-size:calc((100vw - 58vh)*.2068);line-height:24vh;font-weight:700;letter-spacing:-.045em;text-indent:-.062em;white-space:nowrap}
+p{position:absolute;right:4vh;bottom:2vh;margin:0;font-size:max(13px,1.700vh);line-height:1.2}
+form{display:flex;grid-column:span 2}
+input{height:25vh;margin:0;border:0;border-radius:0;font:max(18px,3.200vh) 'shell text',sans-serif}
+input[name=q]{flex:1;min-width:0;padding:0 4vh}
+input[name=q]:focus{border-bottom:1vh solid {{band}};padding-top:1vh}
+input[type=submit]{width:25vh;padding:0;font-weight:600}
+nav{display:contents}
+nav a{display:flex;flex-direction:column;justify-content:flex-end;padding:3.200vh 4vh;overflow:hidden;font-size:max(17px,3.200vh);line-height:1.2;font-weight:600;letter-spacing:-.02em}
+nav img{flex:none;width:36px;height:36px;margin-bottom:10px}
+nav span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+nav a:nth-child(5n+1){justify-content:flex-start;border-radius:0 0 25vh 0}
+nav a:nth-child(3){border-radius:0 25vh 0 0}
+nav a:nth-child(4){border-radius:0 25vh 0 0}
+nav a:nth-child(5){border-radius:25vh 0 0 0}
 @media (max-aspect-ratio:13/10){
-.page{min-height:560px}
-.elephant{left:5%;top:auto;bottom:-5vh;width:46vh;height:46vh}
-main{top:5vh;left:32px;right:32px;height:auto;max-width:640px;margin:0 auto}
-nav{grid-template-columns:1fr 1fr 1fr}
+h1{line-height:20vh}
+}
+@media (max-aspect-ratio:1/1){
+main{grid-template:30vh 14vh 12vh repeat(3,1fr) / 1fr 1fr}
+.mark{grid-row:auto;grid-column:span 2}
+.mark svg{height:25vh;width:30.300vh}
+h1{font-size:min(14vh,calc((100vw - 8vh)*.2068));line-height:11vh}
+input{height:12vh}
+input[type=submit]{width:110px}
+nav a:nth-child(n){border-radius:0}
 }
 </style>
-<body class="{{theme}}">
-<div class=page>
-{{elephant}}
+<body class="{{page}}">
 <main>
-<h1>phpromium</h1>
-<p>Um navegador inteiro em PHP. Sim, PHP.</p>
-<form action="https://html.duckduckgo.com/html/"><input name=q placeholder="Buscar na web"><input type=submit value=Buscar></form>
+<a class="mark {{ground}}" href="about:colors" title="Trocar as cores">{{mark}}</a>
+<header><h1>phpromium</h1><p>Um navegador inteiro em PHP. Sim, PHP.</p></header>
+<form action="https://html.duckduckgo.com/html/"><input class="{{field}}" name=q placeholder="Buscar na web" autocomplete=off><input class="{{button}}" type=submit value=Buscar></form>
 <nav>{{sites}}</nav>
 </main>
-</div>

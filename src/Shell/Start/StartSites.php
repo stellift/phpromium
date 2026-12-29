@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Phpromium\Shell;
+namespace Phpromium\Shell\Start;
 
 use Phpromium\Graphics\Canvas;
 use Phpromium\Graphics\Png;
@@ -14,8 +14,8 @@ final class StartSites
 {
     private const COUNT = 6;
     private const ICON_SIZE = 24;
-    private const LIGHT_TILE = [214, 233, 249, 1.0];
-    private const DARK_TILE = [27, 40, 68, 1.0];
+    private const PLATE_SIZE = 36;
+    private const PLATE = [255, 255, 255, 1.0];
     private const NAMES = [
         'pt.wikipedia.org' => 'Wikipédia',
         'news.ycombinator.com' => 'Hacker News',
@@ -27,13 +27,14 @@ final class StartSites
 
     public function __construct(private readonly Visits $visits, private readonly FaviconLoader $icons) {}
 
-    public function markup(Theme $theme): string
+    /** @param list<Swatch> $swatches */
+    public function markup(array $swatches): string
     {
         $markup = '';
         foreach ($this->addresses() as $host => $address) {
+            $swatch = array_shift($swatches);
             $name = htmlspecialchars(self::NAMES[$host] ?? $host);
-            $icon = $this->icon($host, $theme) ?? '<b>' . strtoupper($name[0]) . '</b>';
-            $markup .= '<a href="' . htmlspecialchars($address) . "\">$icon<span>$name</span></a>";
+            $markup .= "<a class=$swatch->value href=\"" . htmlspecialchars($address) . "\">{$this->icon($host)}<span>$name</span></a>";
         }
 
         return $markup;
@@ -55,16 +56,16 @@ final class StartSites
         return array_slice($addresses, 0, self::COUNT, true);
     }
 
-    private function icon(string $host, Theme $theme): ?string
+    private function icon(string $host): string
     {
         $icon = $this->icons->of($host);
         if ($icon === null) {
-            return null;
+            return '';
         }
-        $size = self::ICON_SIZE;
+        [$size, $inset] = [self::PLATE_SIZE, intdiv(self::PLATE_SIZE - self::ICON_SIZE, 2)];
         $canvas = new Canvas($size, $size);
-        $canvas->fillRect(0, 0, $size, $size, $theme->isDark ? self::DARK_TILE : self::LIGHT_TILE);
-        $canvas->drawImage(0, 0, $size, $size, $icon, $icon['key']);
+        $canvas->fillRect(0, 0, $size, $size, self::PLATE);
+        $canvas->drawImage($inset, $inset, self::ICON_SIZE, self::ICON_SIZE, $icon, $icon['key']);
 
         return "<img width=$size height=$size alt=\"\" src=\"data:image/png;base64," . base64_encode(Png::encode($size, $canvas->rows)) . '">';
     }
