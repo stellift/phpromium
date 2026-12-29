@@ -41,7 +41,8 @@ final class MarginCollapser
 
     public static function escapesBottom(Box $box, ContentSpace $space, BoxEdges $edges): bool
     {
-        return !$box->isIsolated && $edges->bottom <= 0 && $space->height === null && $space->minHeight <= 0;
+        return !$box->isIsolated && $edges->bottom <= 0 && $space->height === null && $space->minHeight <= 0
+            && ($box->node->tag !== 'details' || isset($box->node->attributes['open']));
     }
 
     private static function isEmpty(Box $box, BoxTree $tree, float $containerWidth): bool

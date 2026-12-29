@@ -82,7 +82,7 @@ final class Counters
         return $counters;
     }
 
-    private static function represent(int $value, string $style): string
+    public static function represent(int $value, string $style): string
     {
         return match ($style) {
             'none' => '',

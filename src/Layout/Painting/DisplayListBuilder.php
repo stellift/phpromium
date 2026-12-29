@@ -9,7 +9,8 @@ use Phpromium\Layout\BoxPainter;
 use Phpromium\Layout\Display\DisplayList;
 use Phpromium\Layout\Fragment\BoxFragment;
 use Phpromium\Layout\Fragment\TextFragment;
-use Phpromium\Layout\ListMarker;
+use Phpromium\Layout\Markers\ListMarker;
+use Phpromium\Layout\Markers\OutsideMarker;
 use Phpromium\Layout\ReplacedRenderer;
 
 final class DisplayListBuilder
@@ -283,8 +284,8 @@ final class DisplayListBuilder
         if ($fragment->columnRules !== [] && ColumnRule::isRequestedBy($box)) {
             $this->paintColumnRules($fragment);
         }
-        if (!$fragment->isContinuation && $box->display === 'list-item' && ($box->style['list-style-type'] ?? 'none') !== 'none') {
-            $this->display->add(ListMarker::create($box->node, $geometry->contentX, $geometry->contentY));
+        if (!$fragment->isContinuation && ListMarker::isShown($box) && !ListMarker::isInside($box)) {
+            $this->display->add(OutsideMarker::create($fragment));
         }
     }
 }

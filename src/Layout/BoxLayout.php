@@ -12,6 +12,7 @@ use Phpromium\Layout\Grid\TrackContribution;
 use Phpromium\Layout\Inline\InlineFormatter;
 use Phpromium\Layout\Inline\InlineMetrics;
 use Phpromium\Layout\Inline\LineClamp;
+use Phpromium\Layout\Markers\ListMarker;
 use Phpromium\Layout\Table\TableFormatter;
 
 final class BoxLayout
@@ -70,7 +71,7 @@ final class BoxLayout
 
     private static function markerHeight(Box $box): float
     {
-        return $box->display === 'list-item' && ($box->style['list-style-type'] ?? 'none') !== 'none' ? InlineMetrics::of($box)->lineHeight : 0.0;
+        return ListMarker::isShown($box) ? InlineMetrics::of($box)->lineHeight : 0.0;
     }
 
     private function createFragment(Box $box, Constraints $constraints): BoxFragment

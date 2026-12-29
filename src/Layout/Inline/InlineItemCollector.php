@@ -6,6 +6,7 @@ namespace Phpromium\Layout\Inline;
 
 use Phpromium\Layout\Box;
 use Phpromium\Layout\BoxTree;
+use Phpromium\Layout\Markers\InsideMarker;
 use Phpromium\Layout\TextStyle;
 
 final class InlineItemCollector
@@ -19,6 +20,7 @@ final class InlineItemCollector
     private string $lastWord = '';
     private bool $canBreakAfterWord = false;
     private float $preservedWidth = 0.0;
+    private bool $isAfterMarker = false;
 
     private function __construct(private readonly BoxTree $tree, private readonly Box $container) {}
 
@@ -50,6 +52,7 @@ final class InlineItemCollector
                 $box->isInline => $this->addInlineBox($box, $parent),
                 default => $this->items[] = new InlineItem(InlineKind::Atomic, $box, wraps: self::wraps($parent)),
             };
+            $this->isAfterMarker = isset($box->node->attributes[InsideMarker::FLAG]);
         }
     }
 
@@ -143,6 +146,9 @@ final class InlineItemCollector
     {
         $metrics = InlineMetrics::of($box);
         $isSplittable = $wraps && ($breaksAnywhere || WordSplitter::hasBreaks($text));
+        if ($this->isAfterMarker) {
+            $text = ltrim($text, " \t\r\n\f");
+        }
         $words = preg_split('/[ \t\r\n\f]+/', $text);
         $last = count($words) - 1;
         $spaces = $this->spaces($box, $metrics, $words, $wraps);

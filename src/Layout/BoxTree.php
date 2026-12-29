@@ -6,6 +6,8 @@ namespace Phpromium\Layout;
 
 use Phpromium\Css\InheritedProperties;
 use Phpromium\Dom\Node;
+use Phpromium\Layout\Markers\InsideMarker;
+use Phpromium\Layout\Markers\ListMarker;
 
 final class BoxTree
 {
@@ -56,6 +58,9 @@ final class BoxTree
         if ($box->isFieldset) {
             $nodes = self::takeLegend($box, $nodes);
         }
+        if ($box->display === 'list-item' && ListMarker::isInside($box)) {
+            array_unshift($nodes, InsideMarker::create($box));
+        }
 
         return match ($box->display) {
             'flex', 'inline-flex', 'grid', 'inline-grid' => self::createItems($box, $nodes),
@@ -84,9 +89,10 @@ final class BoxTree
     /** @param list<Node> $nodes */
     private static function flatten(Node $parent, array &$nodes): void
     {
+        $hidesText = $parent->tag === 'details' && !isset($parent->attributes['open']);
         foreach ([$parent->before, ...$parent->renderedChildren(), $parent->after] as $node) {
             $display = $node?->style['display'] ?? 'none';
-            if ($display === 'none') {
+            if ($display === 'none' || ($hidesText && $node->tag === Node::TEXT)) {
                 continue;
             }
             if ($display === 'contents' && $node->tag !== Node::TEXT) {
