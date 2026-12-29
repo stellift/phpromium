@@ -643,7 +643,8 @@ final class BytecodeGenerator
         }
         $loop = $this->enterBreakable(new Label());
         $exhausted = new Label();
-        $this->bind($loop->continue);
+        $start = new Label();
+        $this->bind($start);
         if ($isAsync) {
             $this->emit(Op::ASYNC_ITERATOR_NEXT, $value, $iterator);
             $this->emit(Op::AWAIT, $value, $value);
@@ -657,7 +658,8 @@ final class BytecodeGenerator
             $this->bindPattern($isDeclaration ? $left['declarations'][0]['target'] : $left['pattern'], $value, $isDeclaration);
             $this->statement($node['body']);
         });
-        $this->emit(Op::JUMP_LOOP, $loop->continue);
+        $this->bind($loop->continue);
+        $this->emit(Op::JUMP_LOOP, $start);
         $this->leaveBreakable($loop);
         array_pop($this->control);
         if (!$isOf) {
