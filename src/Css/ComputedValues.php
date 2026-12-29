@@ -113,6 +113,9 @@ final class ComputedValues
      */
     private static function combine(array $style, array $declared): array
     {
+        if (isset($style['appearance'])) {
+            $style = NativeAppearance::apply($style);
+        }
         if (isset(self::FLEX_DISPLAYS[$style['display']])) {
             $isClamped = ($style['-webkit-line-clamp'] ?? 'none') !== 'none';
             $style['display'] = $isClamped ? self::LINE_CLAMP_DISPLAYS[$style['display']] : self::FLEX_DISPLAYS[$style['display']];

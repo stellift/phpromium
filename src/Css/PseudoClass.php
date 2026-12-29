@@ -66,7 +66,7 @@ final readonly class PseudoClass implements SimpleSelector
         };
     }
 
-    private static function isDisabled(Node $node): bool
+    public static function isDisabled(Node $node): bool
     {
         if (isset($node->attributes['disabled'])) {
             return true;
