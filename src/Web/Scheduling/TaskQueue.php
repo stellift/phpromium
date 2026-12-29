@@ -2,12 +2,14 @@
 
 declare(strict_types=1);
 
-namespace Phpromium\Web;
+namespace Phpromium\Web\Scheduling;
 
 use Closure;
 
 final class TaskQueue
 {
+    private const MINIMUM_INTERVAL = 0.004;
+
     /** @var array<int,array{float,Closure,?float}> */
     private array $tasks = [];
     private int $lastId = 0;
@@ -15,7 +17,7 @@ final class TaskQueue
     public function schedule(Closure $callback, float $delay, bool $isRepeating = false): int
     {
         $delay = max(0, $delay);
-        $this->tasks[++$this->lastId] = [microtime(true) + $delay, $callback, $isRepeating ? max(0.004, $delay) : null];
+        $this->tasks[++$this->lastId] = [microtime(true) + $delay, $callback, $isRepeating ? max(self::MINIMUM_INTERVAL, $delay) : null];
 
         return $this->lastId;
     }
@@ -31,7 +33,7 @@ final class TaskQueue
     }
 
     /** @param Closure(Closure): void $run */
-    public function runDue(Closure $run): void
+    public function runDue(Closure $run, float $timeSlice): void
     {
         $now = microtime(true);
         $due = array_filter($this->tasks, static fn(array $task) => $task[0] <= $now);
@@ -44,9 +46,12 @@ final class TaskQueue
             if ($interval === null) {
                 unset($this->tasks[$id]);
             } else {
-                $this->tasks[$id][0] = $now + $interval;
+                $this->tasks[$id][0] = microtime(true) + $interval;
             }
             $run($callback);
+            if (microtime(true) - $now > $timeSlice) {
+                return;
+            }
         }
     }
 }
