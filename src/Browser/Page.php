@@ -89,6 +89,12 @@ final class Page
         $this->refresh();
     }
 
+    public function applyColorScheme(): void
+    {
+        $this->stylesheets->forget();
+        $this->refresh();
+    }
+
     public function refresh(): void
     {
         $this->stylesheets->load($this->document, $this->baseUrl, $this->stylesheet);

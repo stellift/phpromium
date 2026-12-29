@@ -9,7 +9,6 @@ final class MediaQuery
     private const MEDIA_TYPES = ['all' => true, 'screen' => true, 'only' => true];
     private const DISABLED_VALUES = ['none', 'no-preference'];
     private const PREFERENCES = [
-        'prefers-color-scheme' => 'light',
         'prefers-reduced-motion' => 'no-preference',
         'prefers-reduced-transparency' => 'no-preference',
         'prefers-reduced-data' => 'no-preference',
@@ -34,7 +33,7 @@ final class MediaQuery
 
     public static function matches(string $query): bool
     {
-        return self::$results[$query . '|' . Viewport::$width . 'x' . Viewport::$height] ??= self::matchesAny($query);
+        return self::$results[$query . '|' . Viewport::$width . 'x' . Viewport::$height . ColorScheme::current()] ??= self::matchesAny($query);
     }
 
     private static function matchesAny(string $query): bool
@@ -53,9 +52,11 @@ final class MediaQuery
         }
         $feature = strtolower($feature);
         [$name, $value] = array_map(trim(...), explode(':', $feature, 2)) + [1 => null];
-        $preference = $name === 'orientation'
-            ? (Viewport::$width > Viewport::$height ? 'landscape' : 'portrait')
-            : self::PREFERENCES[$name] ?? null;
+        $preference = match ($name) {
+            'orientation' => Viewport::$width > Viewport::$height ? 'landscape' : 'portrait',
+            'prefers-color-scheme' => ColorScheme::current(),
+            default => self::PREFERENCES[$name] ?? null,
+        };
         if ($preference !== null) {
             return $value === null ? !in_array($preference, self::DISABLED_VALUES, true) : $value === $preference;
         }

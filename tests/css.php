@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Phpromium\Browser\Page;
 use Phpromium\Css\Color;
+use Phpromium\Css\ColorScheme;
 use Phpromium\Css\InteractionState;
 use Phpromium\Css\Length;
 use Phpromium\Css\MediaQuery;
@@ -259,6 +260,16 @@ $check('@import with a false condition', $byId($page->document, 'x')->style['opa
 $page->document->find('style')->styleText = '#x{order:12}';
 $page->refresh();
 $check('stylesheet changed by a script', $byId($page->document, 'x')->style['order'], '12');
+
+$schemePage = new Page(new HttpClient(), 'https://example.com/', '<style>#a{color:red}@media (prefers-color-scheme:dark){#a{color:blue}}@media (prefers-color-scheme:light){#a{order:1}}</style><p id=a>a</p>', 1280, false);
+$schemeStyle = static fn() => [$byId($schemePage->document, 'a')->style['color'], $byId($schemePage->document, 'a')->style['order'] ?? null];
+$check('light scheme by default', [ColorScheme::current(), $schemeStyle()], ['light', ['red', '1']]);
+ColorScheme::set('dark');
+$schemePage->applyColorScheme();
+$check('dark scheme after a switch', $schemeStyle(), ['blue', null]);
+ColorScheme::set('light');
+$schemePage->applyColorScheme();
+$check('light scheme after switching back', $schemeStyle(), ['red', '1']);
 
 echo $failures === 0 ? "css: ok\n" : "css: $failures failed\n";
 exit($failures === 0 ? 0 : 1);
