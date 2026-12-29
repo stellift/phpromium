@@ -86,7 +86,7 @@ final class BoxTree
         return in_array($display, self::KNOWN_DISPLAYS, true) ? $display : 'block';
     }
 
-    private static function blockLevel(string $display): string
+    public static function blockLevel(string $display): string
     {
         return match ($display) {
             'inline', 'inline-block', 'table-cell', 'table-row', 'table-row-group', 'table-header-group', 'table-footer-group', 'table-caption' => 'block',

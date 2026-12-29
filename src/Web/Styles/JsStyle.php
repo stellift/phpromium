@@ -68,6 +68,9 @@ final class JsStyle extends JsObject
         if (str_starts_with($name, '--')) {
             return $this->node->customProperties?->get($name) ?? '';
         }
+        if ($name === 'display') {
+            return ResolvedDisplay::of($this->node);
+        }
         $style = $this->node->style;
         $value = $style[$name] ?? $style[PropertyNames::normalize($name) ?? ''] ?? '';
 
