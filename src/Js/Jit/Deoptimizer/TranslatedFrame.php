@@ -23,5 +23,6 @@ final class TranslatedFrame
         public readonly ?Scope $scope = null,
         public readonly int $handler = Frame::NO_HANDLER,
         public readonly array $arguments = [],
+        public readonly bool $isConstructing = false,
     ) {}
 }

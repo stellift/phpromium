@@ -11,8 +11,8 @@ class JsObject
     public const LOCKED = 4;
 
     /** @var array<string|int,true> */
-    private static array $guardedKeys = ['name' => true, 'length' => true];
-    protected static bool $hasProxies = false;
+    public private(set) static array $guardedKeys = ['name' => true, 'length' => true];
+    public protected(set) static bool $hasProxies = false;
 
     /** @var array<string|int,mixed> */
     public array $properties = [];

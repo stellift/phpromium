@@ -30,5 +30,10 @@ final class InitialValue extends ValueNode
         $this->spillSlot = StackSlot::argument($this->index);
     }
 
+    public function isRooted(): bool
+    {
+        return true;
+    }
+
     public function generateCode(MaglevAssembler $masm): void {}
 }

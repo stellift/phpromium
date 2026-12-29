@@ -193,9 +193,9 @@ final class MaglevGraphBuilder
         return $pc === $this->exitOffset ? [$this->returnRegister() => true] : $this->analysis->liveIn($pc);
     }
 
-    private function deoptFrame(int $pc, array $registers, ?int $resultRegister = null, bool $isLoopEntry = false): DeoptFrame
+    private function deoptFrame(int $pc, array $registers, ?int $resultRegister = null, bool $isLoopEntry = false, bool $isConstructing = false): DeoptFrame
     {
-        return new DeoptFrame($this->info->function, $pc, $registers, $this->callSite?->call->lazyDeoptInfo->frame, $resultRegister, $isLoopEntry, $this->info->isSpecialized ? null : $this->analysis->scopeRegister, $this->analysis->handlerAt($this->pc));
+        return new DeoptFrame($this->info->function, $pc, $registers, $this->callSite?->call->lazyDeoptInfo->frame, $resultRegister, $isLoopEntry, $this->info->isSpecialized ? null : $this->analysis->scopeRegister, $this->analysis->handlerAt($this->pc), $isConstructing);
     }
 
     private function buildEntry(): void

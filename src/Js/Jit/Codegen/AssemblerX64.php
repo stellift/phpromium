@@ -311,6 +311,22 @@ class AssemblerX64
         $this->buffer .= "\xFC\xF3\xA6";
     }
 
+    public function repMovsb(): void
+    {
+        $this->buffer .= "\xF3\xA4";
+    }
+
+    public function movb(Operand $target, int $source): void
+    {
+        $this->emit("\xC6", 0, $target);
+        $this->buffer .= chr($source);
+    }
+
+    public function sqrtsd(DoubleRegister $target, DoubleRegister $source): void
+    {
+        $this->emit("\x0F\x51", $target->value, $source, false, self::SCALAR_DOUBLE);
+    }
+
     public function repmovsq(): void
     {
         $this->buffer .= "\xFC\xF3\x48\xA5";

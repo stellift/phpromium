@@ -7,6 +7,7 @@ namespace Phpromium\Js\Bytecode;
 use Closure;
 use Phpromium\Js\Bytecode\Cache\BytecodeStorage;
 use Phpromium\Js\Bytecode\Cache\StoredBytecode;
+use Phpromium\Js\Jit\Maglev\NativeCode;
 use Phpromium\Js\Jit\TierManager;
 use Phpromium\Js\Runtime\JsArray;
 use Phpromium\Js\Syntax\FunctionLiteral;
@@ -37,6 +38,8 @@ final class CodeObject
     public int $deoptimizations = 0;
     public bool $optimizationDisabled = false;
     public int $nativeEntry = 0;
+    public int $nativeConstruct = 0;
+    public ?NativeCode $nativeCode = null;
 
     public ?Closure $compiled = null;
     public ?Closure $directEntry = null;

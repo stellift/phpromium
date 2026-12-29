@@ -20,6 +20,8 @@ use Phpromium\Js\Jit\Deoptimizer\LazyDeoptInfo;
 use Phpromium\Js\Jit\Maglev\Ir\Constant;
 use Phpromium\Js\Jit\Maglev\Ir\InitialValue;
 use Phpromium\Js\Jit\Maglev\Ir\NodeBase;
+use Phpromium\Js\Jit\Maglev\Ir\Phi;
+use Phpromium\Js\Jit\Maglev\Ir\ValueNode;
 
 final class MaglevAssembler extends AssemblerX64
 {
@@ -32,6 +34,8 @@ final class MaglevAssembler extends AssemblerX64
     public private(set) array $deoptInfos = [];
     /** @var list<Closure> */
     private array $deferred = [];
+    /** @var array<int,true> */
+    private array $rootedNodes = [];
 
     public function __construct(private readonly RuntimeMethods $methods) {}
 
@@ -61,6 +65,46 @@ final class MaglevAssembler extends AssemblerX64
         $this->recordLazyDeopt($info);
     }
 
+    private function isRooted(ValueNode $node): bool
+    {
+        $visited = [];
+        $pending = [$node];
+        while ($pending !== []) {
+            $current = array_pop($pending);
+            if (isset($visited[$current->key]) || isset($this->rootedNodes[$current->key]) || !self::mayBePointer($current)) {
+                continue;
+            }
+            $visited[$current->key] = true;
+            if ($current instanceof Phi) {
+                array_push($pending, ...array_map(static fn(Input $input) => $input->node, $current->inputs));
+            } elseif (!$current->isRooted()) {
+                return false;
+            }
+        }
+        $this->rootedNodes += $visited;
+
+        return true;
+    }
+
+    private static function mayBePointer(ValueNode $node): bool
+    {
+        return $node->isTagged() && ($node->type() & NodeType::POINTER) !== 0;
+    }
+
+    /** @param array<int,Input> $inputs */
+    public function compactHandles(array $inputs): void
+    {
+        $this->pushq(IsolateData::field(IsolateData::HANDLE_TOP));
+        foreach ($inputs as $input) {
+            if (self::mayBePointer($input->node) && !$input->node instanceof Constant && !$input->node instanceof InitialValue) {
+                $this->move(Register::SCRATCH, $input->location);
+                $this->callBuiltin(Builtin::RootValue);
+            }
+        }
+        $this->callBuiltin(Builtin::CompactHandles);
+        $this->addq(Register::RSP, IsolateData::WORD);
+    }
+
     /**
      * @param array<int,Input> $inputs
      * @param array<int,true> $rooted
@@ -69,8 +113,7 @@ final class MaglevAssembler extends AssemblerX64
     {
         foreach ($inputs as $input) {
             $node = $input->node;
-            $isPointer = $node->isTagged() && ($node->type() & NodeType::POINTER) !== 0;
-            if ($isPointer && !isset($rooted[$node->key]) && !$node instanceof Constant && !$node instanceof InitialValue) {
+            if (!isset($rooted[$node->key]) && !$this->isRooted($node)) {
                 $rooted[$node->key] = true;
                 $this->move(Register::SCRATCH, $input->location);
                 $this->callBuiltin(Builtin::RootValue);

@@ -44,6 +44,11 @@ abstract class ValueNode extends NodeBase
         return $this->representation() === ValueRepresentation::Tagged;
     }
 
+    public function isRooted(): bool
+    {
+        return false;
+    }
+
     public function usesDoubleRegister(): bool
     {
         return $this->representation() === ValueRepresentation::Float64;

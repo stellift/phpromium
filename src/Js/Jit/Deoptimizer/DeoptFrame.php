@@ -20,6 +20,7 @@ final class DeoptFrame
         public readonly bool $isLoopEntry = false,
         public readonly ?int $scopeRegister = null,
         public readonly int $handler = Frame::NO_HANDLER,
+        public readonly bool $isConstructing = false,
     ) {}
 
     /** @return non-empty-list<self> */

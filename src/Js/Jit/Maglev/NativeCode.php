@@ -15,6 +15,7 @@ final class NativeCode
     public readonly array $entryRegisters;
     /** @var list<Dependency> */
     public readonly array $dependencies;
+    public readonly int $argumentCount;
     private readonly ?Scope $scope;
     private readonly int $scopeRegister;
 
@@ -32,9 +33,15 @@ final class NativeCode
         public readonly array $heapConstants,
     ) {
         $this->entryRegisters = $info->entryRegisters();
+        $this->argumentCount = count($this->entryRegisters) + 2;
         $this->dependencies = $info->dependencies;
         $this->scopeRegister = $info->analysis->scopeRegister;
         $this->scope = $info->isScopeSpecialized ? $info->function->scope : null;
+    }
+
+    public function isIndependent(): bool
+    {
+        return $this->scope === null && $this->dependencies === [] && $this->callees === [];
     }
 
     /** @return list<mixed> */

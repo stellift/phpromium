@@ -104,16 +104,6 @@ final class MaglevRuntime
         $scope->slots[$slot] = $value;
     }
 
-    public function pushScope(?Scope $scope, int $size): Scope
-    {
-        return new Scope($scope, $size);
-    }
-
-    public function cloneScope(Scope $scope): Scope
-    {
-        return $scope->copy();
-    }
-
     public function call(mixed $function, mixed $self, mixed ...$arguments): mixed
     {
         return $function instanceof JsFunction
@@ -273,7 +263,7 @@ final class MaglevRuntime
         return $this->operators->instanceOf($value, $constructor);
     }
 
-    public function in(mixed $key, mixed $object): bool
+    public function in(mixed $object, mixed $key): bool
     {
         return $this->operators->in($key, $object);
     }
@@ -281,11 +271,6 @@ final class MaglevRuntime
     public function typeOf(mixed $value): string
     {
         return $this->operators->typeOf($value);
-    }
-
-    public function newObject(): JsObject
-    {
-        return new JsObject($this->engine->realm->objectPrototype);
     }
 
     public function newLiteral(OperandList $keys, mixed ...$values): JsObject
@@ -296,16 +281,6 @@ final class MaglevRuntime
         }
 
         return $this->engine->newObject($fields);
-    }
-
-    public function newArray(mixed ...$items): JsArray
-    {
-        return $this->engine->newArray($items);
-    }
-
-    public function argumentsObject(mixed ...$arguments): JsArray
-    {
-        return $this->runtime->argumentsObject($arguments);
     }
 
     public function instantiateTemplate(CodeObject $code, int $index): JsObject

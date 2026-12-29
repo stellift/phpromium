@@ -33,5 +33,10 @@ abstract class Constant extends ValueNode
 
     public function setValueLocationConstraints(): void {}
 
+    public function isRooted(): bool
+    {
+        return true;
+    }
+
     public function generateCode(MaglevAssembler $masm): void {}
 }

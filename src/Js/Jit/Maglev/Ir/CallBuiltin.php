@@ -11,13 +11,13 @@ use Phpromium\Js\Jit\Codegen\Register;
 use Phpromium\Js\Jit\Deoptimizer\LazyDeoptInfo;
 use Phpromium\Js\Jit\Maglev\MaglevAssembler;
 
-final class CallBuiltin extends CallNode
+class CallBuiltin extends CallNode
 {
     private const PARAMETERS = [Register::RDI, Register::RSI, Register::RDX];
 
     public function __construct(
         private readonly Builtin $builtin,
-        private readonly string $slowMethod,
+        private readonly ?string $slowMethod,
         private readonly int $resultType,
         LazyDeoptInfo $lazyDeoptInfo,
         ValueNode ...$inputs,
@@ -38,16 +38,33 @@ final class CallBuiltin extends CallNode
         }
     }
 
+    public function isRooted(): bool
+    {
+        return $this->builtin->returnsHandle();
+    }
+
     public function generateCode(MaglevAssembler $masm): void
     {
-        $isSlow = new Label();
-        $done = new Label();
+        $this->prepare($masm);
         $masm->callBuiltin($this->builtin);
+        if ($this->slowMethod !== null) {
+            $this->generateSlowPath($masm);
+        }
+    }
+
+    protected function prepare(MaglevAssembler $masm): void {}
+
+    protected function prepareSlowPath(MaglevAssembler $masm, Label $done): void {}
+
+    protected function generateSlowPath(MaglevAssembler $masm): void
+    {
+        [$isSlow, $done] = [new Label(), new Label()];
         $masm->j(Condition::Below, $isSlow);
         $masm->bind($done);
         $masm->defer(function () use ($masm, $isSlow, $done): void {
             $masm->bind($isSlow);
             $masm->rootValues([...$this->inputs, ...$this->lazyDeoptInfo->inputs], $this->rooted);
+            $this->prepareSlowPath($masm, $done);
             foreach (array_reverse($this->inputs) as $input) {
                 $masm->push($input->location);
             }

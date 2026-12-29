@@ -19,9 +19,12 @@ final class Builtins
     public readonly int $doubleToI;
 
     public readonly int $releaseEntry;
-    public readonly int $adaptorReturn;
+    /** @var list<int> */
+    public readonly array $adaptorReturns;
     /** @var array<int,int> */
     public readonly array $addresses;
+    /** @var array<string,int> */
+    public readonly array $functions;
 
     public function __construct(CodeSpace $space, ZendHeap $heap)
     {
@@ -40,6 +43,10 @@ final class Builtins
         $masm->jmp($unwind);
         $heapBuiltins = new HeapBuiltins($masm, $unwindException);
         $heapBuiltins->generate();
+        (new ArithmeticBuiltins($masm))->generate();
+        (new AllocationBuiltins($masm))->generate();
+        $functions = new FunctionBuiltins($masm);
+        $functions->generate();
         $releaseEntry = $masm->pcOffset();
         $masm->bind($this->releaseActivation);
         $this->generateReleaseActivation($masm);
@@ -49,8 +56,10 @@ final class Builtins
         $this->interpreterEntryTrampoline = $base + $trampoline;
         $this->doubleToI = $base + $doubleToI;
         $this->releaseEntry = $base + $releaseEntry;
-        $this->adaptorReturn = $base + $heapBuiltins->adaptorReturnOffset;
-        $this->addresses = array_map(static fn(int $offset) => $base + $offset, $heapBuiltins->offsets);
+        $toAddress = static fn(int $offset) => $base + $offset;
+        $this->adaptorReturns = array_map($toAddress, $masm->adaptorReturns);
+        $this->addresses = array_map($toAddress, $masm->offsets);
+        $this->functions = array_map($toAddress, $functions->offsets);
     }
 
     private function generateJSEntry(HeapAssembler $masm, Label $leave): int
@@ -103,13 +112,15 @@ final class Builtins
 
     private function pushArguments(HeapAssembler $masm): void
     {
-        [$count, $index, $table] = [Register::RBX, Register::R14, Register::R8];
+        [$index, $table] = [Register::R14, Register::R8];
         [$loop, $isMissing, $done, $push] = [new Label(), new Label(), new Label(), new Label()];
         $masm->movq(Register::R12, Register::RSI);
-        $masm->movl($count, Register::RDX);
         $masm->movl($index, Register::RDX);
         $masm->movq($table, IsolateData::field(IsolateData::ARGUMENTS_ZVAL));
         $masm->movq($table, new Operand($table));
+        $masm->cmpl($index, new Operand($table, ZendLayout::ARRAY_USED));
+        $masm->j(Condition::AboveEqual, $loop);
+        $masm->movl($index, new Operand($table, ZendLayout::ARRAY_USED));
         $masm->bind($loop);
         $masm->subl($index, 1);
         $masm->j(Condition::Negative, $done);

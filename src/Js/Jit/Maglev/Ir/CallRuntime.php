@@ -19,6 +19,11 @@ final class CallRuntime extends CallNode
         return $this->resultType;
     }
 
+    public function isRooted(): bool
+    {
+        return true;
+    }
+
     public function generateCode(MaglevAssembler $masm): void
     {
         $masm->rootValues([...$this->inputs, ...$this->lazyDeoptInfo->inputs], $this->rooted);

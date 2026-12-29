@@ -7,8 +7,12 @@ namespace Phpromium\Js\Jit\Zend;
 use FFI;
 use FFI\CData;
 use Phpromium\Js\Bytecode\CodeObject;
+use Phpromium\Js\Runtime\Accessor;
+use Phpromium\Js\Runtime\ArrayIteratorRecord;
 use Phpromium\Js\Runtime\JsArray;
 use Phpromium\Js\Runtime\JsObject;
+use Phpromium\Js\Runtime\ListIteratorRecord;
+use Phpromium\Js\Runtime\NativeFunction;
 use Phpromium\Js\Runtime\Scope;
 use Phpromium\Js\Runtime\ScriptFunction;
 use ReflectionClass;
@@ -22,6 +26,8 @@ final class ZendHeap
         [JsObject::class, 'properties'], [JsObject::class, 'accessors'], [JsObject::class, 'flags'], [JsObject::class, 'prototype'],
         [JsArray::class, 'items'], [JsArray::class, 'frozen'], [ScriptFunction::class, 'code'], [ScriptFunction::class, 'scope'], [ScriptFunction::class, 'homeObject'],
         [Scope::class, 'parent'], [Scope::class, 'slots'], [CodeObject::class, 'nativeEntry'],
+        [CodeObject::class, 'nativeConstruct'], [JsObject::class, 'extensible'], [ScriptFunction::class, 'fieldInitializers'], [NativeFunction::class, 'fastEntry'],
+        [Accessor::class, 'getter'], [ListIteratorRecord::class, 'index'], [ListIteratorRecord::class, 'values'], [ArrayIteratorRecord::class, 'index'], [ArrayIteratorRecord::class, 'array'],
     ];
     private const DECLARATIONS = <<<'C'
         typedef struct { int64_t value; uint32_t type; uint32_t extra; } Zval;
@@ -31,6 +37,15 @@ final class ZendHeap
         void *zend_std_get_static_method(void *class, void *name, void *key);
         void zend_call_known_function(void *function, void *object, void *scope, Zval *result, uint32_t count, Zval *arguments, void *named);
         void zval_ptr_dtor(Zval *value);
+        void *_emalloc(size_t size);
+        void *zend_objects_clone_obj(void *object);
+        void *zend_array_dup(void *array);
+        Zval *zend_hash_next_index_insert(void *array, Zval *value);
+        Zval *zend_hash_add_new(void *array, void *key, Zval *value);
+        void *_zend_new_array(uint32_t size);
+        void zend_hash_real_init_packed(void *array);
+        void *zend_long_to_str(int64_t number);
+        uint64_t zend_string_hash_func(void *string);
         C;
 
     /** @var list<mixed> arguments of the native function being entered */
@@ -99,6 +114,7 @@ final class ZendHeap
             && $this->half($bucket + ZendLayout::ZVAL_TYPE) === ZendLayout::COUNTED_OBJECT
             && $this->half($table + ZendLayout::ARRAY_COUNT) === 3
             && $this->half($table + ZendLayout::ARRAY_USED) === 3
+            && $this->word($packed + ZendLayout::ARRAY_NEXT_INDEX) === 3
             && $this->word($this->addressOf($key) + ZendLayout::STRING_LENGTH) === strlen($key)
             && $this->word($items) === 7
             && $this->word($items + ZendLayout::ZVAL_SIZE) === $address
@@ -130,14 +146,14 @@ final class ZendHeap
         return $this->ffi->cast('intptr_t', $this->ffi->$name)->cdata;
     }
 
-    public function staticPropertyAddress(string $name): int
+    public function staticPropertyAddress(string $name, string $class = self::class): int
     {
-        return $this->address($this->staticProperty($name));
+        return $this->address($this->staticProperty($name, $class));
     }
 
-    private function staticProperty(string $name): CData
+    private function staticProperty(string $name, string $class = self::class): CData
     {
-        return $this->ffi->zend_std_get_static_property($this->ffi->zend_lookup_class($this->text(self::class)), $this->text($name), 0)
+        return $this->ffi->zend_std_get_static_property($this->ffi->zend_lookup_class($this->text($class)), $this->text($name), 0)
             ?? throw new RuntimeException("Static property $name not found");
     }
 

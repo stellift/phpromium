@@ -25,6 +25,8 @@ final class ZendLayout
     public const TYPE_REFERENCE = 10;
     public const TYPE_INDIRECT = 12;
     public const COUNTED_STRING = 0x106;
+    public const COUNTED_ARRAY = 0x307;
+    public const STRING_GC_INFO = 0x16;
     public const COUNTED_OBJECT = 0x308;
     public const REFERENCE_VALUE = 8;
 
@@ -41,6 +43,7 @@ final class ZendLayout
     public const ARRAY_DATA = 16;
     public const ARRAY_USED = 24;
     public const ARRAY_COUNT = 28;
+    public const ARRAY_NEXT_INDEX = 40;
 
     public const BUCKET_NEXT = 12;
     public const BUCKET_HASH = 16;

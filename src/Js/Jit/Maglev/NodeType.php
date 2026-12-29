@@ -28,6 +28,11 @@ final class NodeType
         return ($type & ~$expected) === 0;
     }
 
+    public static function mayBe(int $type, int $expected): bool
+    {
+        return ($type & $expected) !== 0;
+    }
+
     public static function ofValue(mixed $value): int
     {
         return match (true) {

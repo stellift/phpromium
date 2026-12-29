@@ -18,8 +18,10 @@ use Phpromium\Js\Jit\InterpreterTier;
 use Phpromium\Js\Jit\Tier;
 use Phpromium\Js\Jit\Zend\ZendHeap;
 use Phpromium\Js\Runtime\GeneratorReturn;
+use Phpromium\Js\Runtime\JsObject;
 use Phpromium\Js\Runtime\JsThrow;
 use Phpromium\Js\Runtime\ScriptFunction;
+use Phpromium\Js\Syntax\FunctionLiteral;
 use RuntimeException;
 use Throwable;
 use WeakMap;
@@ -82,38 +84,48 @@ final class MaglevTier implements Tier
         if ($this->nesting >= self::MAX_NESTING || count($arguments) > self::MAX_ARGUMENTS) {
             return InterpreterTier::interpret($engine, $callee, $self, $arguments, $newTarget, $frame);
         }
-        $native = $this->prepare($engine, $callee, $arguments, $frame);
+        $native = $frame === null ? $callee->code->nativeCode : null;
         if ($native === null) {
-            return $this->fallback($callee->code)($engine, $callee, $self, $arguments, $newTarget, $frame);
+            $native = $this->prepare($engine, $callee, $arguments, $frame);
+            if ($native === null) {
+                return $this->fallback($callee->code)($engine, $callee, $self, $arguments, $newTarget, $frame);
+            }
         }
         $depth = ++$engine->depth;
         if ($depth > Engine::MAX_DEPTH || --$engine->callBudget < 0) {
             $engine->guardStack();
         }
         ZendHeap::$arguments = $frame === null ? [$callee, $self, ...$arguments] : [$callee, $self, ...$native->entryValues($frame)];
-        $entry = $frame ?? new Frame($callee, $self, $arguments, $newTarget, [], $callee->scope);
-        $count = max(count($native->entryRegisters), $frame === null ? count($arguments) : 0);
         $this->nesting++;
         try {
-            $kind = $this->isolate->call($native->address, $count + 2);
-        } catch (JsThrow|GeneratorReturn $thrown) {
-            $frames = $this->deoptimizer->computeHandlingFrames();
-            $this->isolate->releaseActivation();
-            $engine->depth = $depth - 1;
-
-            return $this->resumeFrames($engine, $entry, $frames, $thrown);
+            $kind = $this->isolate->call($native->address, $native->argumentCount);
         } catch (Throwable $thrown) {
-            $this->isolate->releaseActivation();
-            throw $thrown;
-        } finally {
-            $this->nesting--;
+            return $this->handleException($engine, $frame ?? new Frame($callee, $self, $arguments, $newTarget, [], $callee->scope), $thrown, $depth);
         }
+        $this->nesting--;
         $engine->depth = $depth - 1;
-        if ($kind === DeoptimizeKind::None) {
+        if ($kind === 0) {
             return ZendHeap::$result;
         }
 
-        return $this->resumeInInterpreter($engine, $entry);
+        return $this->resumeInInterpreter($engine, $frame ?? new Frame($callee, $self, $arguments, $newTarget, [], $callee->scope));
+    }
+
+    private function handleException(Engine $engine, Frame $entry, Throwable $thrown, int $depth): mixed
+    {
+        try {
+            $isCatchable = $thrown instanceof JsThrow || $thrown instanceof GeneratorReturn;
+            $frames = $isCatchable ? $this->deoptimizer->computeHandlingFrames() : [];
+            $this->isolate->releaseActivation();
+            if (!$isCatchable) {
+                throw $thrown;
+            }
+            $engine->depth = $depth - 1;
+
+            return $this->resumeFrames($engine, $entry, $frames, $thrown);
+        } finally {
+            $this->nesting--;
+        }
     }
 
     private function fallback(CodeObject $code): Closure
@@ -192,6 +204,13 @@ final class MaglevTier implements Tier
         if ($state->isGeneric && $osrOffset === null && $code->isPlain) {
             $code->nativeEntry = $native->address | $code->literal->parameterCount << TaggedValue::TAG_SHIFT;
         }
+        if ($state->isGeneric && $osrOffset === null && $code->literal->isConstructor() && $code->literal->kind !== FunctionLiteral::DERIVED_CONSTRUCTOR) {
+            $code->nativeConstruct = $native->address | $code->literal->parameterCount << TaggedValue::TAG_SHIFT;
+        }
+
+        if ($osrOffset === null && $native->isIndependent()) {
+            $code->nativeCode = $native;
+        }
 
         return $state->codes[$osrOffset ?? self::FUNCTION_ENTRY] = $native;
     }
@@ -204,7 +223,7 @@ final class MaglevTier implements Tier
         do {
             $isSpecialized = !$state->isGeneric;
             try {
-                $info = new MaglevCompilationInfo($function, $osrOffset, $observedTypes, $isSpecialized, $engine->realm->global, $this->isolate->dispatchTable, $this->isCallable(...));
+                $info = new MaglevCompilationInfo($function, $osrOffset, $observedTypes, $isSpecialized, $engine, $this->isolate->dispatchTable, $this->isCallable(...));
 
                 return $this->compiler->compile($info);
             } catch (RuntimeException $bailout) {
@@ -221,10 +240,10 @@ final class MaglevTier implements Tier
     {
         if ($this->isolate === null) {
             $this->isolate = new Isolate();
-            $this->deoptimizer = new Deoptimizer($this->isolate->data, $this->isolate->dispatchTable, $this->isolate->adaptorReturn);
+            $this->deoptimizer = new Deoptimizer($this->isolate->data, $this->isolate->dispatchTable, $this->isolate->adaptorReturns);
             $this->compiler = new MaglevCompiler($this->isolate->codeSpace, $this->isolate->methods);
             $this->runtime = new MaglevRuntime($engine, $this->isolate->classes, $this->deoptimizer->calleeName(...));
-            $this->isolate->attach($this->runtime, $engine->realm->stringPrototype);
+            $this->isolate->attach($this->runtime, $engine);
         }
     }
 
@@ -294,7 +313,7 @@ final class MaglevTier implements Tier
                 continue;
             }
             if ($thrown === null && $frame->resultRegister !== null) {
-                $frame->registers[$frame->resultRegister] = $result;
+                $frame->registers[$frame->resultRegister] = $frame->isConstructing && !$result instanceof JsObject ? $frames[$index - 1]->self : $result;
             }
             $engine->depth = $depth + count($frames) - $index - 1;
             try {
@@ -364,7 +383,8 @@ final class MaglevTier implements Tier
 
     private function uninstall(CodeObject $code): void
     {
-        $code->nativeEntry = 0;
+        $code->nativeEntry = $code->nativeConstruct = 0;
+        $code->nativeCode = null;
         foreach ($this->installed as $handle => $function) {
             if ($function->code === $code) {
                 $this->isolate->dispatchTable->reset($handle);

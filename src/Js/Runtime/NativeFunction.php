@@ -10,6 +10,8 @@ use TypeError;
 
 final class NativeFunction extends JsFunction
 {
+    public int $fastEntry = 0;
+
     /** @param Closure(mixed, list<mixed>, ?JsObject): mixed $body */
     public function __construct(
         private readonly Engine $engine,

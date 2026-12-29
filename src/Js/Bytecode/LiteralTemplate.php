@@ -16,6 +16,11 @@ final class LiteralTemplate
         private readonly bool $isNested,
     ) {}
 
+    public function isShallow(): bool
+    {
+        return !$this->isNested;
+    }
+
     public function instantiate(Engine $engine): JsObject
     {
         $values = $this->values;

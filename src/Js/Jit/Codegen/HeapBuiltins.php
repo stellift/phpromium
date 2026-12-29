@@ -6,87 +6,74 @@ namespace Phpromium\Js\Jit\Codegen;
 
 use Phpromium\Js\Bytecode\CodeObject;
 use Phpromium\Js\Jit\Zend\ZendLayout;
+use Phpromium\Js\Runtime\Accessor;
 use Phpromium\Js\Runtime\JsArray;
 use Phpromium\Js\Runtime\JsObject;
+use Phpromium\Js\Runtime\NativeFunction;
 use Phpromium\Js\Runtime\Scope;
 use Phpromium\Js\Runtime\ScriptFunction;
 
 final class HeapBuiltins
 {
-    private const MAX_SCANNED_LENGTH = 4096;
+    private const MAX_UNCACHED_LENGTH = 32;
     private const NON_ASCII_MASK = -0x7F7F_7F7F_7F7F_7F80;
     private const MAX_SAFE_INTEGER = 0x1F_FFFF_FFFF_FFFF;
     private const SPECIAL_KEY = 1;
     private const OWN_ONLY = 2;
     private const LAST_DIGIT = 0x39;
 
-    /** @var array<int,int> */
-    public private(set) array $offsets = [];
-    public private(set) int $adaptorReturnOffset = 0;
-    private readonly Label $slow;
     private readonly Label $loadNamed;
-    private readonly Label $writeElement;
-    private readonly Label $callRuntime;
+    private readonly Label $findInherited;
 
     public function __construct(private readonly HeapAssembler $masm, private readonly Label $unwindException)
     {
-        $this->slow = new Label();
         $this->loadNamed = new Label();
-        $this->writeElement = new Label();
-        $this->callRuntime = new Label();
+        $this->findInherited = new Label();
     }
 
     public function generate(): void
     {
-        $this->generateSlowExit();
+        $masm = $this->masm;
+        $masm->bind($masm->slow);
+        $masm->xorl(Register::R11, Register::R11);
+        $masm->stc();
+        $masm->ret();
         $this->generateTaggedToZval();
         $this->generateZvalToTagged();
         $this->generateFindProperty();
-        $this->generateCallRuntime();
+        $masm->define(Builtin::CallRuntime, $this->generateCallRuntime(...));
+        $this->generateComputeHash();
+        $this->generateFindInherited();
+        $this->generateSeparateArray();
+        $this->generateAppendElement();
+        $this->generateCompareWithAscii();
         $this->generateWriteElement();
-        $this->define(Builtin::LoadNamed, $this->generateLoadNamed(...));
-        $this->define(Builtin::LoadSpecialNamed, $this->generateLoadSpecialNamed(...));
-        $this->define(Builtin::LoadOwnNamed, $this->generateLoadOwnNamed(...));
-        $this->define(Builtin::LoadLength, $this->generateLoadLength(...));
-        $this->define(Builtin::LoadKeyed, $this->generateLoadKeyed(...));
-        $this->define(Builtin::StoreNamed, $this->generateStoreNamed(...));
-        $this->define(Builtin::StoreKeyed, $this->generateStoreKeyed(...));
-        $this->define(Builtin::StoreScopeSlot, $this->generateStoreScopeSlot(...));
-        $this->define(Builtin::LoadScopeSlot, $this->generateLoadScopeSlot(...));
-        $this->define(Builtin::StrictEqual, $this->generateStrictEqual(...));
-        $this->define(Builtin::LooseEqual, $this->generateLooseEqual(...));
-        $this->define(Builtin::CallFunction, $this->generateCallFunction(...));
-        $this->define(Builtin::RootValue, $this->generateRootValue(...));
-        $this->define(Builtin::ReleaseHandles, $this->generateReleaseHandles(...));
-        $this->define(Builtin::ToBoolean, $this->generateToBoolean(...));
-        $this->offsets[Builtin::CallRuntime->value] = $this->callRuntime->position;
+        $masm->define(Builtin::LoadNamed, $this->generateLoadNamed(...));
+        $masm->define(Builtin::LoadSpecialNamed, $this->generateLoadSpecialNamed(...));
+        $masm->define(Builtin::LoadOwnNamed, $this->generateLoadOwnNamed(...));
+        $masm->define(Builtin::LoadLength, $this->generateLoadLength(...));
+        $masm->define(Builtin::LoadKeyed, $this->generateLoadKeyed(...));
+        $masm->define(Builtin::StoreNamed, $this->generateStoreNamed(...));
+        $masm->define(Builtin::StoreKeyed, $this->generateStoreKeyed(...));
+        $masm->define(Builtin::StoreScopeSlot, $this->generateStoreScopeSlot(...));
+        $masm->define(Builtin::LoadScopeSlot, $this->generateLoadScopeSlot(...));
+        $masm->define(Builtin::StrictEqual, $this->generateStrictEqual(...));
+        $masm->define(Builtin::LooseEqual, $this->generateLooseEqual(...));
+        $masm->define(Builtin::CallFunction, $this->generateCallFunction(...));
+        $masm->define(Builtin::RootValue, $this->generateRootValue(...));
+        $masm->define(Builtin::ReleaseHandles, $this->generateReleaseHandles(...));
+        $masm->define(Builtin::ToBoolean, $this->generateToBoolean(...));
+        $masm->define(Builtin::HasProperty, $this->generateHasProperty(...));
+        $masm->define(Builtin::RequireObject, $this->generateRequireObject(...));
+        $masm->define(Builtin::DefineField, $this->generateDefineField(...));
+        $masm->define(Builtin::ArrayPush, $this->generateArrayPush(...));
+        $masm->define(Builtin::CallConstructor, $this->generateCallConstructor(...));
+        $masm->define(Builtin::CompactHandles, $this->generateCompactHandles(...));
     }
 
-    private function define(Builtin $builtin, callable $generate): void
-    {
-        $this->masm->align(16);
-        $this->offsets[$builtin->value] = $this->masm->pcOffset();
-        $generate($this->masm);
-    }
 
-    private function generateSlowExit(): void
-    {
-        $this->masm->bind($this->slow);
-        $this->masm->stc();
-        $this->masm->ret();
-    }
 
-    private function succeed(): void
-    {
-        $this->masm->clc();
-        $this->masm->ret();
-    }
 
-    private function returnConstant(int $bits): void
-    {
-        $this->masm->movq(Register::RAX, $bits);
-        $this->succeed();
-    }
 
     private function generateTaggedToZval(): void
     {
@@ -188,7 +175,7 @@ final class HeapBuiltins
             $masm->cmpl(Register::RCX, $type);
             $masm->j(Condition::Equal, $target);
         }
-        $this->returnConstant(TaggedValue::UNDEFINED);
+        $masm->returnConstant(TaggedValue::UNDEFINED);
         $masm->bind($isObject);
         $masm->cmpq(Register::RAX, IsolateData::field(IsolateData::NULL_OBJECT));
         $masm->j(Condition::Equal, $isNull);
@@ -196,11 +183,11 @@ final class HeapBuiltins
         $masm->j(Condition::Equal, $isHole);
         $masm->movq(Register::RCX, TaggedValue::OBJECT_TAG);
         $masm->orq(Register::RAX, Register::RCX);
-        $this->succeed();
+        $masm->succeed();
         $masm->bind($isString);
         $masm->movq(Register::RCX, TaggedValue::STRING_TAG);
         $masm->orq(Register::RAX, Register::RCX);
-        $this->succeed();
+        $masm->succeed();
         $masm->bind($isLong);
         $masm->movslq(Register::RCX, Register::RAX);
         $masm->cmpq(Register::RCX, Register::RAX);
@@ -208,22 +195,22 @@ final class HeapBuiltins
         $masm->movl(Register::RAX, Register::RAX);
         $masm->movq(Register::RCX, TaggedValue::SMI_TAG);
         $masm->orq(Register::RAX, Register::RCX);
-        $this->succeed();
+        $masm->succeed();
         $masm->bind($isBig);
         $masm->cvtqsi2sd(DoubleRegister::SCRATCH, Register::RAX);
         $masm->movqFromDouble(Register::RAX, DoubleRegister::SCRATCH);
-        $this->succeed();
+        $masm->succeed();
         $masm->bind($isDouble);
         $masm->movqToDouble(DoubleRegister::SCRATCH, Register::RAX);
         $masm->ucomisd(DoubleRegister::SCRATCH, DoubleRegister::SCRATCH);
         $masm->j(Condition::ParityEven, $isNaN);
-        $this->succeed();
+        $masm->succeed();
         foreach ([
             [$isNaN, TaggedValue::CANONICAL_NAN], [$isNull, TaggedValue::NULL], [$isHole, TaggedValue::HOLE],
             [$isFalse, TaggedValue::FALSE], [$isTrue, TaggedValue::TRUE],
         ] as [$label, $bits]) {
             $masm->bind($label);
-            $this->returnConstant($bits);
+            $masm->returnConstant($bits);
         }
         $masm->bind($isReference);
         $masm->leaq(Register::RSI, new Operand(Register::RAX, ZendLayout::REFERENCE_VALUE));
@@ -285,13 +272,11 @@ final class HeapBuiltins
         $masm->ret();
     }
 
-    private function generateCallRuntime(): void
+    private function generateCallRuntime(HeapAssembler $masm): void
     {
-        $masm = $this->masm;
         [$loop, $converted, $threw, $isString, $uncounted, $keep] = array_map(static fn() => new Label(), range(0, 5));
         [$count, $index, $values, $savedStack] = [Register::R14, Register::R15, Register::R12, Register::RBX];
-        $masm->align(16);
-        $masm->bind($this->callRuntime);
+        $masm->bind($masm->callRuntime);
         $masm->movq(Register::RAX, new Operand(Register::RSP));
         $masm->movq(IsolateData::field(IsolateData::CALLER_PC), Register::RAX);
         $masm->leaq(Register::RSI, new Operand(Register::RSP, IsolateData::WORD));
@@ -362,7 +347,7 @@ final class HeapBuiltins
     private function generateLoadNamed(HeapAssembler $masm): void
     {
         [$object, $kind] = [Register::R14, Register::R15];
-        [$isString, $hasObject, $lookUp, $found, $missing, $isNull, $isUndefined, $noAccessors, $isOrdinary] = array_map(static fn() => new Label(), range(0, 8));
+        [$isString, $hasObject, $lookUp, $found, $missing, $isNull, $isUndefined, $noAccessors, $isOrdinary, $isAccessor] = array_map(static fn() => new Label(), range(0, 9));
         $masm->xorl(Register::R12, Register::R12);
         $masm->bind($this->loadNamed);
         $masm->untag(Register::R9, Register::RSI);
@@ -371,7 +356,7 @@ final class HeapBuiltins
         $masm->j(Condition::NotEqual, $isString);
         $masm->untag($object, Register::RDI);
         $masm->loadClassKind($kind, $object);
-        $masm->jumpUnlessKind($kind, ClassTable::JS_OBJECT, $this->slow);
+        $masm->jumpUnlessKind($kind, ClassTable::JS_OBJECT, $masm->slow);
         $masm->bind($lookUp);
         $masm->loadArray(Register::R8, $object, JsObject::class, 'properties');
         $masm->call($masm->findProperty);
@@ -383,29 +368,29 @@ final class HeapBuiltins
         $masm->movq(Register::RSI, Register::R11);
         $masm->call($masm->zvalToTagged);
         $masm->popq(Register::RSI);
-        $this->succeed();
+        $masm->succeed();
         $masm->bind($isNull);
         $masm->cmpl(Register::R12, self::OWN_ONLY);
-        $masm->j(Condition::Equal, $this->slow);
-        $masm->jumpUnlessKind($kind, ClassTable::HAS_ORDINARY_GET, $this->slow);
+        $masm->j(Condition::Equal, $masm->slow);
+        $masm->jumpUnlessKind($kind, ClassTable::HAS_ORDINARY_GET, $masm->slow);
         $masm->loadArray(Register::R8, $object, JsObject::class, 'accessors');
         $masm->cmpl(new Operand(Register::R8, ZendLayout::ARRAY_COUNT), 0);
-        $masm->j(Condition::NotEqual, $this->slow);
+        $masm->j(Condition::NotEqual, $masm->slow);
         $masm->bind($isUndefined);
-        $this->returnConstant(TaggedValue::UNDEFINED);
+        $masm->returnConstant(TaggedValue::UNDEFINED);
         $masm->bind($missing);
-        $masm->jumpUnlessKind($kind, ClassTable::HAS_ORDINARY_GET, $this->slow);
+        $masm->jumpUnlessKind($kind, ClassTable::HAS_ORDINARY_GET, $masm->slow);
         $masm->testl(Register::R12, Register::R12);
         $masm->j(Condition::Equal, $isOrdinary);
         $masm->cmpl(Register::R12, self::OWN_ONLY);
-        $masm->j(Condition::Equal, $this->slow);
-        $masm->jumpIfKind($kind, ClassTable::IS_ARRAY | ClassTable::IS_FUNCTION, $this->slow);
+        $masm->j(Condition::Equal, $masm->slow);
+        $masm->jumpIfKind($kind, ClassTable::IS_ARRAY | ClassTable::IS_FUNCTION, $masm->slow);
         $masm->bind($isOrdinary);
         $masm->loadArray(Register::R8, $object, JsObject::class, 'accessors');
         $masm->cmpl(new Operand(Register::R8, ZendLayout::ARRAY_COUNT), 0);
         $masm->j(Condition::Equal, $noAccessors);
         $masm->call($masm->findProperty);
-        $masm->j(Condition::Equal, $this->slow);
+        $masm->j(Condition::Equal, $isAccessor);
         $masm->bind($noAccessors);
         $masm->movzbl(Register::RAX, $masm->slot($object, JsObject::class, 'prototype', ZendLayout::ZVAL_TYPE));
         $masm->cmpl(Register::RAX, ZendLayout::TYPE_OBJECT);
@@ -413,25 +398,40 @@ final class HeapBuiltins
         $masm->movq($object, $masm->slot($object, JsObject::class, 'prototype'));
         $masm->bind($hasObject);
         $masm->loadClassKind($kind, $object);
-        $masm->jumpUnlessKind($kind, ClassTable::HAS_ORDINARY_GET, $this->slow);
+        $masm->jumpUnlessKind($kind, ClassTable::HAS_ORDINARY_GET, $masm->slow);
         $masm->jmp($lookUp);
         $masm->bind($isString);
         $masm->cmpl(Register::R10, TaggedValue::STRING_TAG_SHORT);
-        $masm->j(Condition::NotEqual, $this->slow);
+        $masm->j(Condition::NotEqual, $masm->slow);
         $masm->movq($object, IsolateData::field(IsolateData::STRING_PROTOTYPE));
         $masm->jmp($hasObject);
+        $masm->bind($isAccessor);
+        $this->exitWithGetter();
+    }
+
+    private function exitWithGetter(): void
+    {
+        $masm = $this->masm;
+        $masm->movq(Register::RAX, new Operand(Register::R11));
+        $masm->movzbl(Register::RCX, $masm->slot(Register::RAX, Accessor::class, 'getter', ZendLayout::ZVAL_TYPE));
+        $masm->cmpl(Register::RCX, ZendLayout::TYPE_OBJECT);
+        $masm->j(Condition::NotEqual, $masm->slow);
+        $masm->movq(Register::RCX, $masm->slot(Register::RAX, Accessor::class, 'getter'));
+        $masm->tag(Register::R11, Register::RCX, TaggedValue::OBJECT_TAG);
+        $masm->stc();
+        $masm->ret();
     }
 
     private function generateLoadLength(HeapAssembler $masm): void
     {
         [$object, $kind] = [Register::R14, Register::R15];
-        [$isString, $isArray, $scan, $scanTail, $isAscii] = array_map(static fn() => new Label(), range(0, 4));
+        [$isString, $isArray] = [new Label(), new Label()];
         $masm->loadTag(Register::RDI);
         $masm->untag($object, Register::RDI);
         $masm->cmpl(Register::R10, TaggedValue::STRING_TAG_SHORT);
         $masm->j(Condition::Equal, $isString);
         $masm->cmpl(Register::R10, TaggedValue::OBJECT_TAG_SHORT);
-        $masm->j(Condition::NotEqual, $this->slow);
+        $masm->j(Condition::NotEqual, $masm->slow);
         $masm->loadClassKind($kind, $object);
         $masm->jumpIfKind($kind, ClassTable::IS_ARRAY, $isArray);
         $masm->movl(Register::R12, self::SPECIAL_KEY);
@@ -441,71 +441,63 @@ final class HeapBuiltins
         $masm->movl(Register::RAX, new Operand(Register::R8, ZendLayout::ARRAY_COUNT));
         $masm->tag(Register::RCX, Register::RAX, TaggedValue::SMI_TAG);
         $masm->movq(Register::RAX, Register::RCX);
-        $this->succeed();
+        $masm->succeed();
         $masm->bind($isString);
-        $this->jumpUnlessAscii($object, $this->slow);
+        $masm->call($masm->compareWithAscii);
+        $masm->j(Condition::NotEqual, $masm->slow);
         $masm->movq(Register::RAX, new Operand($object, ZendLayout::STRING_LENGTH));
         $masm->tag(Register::RCX, Register::RAX, TaggedValue::SMI_TAG);
         $masm->movq(Register::RAX, Register::RCX);
-        $this->succeed();
+        $masm->succeed();
     }
 
-    private function jumpUnlessAscii(Register $string, Label $target): void
-    {
-        $masm = $this->masm;
-        [$words, $bytes, $done] = array_map(static fn() => new Label(), range(0, 2));
-        $masm->movq(Register::RCX, new Operand($string, ZendLayout::STRING_LENGTH));
-        $masm->cmpq(Register::RCX, self::MAX_SCANNED_LENGTH);
-        $masm->j(Condition::Above, $target);
-        $masm->leaq(Register::R8, new Operand($string, ZendLayout::STRING_BYTES));
-        $masm->movq(Register::R10, self::NON_ASCII_MASK);
-        $masm->bind($words);
-        $masm->cmpq(Register::RCX, IsolateData::WORD);
-        $masm->j(Condition::Below, $bytes);
-        $masm->movq(Register::RAX, new Operand(Register::R8));
-        $masm->testq(Register::RAX, Register::R10);
-        $masm->j(Condition::NotEqual, $target);
-        $masm->addq(Register::R8, IsolateData::WORD);
-        $masm->subq(Register::RCX, IsolateData::WORD);
-        $masm->jmp($words);
-        $masm->bind($bytes);
-        $masm->subl(Register::RCX, 1);
-        $masm->j(Condition::Negative, $done);
-        $masm->movzbl(Register::RAX, new Operand(Register::R8));
-        $masm->cmpl(Register::RAX, 0x80);
-        $masm->j(Condition::AboveEqual, $target);
-        $masm->addq(Register::R8, 1);
-        $masm->jmp($bytes);
-        $masm->bind($done);
-    }
 
     private function loadKeyIfOrdinary(): void
     {
         $masm = $this->masm;
-        $masm->jumpIfNotTag(Register::RSI, TaggedValue::STRING_TAG_SHORT, $this->slow);
+        $masm->jumpIfNotTag(Register::RSI, TaggedValue::STRING_TAG_SHORT, $masm->slow);
+        $hasHash = new Label();
         $masm->untag(Register::R9, Register::RSI);
         $masm->cmpq(new Operand(Register::R9, ZendLayout::STRING_HASH), 0);
-        $masm->j(Condition::Equal, $this->slow);
+        $masm->j(Condition::NotEqual, $hasHash);
+        $masm->call($masm->computeHash);
+        $masm->bind($hasHash);
         $masm->movzbl(Register::RAX, new Operand(Register::R9, ZendLayout::STRING_BYTES));
         $masm->cmpl(Register::RAX, self::LAST_DIGIT);
-        $masm->j(Condition::BelowEqual, $this->slow);
+        $masm->j(Condition::BelowEqual, $masm->slow);
     }
 
     private function generateLoadKeyed(HeapAssembler $masm): void
     {
-        $isNamed = new Label();
-        $masm->jumpIfNotTag(Register::RDI, TaggedValue::OBJECT_TAG_SHORT, $this->slow);
+        [$isNamed, $isNotObject] = [new Label(), new Label()];
+        $masm->jumpIfNotTag(Register::RDI, TaggedValue::OBJECT_TAG_SHORT, $isNotObject);
         $masm->jumpIfNotSmi(Register::RSI, $isNamed);
         $this->loadArrayElement();
         $masm->pushq(Register::RSI);
         $masm->movq(Register::RSI, Register::R11);
         $masm->call($masm->zvalToTagged);
         $masm->popq(Register::RSI);
-        $this->succeed();
+        $masm->succeed();
         $masm->bind($isNamed);
         $this->loadKeyIfOrdinary();
         $masm->movl(Register::R12, self::SPECIAL_KEY);
         $masm->jmp($this->loadNamed);
+        $masm->bind($isNotObject);
+        $masm->cmpl(Register::R10, TaggedValue::STRING_TAG_SHORT);
+        $masm->j(Condition::NotEqual, $masm->slow);
+        $masm->jumpIfNotSmi(Register::RSI, $masm->slow);
+        $masm->untag(Register::R14, Register::RDI);
+        $masm->call($masm->compareWithAscii);
+        $masm->j(Condition::NotEqual, $masm->slow);
+        $masm->movl(Register::RCX, Register::RSI);
+        $masm->cmpq(Register::RCX, new Operand(Register::R14, ZendLayout::STRING_LENGTH));
+        $masm->j(Condition::AboveEqual, $masm->slow);
+        $masm->addq(Register::RCX, Register::R14);
+        $masm->movzbl(Register::RAX, new Operand(Register::RCX, ZendLayout::STRING_BYTES));
+        $masm->shlq(Register::RAX, 3);
+        $masm->addq(Register::RAX, IsolateData::field(IsolateData::CHARACTERS));
+        $masm->movq(Register::RAX, new Operand(Register::RAX));
+        $masm->returnTagged(Register::RAX, TaggedValue::STRING_TAG);
     }
 
     private function loadArrayElement(): void
@@ -513,15 +505,15 @@ final class HeapBuiltins
         $masm = $this->masm;
         $masm->untag(Register::R14, Register::RDI);
         $masm->loadClassKind(Register::R15, Register::R14);
-        $masm->jumpUnlessKind(Register::R15, ClassTable::IS_ARRAY, $this->slow);
+        $masm->jumpUnlessKind(Register::R15, ClassTable::IS_ARRAY, $masm->slow);
         $masm->loadArray(Register::R8, Register::R14, JsArray::class, 'items');
-        $masm->jumpUnlessPacked(Register::R8, $this->slow);
+        $masm->jumpUnlessPacked(Register::R8, $masm->slow);
         $masm->cmpl(Register::RSI, new Operand(Register::R8, ZendLayout::ARRAY_USED));
-        $masm->j(Condition::AboveEqual, $this->slow);
+        $masm->j(Condition::AboveEqual, $masm->slow);
         $masm->loadElementAddress(Register::R11, Register::R8, Register::RSI);
         $masm->movzbl(Register::RAX, new Operand(Register::R11, ZendLayout::ZVAL_TYPE));
         $masm->cmpl(Register::RAX, ZendLayout::TYPE_NULL);
-        $masm->j(Condition::BelowEqual, $this->slow);
+        $masm->j(Condition::BelowEqual, $masm->slow);
     }
 
     private function generateWriteElement(): void
@@ -529,12 +521,12 @@ final class HeapBuiltins
         $masm = $this->masm;
         [$hasNoOldValue, $done] = [new Label(), new Label()];
         $masm->align(16);
-        $masm->bind($this->writeElement);
+        $masm->bind($masm->writeElement);
         $masm->movl(Register::RCX, new Operand(Register::R11, ZendLayout::ZVAL_TYPE));
         $masm->movl(Register::RAX, Register::RCX);
         $masm->andl(Register::RAX, 0xFF);
         $masm->cmpl(Register::RAX, ZendLayout::TYPE_REFERENCE);
-        $masm->j(Condition::AboveEqual, $this->slow);
+        $masm->j(Condition::AboveEqual, $masm->slow);
         $masm->movl(Register::RAX, Register::RCX);
         $masm->andl(Register::RAX, ZendLayout::REFCOUNTED_TYPES);
         $masm->j(Condition::Equal, $hasNoOldValue);
@@ -550,13 +542,13 @@ final class HeapBuiltins
         $masm->j(Condition::Equal, $done);
         $masm->retain(Register::RAX);
         $masm->bind($done);
-        $this->succeed();
+        $masm->succeed();
     }
 
     private function generateStoreNamed(HeapAssembler $masm): void
     {
         $masm->untag(Register::R9, Register::RSI);
-        $masm->jumpIfNotTag(Register::RDI, TaggedValue::OBJECT_TAG_SHORT, $this->slow);
+        $masm->jumpIfNotTag(Register::RDI, TaggedValue::OBJECT_TAG_SHORT, $masm->slow);
         $this->storeProperty();
     }
 
@@ -564,38 +556,334 @@ final class HeapBuiltins
     {
         $masm = $this->masm;
         $object = Register::R14;
-        $hasNoFlags = new Label();
+        [$hasNoFlags, $isNew, $isUnguarded] = array_map(static fn() => new Label(), range(0, 2));
         $masm->untag($object, Register::RDI);
         $masm->loadClassKind(Register::R15, $object);
-        $masm->jumpUnlessKind(Register::R15, ClassTable::HAS_ORDINARY_SET, $this->slow);
+        $masm->jumpUnlessKind(Register::R15, ClassTable::HAS_ORDINARY_SET, $masm->slow);
         $masm->loadArray(Register::R8, $object, JsObject::class, 'flags');
         $masm->cmpl(new Operand(Register::R8, ZendLayout::ARRAY_COUNT), 0);
         $masm->j(Condition::Equal, $hasNoFlags);
         $masm->call($masm->findProperty);
-        $masm->j(Condition::Equal, $this->slow);
+        $masm->j(Condition::Equal, $masm->slow);
         $masm->bind($hasNoFlags);
-        $masm->loadArray(Register::R8, $object, JsObject::class, 'properties');
-        $masm->jumpUnlessWritable(Register::R8, $this->slow);
+        $masm->leaq(Register::R11, $masm->slot($object, JsObject::class, 'properties'));
+        $masm->call($masm->separateArray);
         $masm->call($masm->findProperty);
-        $masm->j(Condition::NotEqual, $this->slow);
+        $masm->j(Condition::NotEqual, $isNew);
+        $masm->jmp($masm->writeElement);
+        $masm->bind($isNew);
+        $masm->jumpIfKind(Register::R15, ClassTable::IS_FUNCTION, $masm->slow);
+        $masm->cmpl($masm->slot($object, JsObject::class, 'extensible', ZendLayout::ZVAL_TYPE), ZendLayout::TYPE_TRUE);
+        $masm->j(Condition::NotEqual, $masm->slow);
+        $masm->movq(Register::RAX, IsolateData::field(IsolateData::HAS_PROXIES));
+        $masm->cmpl(new Operand(Register::RAX, ZendLayout::ZVAL_TYPE), ZendLayout::TYPE_FALSE);
+        $masm->j(Condition::NotEqual, $masm->slow);
+        $masm->movq(Register::R12, Register::R8);
+        $masm->movq(Register::RAX, IsolateData::field(IsolateData::GUARDED_KEYS));
+        $masm->movq(Register::R8, new Operand(Register::RAX));
+        $masm->call($masm->findProperty);
+        $masm->j(Condition::NotEqual, $isUnguarded);
+        $masm->call($this->findInherited);
+        $masm->bind($isUnguarded);
+        $masm->movq(Register::RSI, Register::R9);
+        $this->insert(Register::R12, IsolateData::ADD_PROPERTY, Register::RDX);
+        $masm->succeed();
+    }
+
+    private function insert(Register $array, int $function, Register $valueParameter): void
+    {
+        $masm = $this->masm;
+        $isUncounted = new Label();
+        $masm->subq(Register::RSP, 2 * IsolateData::WORD);
+        $masm->movq(Register::RAX, Register::RDX);
+        $masm->movq(Register::RDI, Register::RSP);
+        $masm->call($masm->taggedToZval);
+        $masm->andl(Register::RCX, ZendLayout::REFCOUNTED_TYPES);
+        $masm->j(Condition::Equal, $isUncounted);
+        $masm->retain(Register::RAX);
+        $masm->bind($isUncounted);
+        $masm->movq(Register::RDI, $array);
+        $masm->movq($valueParameter, Register::RSP);
+        $masm->callAligned(IsolateData::field($function));
+        $masm->addq(Register::RSP, 2 * IsolateData::WORD);
+    }
+
+    private function generateComputeHash(): void
+    {
+        $masm = $this->masm;
+        $masm->align(16);
+        $masm->bind($masm->computeHash);
+        $saved = [Register::RDI, Register::RSI, Register::RDX, Register::R9];
+        array_map($masm->pushq(...), $saved);
+        $masm->movq(Register::RDI, Register::R9);
+        $masm->callAligned(IsolateData::field(IsolateData::HASH_STRING));
+        array_map($masm->popq(...), array_reverse($saved));
+        $masm->ret();
+    }
+
+    private function generateFindInherited(): void
+    {
+        $masm = $this->masm;
+        [$object, $kind] = [Register::R14, Register::R15];
+        [$loop, $hasNoAccessors, $isDone, $next, $fail] = array_map(static fn() => new Label(), range(0, 4));
+        $masm->align(16);
+        $masm->bind($this->findInherited);
+        $masm->bind($loop);
+        $masm->loadClassKind($kind, $object);
+        $masm->jumpUnlessKind($kind, ClassTable::HAS_ORDINARY_GET, $fail);
+        $masm->jumpIfKind($kind, ClassTable::IS_ARRAY | ClassTable::IS_FUNCTION, $fail);
+        $masm->loadArray(Register::R8, $object, JsObject::class, 'accessors');
+        $masm->cmpl(new Operand(Register::R8, ZendLayout::ARRAY_COUNT), 0);
+        $masm->j(Condition::Equal, $hasNoAccessors);
+        $masm->call($masm->findProperty);
+        $masm->j(Condition::Equal, $fail);
+        $masm->bind($hasNoAccessors);
+        $masm->loadArray(Register::R8, $object, JsObject::class, 'properties');
+        $masm->call($masm->findProperty);
+        $masm->j(Condition::NotEqual, $next);
+        $masm->loadArray(Register::R8, $object, JsObject::class, 'flags');
+        $masm->call($masm->findProperty);
+        $masm->j(Condition::Equal, $fail);
+        $masm->bind($isDone);
+        $masm->ret();
+        $masm->bind($next);
+        $this->loadPrototype($object, $isDone);
+        $masm->jmp($loop);
+        $masm->bind($fail);
+        $masm->addq(Register::RSP, IsolateData::WORD);
+        $masm->jmp($masm->slow);
+    }
+
+    private function loadPrototype(Register $object, Label $isMissing): void
+    {
+        $masm = $this->masm;
+        $masm->movzbl(Register::RAX, $masm->slot($object, JsObject::class, 'prototype', ZendLayout::ZVAL_TYPE));
+        $masm->cmpl(Register::RAX, ZendLayout::TYPE_OBJECT);
+        $masm->j(Condition::NotEqual, $isMissing);
+        $masm->movq($object, $masm->slot($object, JsObject::class, 'prototype'));
+    }
+
+    private function jumpUnlessPlainObject(Register $object, Label $target): void
+    {
+        $masm = $this->masm;
+        $masm->movq(Register::RAX, new Operand($object, ZendLayout::OBJECT_CLASS));
+        $masm->cmpq(Register::RAX, IsolateData::field(IsolateData::JS_OBJECT_CLASS));
+        $masm->j(Condition::NotEqual, $target);
+    }
+
+    private function generateHasProperty(HeapAssembler $masm): void
+    {
+        $object = Register::R14;
+        [$loop, $isMissing, $isFound] = array_map(static fn() => new Label(), range(0, 2));
+        $masm->jumpIfNotTag(Register::RDI, TaggedValue::OBJECT_TAG_SHORT, $masm->slow);
+        $masm->untag($object, Register::RDI);
+        $this->loadKeyIfOrdinary();
+        $masm->bind($loop);
+        $this->jumpUnlessPlainObject($object, $masm->slow);
+        foreach (['properties', 'accessors'] as $property) {
+            $masm->loadArray(Register::R8, $object, JsObject::class, $property);
+            $masm->call($masm->findProperty);
+            $masm->j(Condition::Equal, $isFound);
+        }
+        $this->loadPrototype($object, $isMissing);
+        $masm->jmp($loop);
+        $masm->bind($isFound);
+        $masm->returnConstant(TaggedValue::TRUE);
+        $masm->bind($isMissing);
+        $masm->returnConstant(TaggedValue::FALSE);
+    }
+
+    private function generateRequireObject(HeapAssembler $masm): void
+    {
+        $this->jumpIfNullish(Register::RDI, $masm->slow);
+        $masm->succeed();
+    }
+
+    private function generateDefineField(HeapAssembler $masm): void
+    {
+        $object = Register::R14;
+        $masm->untag($object, Register::RDI);
+        $this->jumpUnlessPlainObject($object, $masm->slow);
+        $this->loadKeyIfOrdinary();
+        foreach (['flags', 'accessors'] as $property) {
+            $masm->loadArray(Register::R8, $object, JsObject::class, $property);
+            $masm->cmpl(new Operand(Register::R8, ZendLayout::ARRAY_COUNT), 0);
+            $masm->j(Condition::NotEqual, $masm->slow);
+        }
+        $masm->leaq(Register::R11, $masm->slot($object, JsObject::class, 'properties'));
+        $masm->call($masm->separateArray);
+        $masm->call($masm->findProperty);
+        $masm->j(Condition::Equal, $masm->writeElement);
+        $masm->movq(Register::R12, Register::R8);
+        $masm->movq(Register::RSI, Register::R9);
+        $this->insert(Register::R12, IsolateData::ADD_PROPERTY, Register::RDX);
+        $masm->succeed();
+    }
+
+    private function generateSeparateArray(): void
+    {
+        $masm = $this->masm;
+        [$isValue, $isShared, $isImmutable] = array_map(static fn() => new Label(), range(0, 2));
+        $masm->align(16);
+        $masm->bind($masm->separateArray);
         $masm->movzbl(Register::RAX, new Operand(Register::R11, ZendLayout::ZVAL_TYPE));
-        $masm->cmpl(Register::RAX, ZendLayout::TYPE_NULL);
-        $masm->j(Condition::BelowEqual, $this->slow);
-        $masm->jmp($this->writeElement);
+        $masm->cmpl(Register::RAX, ZendLayout::TYPE_ARRAY);
+        $masm->j(Condition::Equal, $isValue);
+        $masm->movq(Register::R11, new Operand(Register::R11));
+        $masm->addq(Register::R11, ZendLayout::REFERENCE_VALUE);
+        $masm->bind($isValue);
+        $masm->movq(Register::R8, new Operand(Register::R11));
+        $masm->jumpUnlessWritable(Register::R8, $isShared);
+        $masm->ret();
+        $masm->bind($isShared);
+        $saved = [Register::RDI, Register::RSI, Register::RDX, Register::R9, Register::R11, Register::R8];
+        array_map($masm->pushq(...), $saved);
+        $masm->movq(Register::RDI, Register::R8);
+        $masm->callAligned(IsolateData::field(IsolateData::DUPLICATE_ARRAY));
+        array_map($masm->popq(...), array_reverse($saved));
+        $masm->movq(new Operand(Register::R11), Register::RAX);
+        $masm->movl(new Operand(Register::R11, ZendLayout::ZVAL_TYPE), ZendLayout::COUNTED_ARRAY);
+        $masm->jumpIfImmutable(Register::R8, Register::RCX, $isImmutable);
+        $masm->subl(new Operand(Register::R8, ZendLayout::REFCOUNT), 1);
+        $masm->bind($isImmutable);
+        $masm->movq(Register::R8, Register::RAX);
+        $masm->ret();
+    }
+
+    private function generateAppendElement(): void
+    {
+        $masm = $this->masm;
+        [$isNext, $isFirst] = [new Label(), new Label()];
+        $masm->align(16);
+        $masm->bind($masm->appendElement);
+        $masm->cmpl($masm->slot(Register::R14, JsArray::class, 'frozen', ZendLayout::ZVAL_TYPE), ZendLayout::TYPE_FALSE);
+        $masm->j(Condition::NotEqual, $masm->slow);
+        $masm->cmpl($masm->slot(Register::R14, JsObject::class, 'extensible', ZendLayout::ZVAL_TYPE), ZendLayout::TYPE_TRUE);
+        $masm->j(Condition::NotEqual, $masm->slow);
+        $masm->leaq(Register::R11, $masm->slot(Register::R14, JsArray::class, 'items'));
+        $masm->call($masm->separateArray);
+        $masm->movl(Register::RCX, new Operand(Register::R8, ZendLayout::ARRAY_COUNT));
+        $masm->cmpl(Register::RCX, new Operand(Register::R8, ZendLayout::ARRAY_USED));
+        $masm->j(Condition::NotEqual, $masm->slow);
+        $masm->testl(Register::RCX, Register::RCX);
+        $masm->j(Condition::Equal, $isFirst);
+        $masm->jumpUnlessPacked(Register::R8, $masm->slow);
+        $masm->cmpq(Register::RCX, new Operand(Register::R8, ZendLayout::ARRAY_NEXT_INDEX));
+        $masm->j(Condition::Equal, $isNext);
+        $masm->jmp($masm->slow);
+        $masm->bind($isFirst);
+        $masm->cmpq(new Operand(Register::R8, ZendLayout::ARRAY_NEXT_INDEX), 0);
+        $masm->j(Condition::Greater, $masm->slow);
+        $masm->bind($isNext);
+        $masm->movq(Register::R12, Register::R8);
+        $this->insert(Register::R12, IsolateData::APPEND_ELEMENT, Register::RSI);
+        $masm->movl(Register::RAX, new Operand(Register::R12, ZendLayout::ARRAY_COUNT));
+        $masm->returnTagged(Register::RAX, TaggedValue::SMI_TAG);
+    }
+
+    private function generateArrayPush(HeapAssembler $masm): void
+    {
+        $masm->movq(Register::RDX, Register::RSI);
+        $masm->untag(Register::R14, Register::RDI);
+        $masm->jmp($masm->appendElement);
+    }
+
+    private function generateCompareWithAscii(): void
+    {
+        $masm = $this->masm;
+        $string = Register::R14;
+        [$scan, $hasHash, $isAscii, $isDone] = array_map(static fn() => new Label(), range(0, 3));
+        $masm->align(16);
+        $masm->bind($masm->compareWithAscii);
+        $masm->movq(Register::RCX, new Operand($string, ZendLayout::STRING_LENGTH));
+        $masm->cmpq(Register::RCX, self::MAX_UNCACHED_LENGTH);
+        $masm->j(Condition::BelowEqual, $scan);
+        $masm->movq(Register::RAX, new Operand($string, ZendLayout::STRING_HASH));
+        $masm->testq(Register::RAX, Register::RAX);
+        $masm->j(Condition::NotEqual, $hasHash);
+        $saved = [Register::RDI, Register::RSI, Register::RDX];
+        array_map($masm->pushq(...), $saved);
+        $masm->movq(Register::RDI, $string);
+        $masm->callAligned(IsolateData::field(IsolateData::HASH_STRING));
+        array_map($masm->popq(...), array_reverse($saved));
+        $masm->bind($hasHash);
+        $masm->movl(Register::RCX, Register::RAX);
+        $masm->andl(Register::RCX, IsolateData::ASCII_HASH_COUNT - 1);
+        $masm->shlq(Register::RCX, 3);
+        $masm->addq(Register::RCX, IsolateData::field(IsolateData::ASCII_HASHES));
+        $masm->cmpq(new Operand(Register::RCX), Register::RAX);
+        $masm->j(Condition::Equal, $isDone);
+        $masm->pushq(Register::RCX);
+        $masm->pushq(Register::RAX);
+        $masm->call($scan);
+        $masm->popq(Register::RAX);
+        $masm->popq(Register::RCX);
+        $masm->j(Condition::NotEqual, $isDone);
+        $masm->movq(new Operand(Register::RCX), Register::RAX);
+        $masm->bind($isDone);
+        $masm->ret();
+        $masm->bind($scan);
+        $this->scanForNonAscii($string);
+    }
+
+    private function scanForNonAscii(Register $string): void
+    {
+        $masm = $this->masm;
+        [$words, $bytes, $done, $isOther] = array_map(static fn() => new Label(), range(0, 3));
+        $masm->movq(Register::RCX, new Operand($string, ZendLayout::STRING_LENGTH));
+        $masm->leaq(Register::R8, new Operand($string, ZendLayout::STRING_BYTES));
+        $masm->movq(Register::R10, self::NON_ASCII_MASK);
+        $masm->bind($words);
+        $masm->cmpq(Register::RCX, IsolateData::WORD);
+        $masm->j(Condition::Below, $bytes);
+        $masm->movq(Register::RAX, new Operand(Register::R8));
+        $masm->testq(Register::RAX, Register::R10);
+        $masm->j(Condition::NotEqual, $isOther);
+        $masm->addq(Register::R8, IsolateData::WORD);
+        $masm->subq(Register::RCX, IsolateData::WORD);
+        $masm->jmp($words);
+        $masm->bind($bytes);
+        $masm->subl(Register::RCX, 1);
+        $masm->j(Condition::Negative, $done);
+        $masm->movzbl(Register::RAX, new Operand(Register::R8));
+        $masm->cmpl(Register::RAX, 0x80);
+        $masm->j(Condition::AboveEqual, $isOther);
+        $masm->addq(Register::R8, 1);
+        $masm->jmp($bytes);
+        $masm->bind($done);
+        $masm->cmpl(Register::RAX, Register::RAX);
+        $masm->ret();
+        $masm->bind($isOther);
+        $masm->orl(Register::RAX, 1);
+        $masm->ret();
     }
 
     private function generateStoreKeyed(HeapAssembler $masm): void
     {
-        $isNamed = new Label();
-        $masm->jumpIfNotTag(Register::RDI, TaggedValue::OBJECT_TAG_SHORT, $this->slow);
+        [$isNamed, $isBeyond] = [new Label(), new Label()];
+        $masm->jumpIfNotTag(Register::RDI, TaggedValue::OBJECT_TAG_SHORT, $masm->slow);
         $masm->jumpIfNotSmi(Register::RSI, $isNamed);
-        $this->loadArrayElement();
-        $masm->jumpUnlessKind(Register::R15, ClassTable::HAS_ORDINARY_SET, $this->slow);
-        $masm->jumpUnlessWritable(Register::R8, $this->slow);
-        $masm->movzbl(Register::RAX, $masm->slot(Register::R14, JsArray::class, 'frozen', ZendLayout::ZVAL_TYPE));
-        $masm->cmpl(Register::RAX, ZendLayout::TYPE_FALSE);
-        $masm->j(Condition::NotEqual, $this->slow);
-        $masm->jmp($this->writeElement);
+        $masm->untag(Register::R14, Register::RDI);
+        $masm->loadClassKind(Register::R15, Register::R14);
+        $masm->jumpUnlessKind(Register::R15, ClassTable::IS_ARRAY, $masm->slow);
+        $masm->jumpUnlessKind(Register::R15, ClassTable::HAS_ORDINARY_SET, $masm->slow);
+        $masm->loadArray(Register::R8, Register::R14, JsArray::class, 'items');
+        $masm->cmpl(Register::RSI, new Operand(Register::R8, ZendLayout::ARRAY_USED));
+        $masm->j(Condition::AboveEqual, $isBeyond);
+        $masm->jumpUnlessPacked(Register::R8, $masm->slow);
+        $masm->cmpl($masm->slot(Register::R14, JsArray::class, 'frozen', ZendLayout::ZVAL_TYPE), ZendLayout::TYPE_FALSE);
+        $masm->j(Condition::NotEqual, $masm->slow);
+        $masm->loadElementAddress(Register::R11, Register::R8, Register::RSI);
+        $masm->movzbl(Register::RAX, new Operand(Register::R11, ZendLayout::ZVAL_TYPE));
+        $masm->cmpl(Register::RAX, ZendLayout::TYPE_NULL);
+        $masm->j(Condition::BelowEqual, $masm->slow);
+        $masm->leaq(Register::R11, $masm->slot(Register::R14, JsArray::class, 'items'));
+        $masm->call($masm->separateArray);
+        $masm->loadElementAddress(Register::R11, Register::R8, Register::RSI);
+        $masm->jmp($masm->writeElement);
+        $masm->bind($isBeyond);
+        $masm->j(Condition::Equal, $masm->appendElement);
+        $masm->jmp($masm->slow);
         $masm->bind($isNamed);
         $this->loadKeyIfOrdinary();
         $this->storeProperty();
@@ -618,34 +906,14 @@ final class HeapBuiltins
 
     private function generateStoreScopeSlot(HeapAssembler $masm): void
     {
-        $this->loadScopeElement();
-        $masm->jumpUnlessWritable(Register::R8, $this->slow);
-        $masm->jmp($this->writeElement);
+        $masm->untag(Register::R14, Register::RDI);
+        $masm->leaq(Register::R11, $masm->slot(Register::R14, Scope::class, 'slots'));
+        $masm->call($masm->separateArray);
+        $masm->loadElementAddress(Register::R11, Register::R8, Register::RSI);
+        $masm->jmp($masm->writeElement);
     }
 
-    private function jumpIfNumber(Register $value, Label $target): void
-    {
-        $masm = $this->masm;
-        $masm->movq(Register::R10, $value);
-        $masm->shrq(Register::R10, 32);
-        $masm->cmpl(Register::R10, TaggedValue::SMI_TAG_HIGH_WORD);
-        $masm->j(Condition::Equal, $target);
-        $masm->cmpl(Register::R10, TaggedValue::FIRST_NON_DOUBLE_HIGH_WORD);
-        $masm->j(Condition::Below, $target);
-    }
 
-    private function loadNumber(DoubleRegister $target, Register $value): void
-    {
-        $masm = $this->masm;
-        [$isDouble, $done] = [new Label(), new Label()];
-        $masm->jumpIfNotSmi($value, $isDouble);
-        $masm->xorpd($target, $target);
-        $masm->cvtlsi2sd($target, $value);
-        $masm->jmp($done);
-        $masm->bind($isDouble);
-        $masm->movqToDouble($target, $value);
-        $masm->bind($done);
-    }
 
     private function compareStrings(Label $isEqual, Label $differs): void
     {
@@ -673,12 +941,13 @@ final class HeapBuiltins
 
     private function compareNumbers(Label $isEqual, Label $differs): void
     {
-        $this->loadNumber(DoubleRegister::XMM0, Register::RDI);
-        $this->loadNumber(DoubleRegister::XMM1, Register::RSI);
-        $this->masm->ucomisd(DoubleRegister::XMM0, DoubleRegister::XMM1);
-        $this->masm->j(Condition::ParityEven, $differs);
-        $this->masm->j(Condition::Equal, $isEqual);
-        $this->masm->jmp($differs);
+        $masm = $this->masm;
+        $masm->loadNumber(DoubleRegister::XMM0, Register::RDI);
+        $masm->loadNumber(DoubleRegister::XMM1, Register::RSI);
+        $masm->ucomisd(DoubleRegister::XMM0, DoubleRegister::XMM1);
+        $masm->j(Condition::ParityEven, $differs);
+        $masm->j(Condition::Equal, $isEqual);
+        $masm->jmp($differs);
     }
 
     private function generateStrictEqual(HeapAssembler $masm): void
@@ -686,7 +955,7 @@ final class HeapBuiltins
         [$isSame, $isEqual, $differs, $leftIsNumber, $isString, $isObject] = array_map(static fn() => new Label(), range(0, 5));
         $masm->cmpq(Register::RDI, Register::RSI);
         $masm->j(Condition::Equal, $isSame);
-        $this->jumpIfNumber(Register::RDI, $leftIsNumber);
+        $masm->jumpIfNumber(Register::RDI, $leftIsNumber);
         $masm->loadTag(Register::RDI);
         $masm->movl(Register::RAX, Register::R10);
         $masm->loadTag(Register::RSI);
@@ -697,22 +966,22 @@ final class HeapBuiltins
         $masm->cmpl(Register::RAX, TaggedValue::OBJECT_TAG_SHORT);
         $masm->j(Condition::Equal, $isObject);
         $masm->bind($differs);
-        $this->returnConstant(TaggedValue::FALSE);
+        $masm->returnConstant(TaggedValue::FALSE);
         $masm->bind($isObject);
         $masm->untag(Register::R8, Register::RDI);
         $masm->movq(Register::RAX, new Operand(Register::R8, ZendLayout::OBJECT_CLASS));
         $masm->cmpq(Register::RAX, IsolateData::field(IsolateData::BIGINT_CLASS));
-        $masm->j(Condition::Equal, $this->slow);
+        $masm->j(Condition::Equal, $masm->slow);
         $masm->jmp($differs);
         $masm->bind($isSame);
         $masm->movq(Register::RAX, TaggedValue::CANONICAL_NAN);
         $masm->cmpq(Register::RDI, Register::RAX);
         $masm->j(Condition::Equal, $differs);
         $masm->bind($isEqual);
-        $this->returnConstant(TaggedValue::TRUE);
+        $masm->returnConstant(TaggedValue::TRUE);
         $masm->bind($leftIsNumber);
         $bothNumbers = new Label();
-        $this->jumpIfNumber(Register::RSI, $bothNumbers);
+        $masm->jumpIfNumber(Register::RSI, $bothNumbers);
         $masm->jmp($differs);
         $masm->bind($bothNumbers);
         $this->compareNumbers($isEqual, $differs);
@@ -727,27 +996,27 @@ final class HeapBuiltins
         $masm->j(Condition::Equal, $isSame);
         $this->jumpIfNullish(Register::RSI, $rightIsNullish);
         $this->jumpIfNullish(Register::RDI, $leftIsNullish);
-        $this->jumpIfNumber(Register::RDI, $leftIsNumber);
+        $masm->jumpIfNumber(Register::RDI, $leftIsNumber);
         $masm->loadTag(Register::RDI);
         $masm->movl(Register::RAX, Register::R10);
         $masm->loadTag(Register::RSI);
         $masm->cmpl(Register::RAX, Register::R10);
-        $masm->j(Condition::NotEqual, $this->slow);
+        $masm->j(Condition::NotEqual, $masm->slow);
         $masm->cmpl(Register::RAX, TaggedValue::STRING_TAG_SHORT);
         $masm->j(Condition::Equal, $isString);
         $masm->cmpl(Register::RAX, TaggedValue::OBJECT_TAG_SHORT);
-        $masm->j(Condition::Equal, $this->slow);
+        $masm->j(Condition::Equal, $masm->slow);
         $masm->bind($differs);
-        $this->returnConstant(TaggedValue::FALSE);
+        $masm->returnConstant(TaggedValue::FALSE);
         $masm->bind($isSame);
         $masm->movq(Register::RAX, TaggedValue::CANONICAL_NAN);
         $masm->cmpq(Register::RDI, Register::RAX);
         $masm->j(Condition::Equal, $differs);
         $masm->bind($isEqual);
-        $this->returnConstant(TaggedValue::TRUE);
+        $masm->returnConstant(TaggedValue::TRUE);
         $masm->bind($leftIsNumber);
-        $this->jumpIfNumber(Register::RSI, $bothNumbers);
-        $masm->jmp($this->slow);
+        $masm->jumpIfNumber(Register::RSI, $bothNumbers);
+        $masm->jmp($masm->slow);
         $masm->bind($bothNumbers);
         $this->compareNumbers($isEqual, $differs);
         $masm->bind($isString);
@@ -760,7 +1029,7 @@ final class HeapBuiltins
             $masm->j(Condition::NotEqual, $differs);
             $masm->untag(Register::R14, $other);
             $masm->loadClassKind(Register::R15, Register::R14);
-            $masm->jumpUnlessKind(Register::R15, ClassTable::IS_TRUTHY, $this->slow);
+            $masm->jumpUnlessKind(Register::R15, ClassTable::IS_TRUTHY, $masm->slow);
             $masm->jmp($differs);
         }
     }
@@ -776,18 +1045,38 @@ final class HeapBuiltins
 
     private function generateCallFunction(HeapAssembler $masm): void
     {
-        [$slow, $adapt, $padded, $copy] = array_map(static fn() => new Label(), range(0, 3));
-        [$argumentCount, $formalCount, $entry] = [Register::RAX, Register::RCX, Register::RSI];
+        [$isOther, $slow] = [new Label(), $masm->callSlow];
+        $masm->bind($masm->callFunction);
+        [$argumentCount, $entry] = [Register::RAX, Register::RSI];
         $masm->movq(Register::RDI, new Operand(Register::RSP, IsolateData::WORD));
         $masm->jumpIfNotTag(Register::RDI, TaggedValue::OBJECT_TAG_SHORT, $slow);
         $masm->untag(Register::RDI, Register::RDI);
         $masm->movq(Register::R10, new Operand(Register::RDI, ZendLayout::OBJECT_CLASS));
         $masm->cmpq(Register::R10, IsolateData::field(IsolateData::SCRIPT_FUNCTION_CLASS));
-        $masm->j(Condition::NotEqual, $slow);
+        $masm->j(Condition::NotEqual, $isOther);
         $masm->movq($entry, $masm->slot(Register::RDI, ScriptFunction::class, 'code'));
         $masm->movq($entry, $masm->slot($entry, CodeObject::class, 'nativeEntry'));
         $masm->testq($entry, $entry);
         $masm->j(Condition::Equal, $slow);
+        $this->enterFunction();
+        $masm->bind($isOther);
+        $masm->cmpq(Register::R10, IsolateData::field(IsolateData::NATIVE_FUNCTION_CLASS));
+        $masm->j(Condition::NotEqual, $slow);
+        $masm->movq($entry, $masm->slot(Register::RDI, NativeFunction::class, 'fastEntry'));
+        $masm->testq($entry, $entry);
+        $masm->j(Condition::Equal, $slow);
+        $masm->jmp($entry);
+        $masm->bind($slow);
+        $masm->leaq(Register::R10, new Operand($argumentCount, 2));
+        $masm->movq(Register::R11, IsolateData::field(IsolateData::CALL_METHOD));
+        $masm->jmp($masm->callRuntime);
+    }
+
+    private function enterFunction(): void
+    {
+        $masm = $this->masm;
+        [$adapt, $padded, $copy] = array_map(static fn() => new Label(), range(0, 2));
+        [$argumentCount, $formalCount, $entry] = [Register::RAX, Register::RCX, Register::RSI];
         $masm->movq($formalCount, $entry);
         $masm->shrq($formalCount, TaggedValue::TAG_SHIFT);
         $masm->untag($entry, $entry);
@@ -816,19 +1105,84 @@ final class HeapBuiltins
         $masm->j(Condition::NotEqual, $copy);
         $masm->movl($argumentCount, Register::RDX);
         $masm->call($entry);
-        $this->adaptorReturnOffset = $masm->pcOffset();
+        $masm->recordAdaptorReturn();
         $masm->movq(Register::RSP, Register::RBP);
         $masm->popq(Register::RBP);
         $masm->ret();
-        $masm->bind($slow);
-        $masm->leaq(Register::R10, new Operand($argumentCount, 2));
-        $masm->movq(Register::R11, IsolateData::field(IsolateData::CALL_METHOD));
-        $masm->jmp($this->callRuntime);
+    }
+
+    private function generateCallConstructor(HeapAssembler $masm): void
+    {
+        $masm->movq(Register::RDI, new Operand(Register::RSP, IsolateData::WORD));
+        $masm->untag(Register::RDI, Register::RDI);
+        $masm->movq(Register::RSI, $masm->slot(Register::RDI, ScriptFunction::class, 'code'));
+        $masm->movq(Register::RSI, $masm->slot(Register::RSI, CodeObject::class, 'nativeConstruct'));
+        $this->enterFunction();
+    }
+
+    private function generateCompactHandles(HeapAssembler $masm): void
+    {
+        [$loop, $isShared, $isReleased, $move, $done] = array_map(static fn() => new Label(), range(0, 4));
+        [$mark, $cursor, $base] = [Register::R14, Register::R15, Register::R12];
+        $registers = Register::ALLOCATABLE;
+        $doubles = DoubleRegister::ALLOCATABLE;
+        $masm->movq(Register::SCRATCH, new Operand(Register::RSP, IsolateData::WORD));
+        array_map($masm->pushq(...), $registers);
+        $masm->subq(Register::RSP, count($doubles) * IsolateData::WORD);
+        foreach ($doubles as $index => $register) {
+            $masm->movsd(new Operand(Register::RSP, $index * IsolateData::WORD), $register);
+        }
+        $masm->movq($mark, Register::SCRATCH);
+        $masm->movq($cursor, $mark);
+        $masm->movq($base, new Operand(Register::RBP, HandleScope::FRAME_TOP));
+        $masm->subq(Register::RSP, 2 * IsolateData::WORD);
+        $masm->bind($loop);
+        $masm->cmpq($cursor, $base);
+        $masm->j(Condition::BelowEqual, $isReleased);
+        $masm->subq($cursor, ZendLayout::ZVAL_SIZE);
+        $masm->movq(Register::RAX, new Operand($cursor));
+        $masm->cmpl(new Operand(Register::RAX, ZendLayout::REFCOUNT), 1);
+        $masm->j(Condition::NotEqual, $isShared);
+        $masm->movq(new Operand(Register::RSP), Register::RAX);
+        $masm->movl(Register::RCX, new Operand($cursor, ZendLayout::ZVAL_TYPE));
+        $masm->movl(new Operand(Register::RSP, IsolateData::WORD), Register::RCX);
+        $masm->movq(Register::RDI, Register::RSP);
+        $masm->callAligned(IsolateData::field(IsolateData::ZVAL_DESTRUCTOR));
+        $masm->jmp($loop);
+        $masm->bind($isShared);
+        $masm->subl(new Operand(Register::RAX, ZendLayout::REFCOUNT), 1);
+        $masm->jmp($loop);
+        $masm->bind($isReleased);
+        $masm->movq(Register::RCX, new Operand(Register::RBP, HandleScope::FRAME_PRESSURE));
+        $masm->bind($move);
+        $masm->cmpq($mark, IsolateData::field(IsolateData::HANDLE_TOP));
+        $masm->j(Condition::AboveEqual, $done);
+        foreach ([0, IsolateData::WORD] as $offset) {
+            $masm->movq(Register::RAX, new Operand($mark, $offset));
+            $masm->movq(new Operand($base, $offset), Register::RAX);
+        }
+        $masm->addq($mark, ZendLayout::ZVAL_SIZE);
+        $masm->addq($base, ZendLayout::ZVAL_SIZE);
+        $masm->addq(Register::RCX, HandleScope::HANDLE_COST);
+        $masm->jmp($move);
+        $masm->bind($done);
+        $masm->movq(IsolateData::field(IsolateData::HANDLE_TOP), $base);
+        $masm->movq(IsolateData::field(IsolateData::HANDLE_PRESSURE), Register::RCX);
+        $masm->xorl(Register::RAX, Register::RAX);
+        $masm->movq(new Operand(Register::RBP, HandleScope::FRAME_APPENDABLE), Register::RAX);
+        $masm->addq(Register::RSP, 2 * IsolateData::WORD);
+        foreach ($doubles as $index => $register) {
+            $masm->movsd($register, new Operand(Register::RSP, $index * IsolateData::WORD));
+        }
+        $masm->addq(Register::RSP, count($doubles) * IsolateData::WORD);
+        array_map($masm->popq(...), array_reverse($registers));
+        $masm->ret();
     }
 
     private function generateRootValue(HeapAssembler $masm): void
     {
-        [$isPointer, $isString, $done] = array_map(static fn() => new Label(), range(0, 2));
+        [$isPointer, $done] = [new Label(), new Label()];
+        $masm->bind($masm->rootValue);
         $masm->pushq(Register::RAX);
         $masm->pushq(Register::RCX);
         $masm->pushq(Register::R11);
@@ -941,7 +1295,7 @@ final class HeapBuiltins
         $masm->pushq(Register::RDI);
         $masm->movl(Register::R10, 1);
         $masm->movq(Register::R11, IsolateData::field(IsolateData::TRUTHY_METHOD));
-        $masm->call($this->callRuntime);
+        $masm->call($masm->callRuntime);
         $masm->addq(Register::RSP, IsolateData::WORD);
         foreach ($doubles as $index => $register) {
             $masm->movsd($register, new Operand(Register::RSP, $index * IsolateData::WORD));

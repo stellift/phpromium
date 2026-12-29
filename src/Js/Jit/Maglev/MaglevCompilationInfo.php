@@ -6,6 +6,7 @@ namespace Phpromium\Js\Jit\Maglev;
 
 use Closure;
 use Phpromium\Js\Bytecode\CodeObject;
+use Phpromium\Js\Engine;
 use Phpromium\Js\Jit\Codegen\JSDispatchTable;
 use Phpromium\Js\Runtime\JsObject;
 use Phpromium\Js\Runtime\ScriptFunction;
@@ -16,6 +17,7 @@ final class MaglevCompilationInfo
     public readonly BytecodeAnalysis $analysis;
     /** @var list<Dependency> */
     public array $dependencies = [];
+    public readonly JsObject $global;
     public bool $isScopeSpecialized = false;
 
     /**
@@ -27,17 +29,18 @@ final class MaglevCompilationInfo
         public readonly ?int $osrOffset,
         public readonly array $observedTypes,
         public readonly bool $isSpecialized,
-        public readonly JsObject $global,
+        public readonly Engine $engine,
         private readonly JSDispatchTable $dispatchTable,
         private readonly Closure $isCallable,
     ) {
         $this->code = $function->code;
+        $this->global = $engine->realm->global;
         $this->analysis = new BytecodeAnalysis($this->code, !$isSpecialized);
     }
 
     public function forInlinedFunction(ScriptFunction $function): self
     {
-        return new self($function, null, [], $this->isSpecialized, $this->global, $this->dispatchTable, $this->isCallable);
+        return new self($function, null, [], $this->isSpecialized, $this->engine, $this->dispatchTable, $this->isCallable);
     }
 
     public function absorb(self $inlined): void

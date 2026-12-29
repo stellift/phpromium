@@ -20,7 +20,8 @@ final class Deoptimizer
     /** @var list<list<mixed>> values that the code of a frame may still refer to, even if a newer version replaced it */
     private array $heapConstants = [];
 
-    public function __construct(private readonly IsolateData $data, private readonly JSDispatchTable $dispatchTable, private readonly int $adaptorReturn) {}
+    /** @param list<int> $adaptorReturns */
+    public function __construct(private readonly IsolateData $data, private readonly JSDispatchTable $dispatchTable, private readonly array $adaptorReturns) {}
 
     public function register(NativeCode $code): void
     {
@@ -35,7 +36,10 @@ final class Deoptimizer
 
     public function calleeName(): string
     {
-        $frame = $this->deoptInfos[$this->data->read(IsolateData::CALLER_PC)]->frame;
+        $frame = ($this->deoptInfos[$this->data->read(IsolateData::CALLER_PC)] ?? null)?->frame;
+        if ($frame === null) {
+            return 'value';
+        }
         $code = $frame->function->code;
         $code->ensureBytecode();
 
@@ -86,7 +90,7 @@ final class Deoptimizer
         $returnAddress = $isEager ? $frame->callerPc() : $input->readStack(0);
         $frame = $isEager ? $frame->caller() : $frame;
         while (!$frame->isEntryFrame()) {
-            if ($returnAddress !== $this->adaptorReturn) {
+            if (!in_array($returnAddress, $this->adaptorReturns, true)) {
                 $callerInfos[] = $this->deoptInfos[$returnAddress];
                 $callerFrames[] = $frame;
             }
@@ -119,7 +123,7 @@ final class Deoptimizer
         $scope = $live[$frame->scopeRegister] ?? $function->scope;
         unset($live[$frame->scopeRegister]);
 
-        return new TranslatedFrame($function, $frame->pc, $live + $this->initialRegisters($function), $frame->resultRegister, $description->argument(StackSlot::RECEIVER_INDEX), $scope, $frame->handler, $description->arguments());
+        return new TranslatedFrame($function, $frame->pc, $live + $this->initialRegisters($function), $frame->resultRegister, $description->argument(StackSlot::RECEIVER_INDEX), $scope, $frame->handler, $description->arguments(), $frame->isConstructing);
     }
 
     private function translateInterpreterEntry(ScriptFunction $function, FrameDescription $frame): TranslatedFrame
