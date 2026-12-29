@@ -25,7 +25,7 @@ final class ReplacedSizer
         return match (true) {
             $node->tag === 'img' => $this->imageSize($node, $containerWidth),
             $node->tag === 'svg' => self::svgSize($node, $containerWidth),
-            $node->tag === 'iframe' => self::fittedSize($node, NaturalSize::ofFrame(), $containerWidth, self::DEFAULT_WIDTH),
+            BoxType::isFrame($node) => self::frameSize($node, $containerWidth),
             default => self::controlSize($node, $containerWidth),
         };
     }
@@ -34,6 +34,9 @@ final class ReplacedSizer
     {
         if ($node->tag === 'svg') {
             return NaturalSize::ofSvg($node)->ratio !== null;
+        }
+        if (BoxType::isFrame($node)) {
+            return NaturalSize::ofFrame($node)->ratio !== null;
         }
         $source = $node->tag === 'img' ? ImageSource::of($node) : null;
 
@@ -58,6 +61,14 @@ final class ReplacedSizer
         $natural = NaturalSize::ofSvg($node);
 
         return self::fittedSize($node, $natural, $containerWidth, $natural->width ?? $containerWidth ?? self::DEFAULT_WIDTH);
+    }
+
+    /** @return array{float,float} */
+    private static function frameSize(Node $node, ?float $containerWidth): array
+    {
+        $natural = NaturalSize::ofFrame($node);
+
+        return self::fittedSize($node, $natural, $containerWidth, $natural->width ?? self::DEFAULT_WIDTH);
     }
 
     /** @return array{float,float} */

@@ -38,7 +38,7 @@ final class ReplacedRenderer
         match (true) {
             $node->tag === 'img' => $this->renderImage($node, $box, $height),
             $node->tag === 'svg' => $this->renderSvg($node, $box, $height),
-            $node->tag === 'iframe' => null,
+            BoxType::isFrame($node) => null,
             ControlRenderer::canRender($node, $node->attribute(self::FOCUS_ATTRIBUTE) !== null) => (new ControlRenderer($this->display))->render($node, $box, $height),
             default => $this->renderTextControl($node, $box, $height),
         };

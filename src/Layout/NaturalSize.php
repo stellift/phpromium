@@ -45,9 +45,20 @@ final class NaturalSize
         return new self($hasWidth || $hasHeight || $viewBox === null ? $width : null, $height, $ratio);
     }
 
-    public static function ofFrame(): self
+    public static function ofFrame(Node $node): self
     {
-        return new self(self::FRAME_WIDTH, self::FRAME_HEIGHT, null);
+        if ($node->tag !== 'canvas') {
+            return new self(self::FRAME_WIDTH, self::FRAME_HEIGHT, self::declaredRatio($node, true));
+        }
+        $width = self::pixels($node, 'width') ?? self::FRAME_WIDTH;
+        $height = self::pixels($node, 'height') ?? self::FRAME_HEIGHT;
+
+        return new self($width, $height, self::declaredRatio($node, false) ?? self::divide($width, $height));
+    }
+
+    private static function pixels(Node $node, string $attribute): ?float
+    {
+        return preg_match('/^\s*\+?(\d+)/', $node->attribute($attribute) ?? '', $match) === 1 ? (float) $match[1] : null;
     }
 
     private static function declaredRatio(Node $node, bool $acceptsAuto): ?float
