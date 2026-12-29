@@ -28,6 +28,8 @@ use Phpromium\Shell\Pixels;
 use Phpromium\Shell\Start\StartSites;
 use Phpromium\Shell\Stage\LivingGround;
 use Phpromium\Shell\Stage\Reveal;
+use Phpromium\Css\ColorScheme;
+use Phpromium\Dom\FormControl;
 use Phpromium\Shell\Stage\Sky;
 use Phpromium\Shell\InternalPages;
 use Phpromium\Shell\LoadingBar;
@@ -542,4 +544,54 @@ $check('the scroll position is restored', $read('page')->url === 'about:phpromiu
 $press(ord('w'), CONTROL);
 $check('closing returns to the other tab', count($shell->tabs->tabs) === 1 && str_ends_with($read('page')->url, 'interaction.html'));
 $check('the composed window has the window size', count($shell->compose()) === 760 && strlen($shell->compose()[0]) === 4400);
+
+$time = 10.0;
+$shell = new Shell(1000, 700, false, new Motion(true, static function () use (&$time): float {
+    return $time;
+}));
+$display = new RecordingDisplay();
+$browser = new Browser(1000, 700, true, $shell);
+$call = static fn(string $method, mixed ...$arguments) => (new ReflectionMethod($browser, $method))->invoke($browser, ...$arguments);
+$read = static fn(string $property) => (new ReflectionProperty($browser, $property))->getValue($browser);
+$press = static fn(int $symbol, int $modifiers = 0) => $call('pressKey', new Key($symbol, $modifiers));
+$call('navigate', new Request('about:phpromium'));
+$shell->attach($display);
+(new ReflectionProperty($browser, 'isRunning'))->setValue($browser, true);
+$call('paint');
+$settle = static function () use ($shell, &$time): void {
+    for ($end = $time + 1; $time < $end; $time += 1 / 60) {
+        $shell->tick();
+    }
+};
+$settle();
+$isRight = true;
+foreach (['light', 'dark', 'light', 'dark', 'light'] as $name) {
+    $shell->pressKey(new Key(ord('D'), 5));
+    $call('obeyShell');
+    $settle();
+    $canvas = $read('canvas');
+    $sky = Sky::rows($canvas->width, $canvas->height, Theme::named(ColorScheme::current()));
+    $isRight = $isRight && ColorScheme::current() !== $name && $canvas->rows[4] === $sky[4] && end($canvas->rows) === end($sky);
+}
+$check('every theme switch repaints the ground of the start page', $isRight);
+$field = array_find($read('page')->document->descendants(), static fn($node) => $node->attribute('name') === 'q');
+[$x, $y, $width, $height] = Phpromium\Layout\HitTester::bounds($read('page')->layout->items, $field);
+$position = [(int) ($x + $width / 2) + $shell->page->left, (int) ($y + $height / 2) + $shell->page->top];
+$call('press', 1, ...$position);
+$call('release', 1, ...$position);
+array_map(static fn(string $character) => $press(ord($character)), ['a', 'b', 'c']);
+$shell->pressKey(new Key(ord('D'), 5));
+$call('obeyShell');
+$settle();
+$check('typed text and focus survive a theme switch', FormControl::value($field) === 'abc' && $read('page')->focused === $field && $field->root() === $read('page')->document);
+$page = $read('page');
+(new ReflectionProperty($page, 'schemeTime'))->setValue($page, 0.6);
+$shell->pressKey(new Key(ord('D'), 5));
+$call('obeyShell');
+$isLate = $read('needsRestyle') && $shell->isRevealing;
+$settle();
+$isRestyled = $call('restyleLate') && !$read('needsRestyle') && $page->expectedSchemeTime < 0.25;
+$shell->pressKey(new Key(ord('D'), 5));
+$call('obeyShell');
+$check('only slow pages change after the circle', $isLate && $isRestyled && !$read('needsRestyle') && $shell->isRevealing);
 exit($failures === 0 ? 0 : 1);

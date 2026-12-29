@@ -29,6 +29,13 @@ final class Page
     }
     public ?Node $focused = null;
     public bool $isInternal = false;
+    private float $refreshTime = 0;
+    private ?float $schemeTime = null;
+
+    public float $expectedSchemeTime {
+        get => $this->schemeTime ?? $this->refreshTime;
+    }
+
     private bool $hasNewFonts = false;
     private int $baseVersion = -1;
     private ?string $baseReference = null;
@@ -94,6 +101,7 @@ final class Page
 
     public function applyColorScheme(): StyleImpact
     {
+        $start = microtime(true);
         $this->stylesheets->followColorScheme();
         $hasNewSheets = $this->stylesheets->load($this->document, $this->baseUrl, $this->stylesheet);
         $impact = $this->stylesheet->followColorScheme($this->root());
@@ -108,6 +116,7 @@ final class Page
             StyleImpact::Paint => $this->layout = $this->layout->repaint(),
             StyleImpact::Layout => $this->layOutStyled(),
         };
+        $this->schemeTime = microtime(true) - $start;
 
         return $impact;
     }
@@ -122,9 +131,11 @@ final class Page
 
     public function refresh(): void
     {
+        $start = microtime(true);
         $this->stylesheets->load($this->document, $this->baseUrl, $this->stylesheet);
         $this->stylesheet->apply($this->root());
         $this->layOutStyled();
+        $this->refreshTime = microtime(true) - $start;
     }
 
     private function layOutStyled(): void

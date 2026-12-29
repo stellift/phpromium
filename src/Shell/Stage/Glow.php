@@ -9,6 +9,7 @@ final class Glow
     private const STRENGTH = 84;
     private const SPREAD = 1500;
     private const LEVEL_STEP = 3;
+    private const HIGHEST_LEVEL = 114;
     private const QUIET_LEVEL = 34;
     private const SOFT_STEPS = 16;
     private const SOFT_WIDTH = 2;
@@ -72,7 +73,7 @@ final class Glow
             if ($column >= $columns) {
                 break;
             }
-            $merged[] = [$column, max($ground, min($limit, $ground + $shine))];
+            $merged[] = [$column, max($ground, min($limit, self::HIGHEST_LEVEL, $ground + $shine))];
         }
 
         return $merged;

@@ -28,7 +28,7 @@ use RuntimeException;
 final class Browser
 {
     private const IDLE_WAIT = 60.0;
-    private const QUICK_PAGE_SIZE = 600;
+    private const LONGEST_RESTYLE = 0.25;
     private const IMAGE_REPAINT_INTERVAL = 1.0;
     private const SCREENSHOT_TIMEOUT = 20.0;
     private const SCRIPT_SETTLE_TIME = 3.0;
@@ -298,7 +298,7 @@ final class Browser
 
     private function restyle(): void
     {
-        $this->needsRestyle = $this->page !== null && count($this->page->document->descendants()) > self::QUICK_PAGE_SIZE;
+        $this->needsRestyle = $this->page !== null && $this->page->expectedSchemeTime > self::LONGEST_RESTYLE;
         if ($this->needsRestyle || $this->page === null) {
             $this->shell->revealWithoutPage();
             return;
@@ -329,8 +329,9 @@ final class Browser
 
     private function applyColorScheme(): void
     {
-        InternalPages::dress($this->page);
+        $isDressed = InternalPages::dress($this->page);
         $this->scripts === null ? $this->page->applyColorScheme() : $this->scripts->applyColorScheme();
+        $isDressed && $this->page->relayout();
         $this->scrollTo($this->scroll);
     }
 
