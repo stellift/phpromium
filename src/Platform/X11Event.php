@@ -10,6 +10,8 @@ enum X11Event: int
     case Reply = 1;
     case KeyPress = 2;
     case ButtonPress = 4;
+    case ButtonRelease = 5;
+    case MotionNotify = 6;
     case Expose = 12;
     case ConfigureNotify = 22;
     case ClientMessage = 33;

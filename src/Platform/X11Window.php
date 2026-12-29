@@ -7,7 +7,7 @@ namespace Phpromium\Platform;
 use Phpromium\Graphics\Canvas;
 use RuntimeException;
 
-final class X11Window
+final class X11Window implements Display
 {
     private const SUPPORTED_DEPTH = 24;
     private const BYTES_PER_PIXEL = 4;
@@ -20,6 +20,8 @@ final class X11Window
     private const EVENT_MASK_ATTRIBUTE = 0x800;
     private const KEY_PRESS_MASK = 0x1;
     private const BUTTON_PRESS_MASK = 0x4;
+    private const BUTTON_RELEASE_MASK = 0x8;
+    private const POINTER_MOTION_MASK = 0x40;
     private const EXPOSURE_MASK = 0x8000;
     private const STRUCTURE_NOTIFY_MASK = 0x20000;
     private const Z_PIXMAP = 2;
@@ -54,7 +56,7 @@ final class X11Window
 
     private function createWindow(int $parent): void
     {
-        $eventMask = self::KEY_PRESS_MASK | self::BUTTON_PRESS_MASK | self::EXPOSURE_MASK | self::STRUCTURE_NOTIFY_MASK;
+        $eventMask = self::KEY_PRESS_MASK | self::BUTTON_PRESS_MASK | self::BUTTON_RELEASE_MASK | self::POINTER_MOTION_MASK | self::EXPOSURE_MASK | self::STRUCTURE_NOTIFY_MASK;
         $geometry = pack('vvvvv', 0, 0, $this->width, $this->height, 0);
         $this->connection->request(
             X11Request::CreateWindow,
@@ -117,12 +119,20 @@ final class X11Window
         return match (X11Event::of($packet)) {
             X11Event::Error => self::reportError($packet),
             X11Event::KeyPress => $this->keyEvent($packet),
-            X11Event::ButtonPress => ['click', ord($packet[1]), ...array_values(unpack('v2', $packet, 24))],
+            X11Event::ButtonPress => ['press', ord($packet[1]), ...self::position($packet)],
+            X11Event::ButtonRelease => ['release', ord($packet[1]), ...self::position($packet)],
+            X11Event::MotionNotify => ['move', ...self::position($packet)],
             X11Event::Expose => ['expose'],
             X11Event::ConfigureNotify => $this->resizeEvent($packet),
             X11Event::ClientMessage => $this->clientMessageEvent($packet),
             default => ['none'],
         };
+    }
+
+    /** @return array{int,int} */
+    private static function position(string $packet): array
+    {
+        return array_map(static fn(int $value) => $value >= 0x8000 ? $value - 0x10000 : $value, array_values(unpack('v2', $packet, 24)));
     }
 
     /** @return array{string} */
