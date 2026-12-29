@@ -29,6 +29,8 @@ final class BoxFragment extends Fragment
     public bool $hasOutOfFlow = false;
     public float $captionAbove = 0.0;
     public float $captionBelow = 0.0;
+    public ?BoxFragment $legend = null;
+    public float $legendGrowth = 0.0;
     public CollapsedMargin $marginAfter;
     public ?GridAreaLocator $gridAreas = null;
     public float $overflowLeft = 0.0;
@@ -112,10 +114,10 @@ final class BoxFragment extends Fragment
             width: $this->width,
             outerWidth: $this->width,
             contentX: $this->pageX + $edges->left,
-            contentY: $this->pageY + $this->captionAbove + $edges->top,
+            contentY: $this->pageY + ($this->legend === null ? $this->captionAbove : 0.0) + $edges->top,
             contentWidth: max(0, $this->width - $edges->horizontal),
-            verticalEdges: $edges->vertical,
-            borderTop: $edges->borderTop,
+            verticalEdges: $edges->vertical - $this->legendGrowth,
+            borderTop: $edges->borderTop - $this->legendGrowth,
             borderRight: $edges->borderRight,
             borderBottom: $edges->borderBottom,
             borderLeft: $edges->borderLeft,

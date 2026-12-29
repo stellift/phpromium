@@ -41,11 +41,24 @@ final class BoxTree
         return $box->children ??= $this->build($box);
     }
 
+    public function legend(Box $box): ?Box
+    {
+        if ($box->node->tag !== 'fieldset' || $box->isAnonymous) {
+            return null;
+        }
+        $this->children($box);
+
+        return $box->legend;
+    }
+
     /** @return list<Box> */
     private function build(Box $box): array
     {
         $nodes = [];
         self::flatten($box->node, $nodes);
+        if ($box->node->tag === 'fieldset' && !$box->isAnonymous) {
+            $nodes = self::takeLegend($box, $nodes);
+        }
 
         return match ($box->display) {
             'flex', 'inline-flex', 'grid', 'inline-grid' => self::createItems($box, $nodes),
@@ -53,6 +66,22 @@ final class BoxTree
             'table', 'inline-table', 'table-row', 'table-row-group', 'table-header-group', 'table-footer-group' => $this->createTableParts($box, $nodes),
             default => $this->createFlow($box, $nodes),
         };
+    }
+
+    /**
+     * @param list<Node> $nodes
+     * @return list<Node>
+     */
+    private static function takeLegend(Box $fieldset, array $nodes): array
+    {
+        $position = array_find_key($nodes, static fn(Node $node) => $node->tag === 'legend' && !BoxType::isOutOfFlow($node));
+        if ($position !== null) {
+            $legend = $nodes[$position];
+            $fieldset->legend = new Box($legend, $legend->style, self::blockLevel(self::display($legend->style)), isItem: true);
+            unset($nodes[$position]);
+        }
+
+        return array_values($nodes);
     }
 
     /** @param list<Node> $nodes */

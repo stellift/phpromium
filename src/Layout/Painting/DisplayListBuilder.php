@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Phpromium\Layout\Painting;
 
+use Phpromium\Layout\BoxGeometry;
 use Phpromium\Layout\BoxPainter;
 use Phpromium\Layout\Display\DisplayList;
 use Phpromium\Layout\Fragment\BoxFragment;
@@ -233,6 +234,15 @@ final class DisplayListBuilder
             || $edges->borderTop + $edges->borderBottom + $edges->borderLeft + $edges->borderRight > 0;
     }
 
+    private function paintBorderAroundLegend(BoxFragment $fragment, BoxGeometry $geometry, float $height): void
+    {
+        foreach (LegendGap::clipsAround($fragment) as $clip) {
+            $this->effects->switchTo(EffectChain::extend($fragment->effects, $clip));
+            $this->painter->addBorders($fragment->box->node, $geometry, $height);
+        }
+        $this->effects->switchTo($fragment->effects);
+    }
+
     private function paintColumnRules(BoxFragment $fragment): void
     {
         $rule = ColumnRule::decorate($fragment->box);
@@ -265,6 +275,8 @@ final class DisplayListBuilder
             $this->painter->addBorders($collapsed->decorate($box->node), $collapsed->geometry($fragment), $collapsed->height($fragment));
         } elseif (NativeControlBorder::appliesTo($box)) {
             $this->painter->addBorders(NativeControlBorder::decorate($box->node), NativeControlBorder::geometry($geometry), $height);
+        } elseif ($fragment->legend !== null) {
+            $this->paintBorderAroundLegend($fragment, $geometry, $height);
         } else {
             $this->painter->addBorders($box->node, $geometry, $height);
         }

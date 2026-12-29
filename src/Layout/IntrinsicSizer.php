@@ -112,6 +112,10 @@ final class IntrinsicSizer
             $box->display === 'flex', $box->display === 'inline-flex' => $this->measureFlex($box, $children),
             default => $this->measureBlocks($children),
         };
+        $legend = $this->tree->legend($box);
+        if ($legend !== null) {
+            $sizes = array_map(max(...), $sizes, $this->outerSizes($legend));
+        }
 
         return ColumnGrid::isRequestedBy($box) ? ColumnGrid::intrinsicWidths($box, $sizes) : $sizes;
     }

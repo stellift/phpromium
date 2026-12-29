@@ -31,6 +31,11 @@ final class BoxEdges
         $this->vertical = $this->top + $this->bottom;
     }
 
+    public function withBorderTop(float $borderTop): self
+    {
+        return new self($borderTop, $this->borderRight, $this->borderBottom, $this->borderLeft, $this->paddingTop, $this->paddingRight, $this->paddingBottom, $this->paddingLeft);
+    }
+
     public static function none(): self
     {
         static $none = new self(0, 0, 0, 0, 0, 0, 0, 0);

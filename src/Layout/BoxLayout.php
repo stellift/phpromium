@@ -58,7 +58,7 @@ final class BoxLayout
         $space = $size->contentSpace($fragment, $constraints);
         $fragment->hasDefiniteHeight = $space->percentageHeight !== null;
         $content = max($this->formatContent($fragment, $space, $constraints), self::markerHeight($box));
-        $natural = ($box->hasContainedHeight() ? 0.0 : $content) + $edges->vertical;
+        $natural = ($box->hasContainedHeight() ? 0.0 : $content) + $fragment->edges->vertical;
         $fragment->naturalHeight = $natural;
         $fragment->height = $size->apply($box, $natural);
         if ($box->node->tag === 'button' && !$box->isAnonymous && $box->display !== 'flex' && $box->display !== 'inline-flex') {
@@ -77,7 +77,11 @@ final class BoxLayout
     private function createFragment(Box $box, Constraints $constraints): BoxFragment
     {
         $edges = $box->edges($constraints->containerWidth);
-        $fragment = new BoxFragment($box, $this->context->sizer->width($box, $constraints, $edges), 0.0, $edges);
+        $width = $this->context->sizer->width($box, $constraints, $edges);
+        $legend = $this->context->tree->legend($box);
+        $placement = $legend === null ? null : FieldsetLegend::place($legend, $this, $width, $edges);
+        $fragment = new BoxFragment($box, $width, 0.0, $placement?->edges ?? $edges);
+        $placement?->attachTo($fragment);
         $fragment->marginAfter = new CollapsedMargin($box->margin('bottom', $constraints->containerWidth));
 
         return $fragment;
