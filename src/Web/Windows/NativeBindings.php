@@ -7,6 +7,7 @@ namespace Phpromium\Web\Windows;
 use Phpromium\Css\MediaQuery;
 use Phpromium\Graphics\Font;
 use Phpromium\Js\Runtime\Conversions;
+use Phpromium\Js\Runtime\JsNull;
 use Phpromium\Js\Runtime\JsObject;
 use Phpromium\Net\UserAgent;
 use Phpromium\Web\Bindings;
@@ -26,6 +27,16 @@ final class NativeBindings extends Bindings
         )));
         $this->method($native, 'clearResources', 0, static function () use ($timings): void {
             $timings->resources = [];
+        });
+        $this->method($native, 'defineHandlers', 1, function (mixed $self, array $arguments): void {
+            foreach (array_slice($arguments, 1) as $type) {
+                $this->getter(
+                    $arguments[0],
+                    "on$type",
+                    fn(JsObject $target) => $this->host->events->handler($target, $type) ?? JsNull::Null,
+                    fn(JsObject $target, mixed $value) => $this->host->events->setHandler($target, $type, $value),
+                );
+            }
         });
         $this->method($native, 'browserVersion', 0, static fn() => UserAgent::PRODUCT);
         $this->method($native, 'observeMedia', 1, function (mixed $self, array $arguments): void {

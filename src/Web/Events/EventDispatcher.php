@@ -164,11 +164,7 @@ final class EventDispatcher
 
     private function attributeHandler(JsObject $current, string $type): ?JsFunction
     {
-        if (!$current instanceof JsNode) {
-            $property = $current === $this->engine->realm->global ? null : $current->get("on$type");
-            return $property instanceof JsFunction ? $property : null;
-        }
-        $source = $current->node->attribute("on$type");
+        $source = $current instanceof JsNode ? $current->node->attribute("on$type") : null;
 
         return $source === null ? null : $this->compileAttribute($current->node, $type, $source);
     }

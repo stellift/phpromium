@@ -2,15 +2,8 @@ const encoders = [
   [URLSearchParams, body => [native.toBuffer(String(body)), 'application/x-www-form-urlencoded;charset=UTF-8']],
   [ArrayBuffer, body => [body, null]],
 ];
-class XMLHttpRequestEventTarget extends EventTarget {
-  onloadstart = null;
-  onprogress = null;
-  onabort = null;
-  onerror = null;
-  onload = null;
-  ontimeout = null;
-  onloadend = null;
-}
+class XMLHttpRequestEventTarget extends EventTarget { }
+native.defineHandlers(XMLHttpRequestEventTarget.prototype, 'loadstart', 'progress', 'abort', 'error', 'load', 'timeout', 'loadend');
 class XMLHttpRequestUpload extends XMLHttpRequestEventTarget { }
 class XMLHttpRequest extends XMLHttpRequestEventTarget {
   #request = null;
@@ -21,7 +14,6 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
   #responseType = '';
   #cached;
   #overriddenType = null;
-  onreadystatechange = null;
   timeout = 0;
   withCredentials = false;
   get readyState() { return this.#state; }
@@ -142,6 +134,7 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
   }
   get [Symbol.toStringTag]() { return 'XMLHttpRequest'; }
 }
+native.defineHandlers(XMLHttpRequest.prototype, 'readystatechange');
 ['UNSENT', 'OPENED', 'HEADERS_RECEIVED', 'LOADING', 'DONE'].forEach((name, value) => {
   Object.defineProperty(XMLHttpRequest, name, { value, enumerable: true });
   Object.defineProperty(XMLHttpRequest.prototype, name, { value, enumerable: true });

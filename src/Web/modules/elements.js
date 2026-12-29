@@ -54,9 +54,6 @@ class Animation extends EventTarget {
   playState = 'idle';
   playbackRate = 1;
   currentTime = 0;
-  onfinish = null;
-  oncancel = null;
-  onremove = null;
   constructor(effect = null) {
     super();
     this.effect = effect;
@@ -89,7 +86,7 @@ class Animation extends EventTarget {
     this.currentTime = this.effect?.getComputedTiming().endTime ?? 0;
     this.effect?.applyFinalStyles();
     this.#resolve(this);
-    queueMicrotask(() => this.#notify('finish'));
+    queueMicrotask(() => this.dispatchEvent(new Event('finish')));
   }
   cancel() {
     clearTimeout(this.#timer);
@@ -98,31 +95,25 @@ class Animation extends EventTarget {
     this.#renewFinished();
     this.playState = 'idle';
     this.currentTime = null;
-    this.#notify('cancel');
-  }
-  #notify(type) {
-    const event = new Event(type);
-    this[`on${type}`]?.(event);
-    this.dispatchEvent(event);
+    this.dispatchEvent(new Event('cancel'));
   }
 }
+native.defineHandlers(Animation.prototype, 'finish', 'cancel', 'remove');
 class TextTrackList extends EventTarget {
   length = 0;
-  onaddtrack = null;
-  onremovetrack = null;
-  onchange = null;
   getTrackById(id) { return Array.from(this).find(track => track.id === id) ?? null; }
   [Symbol.iterator]() { return Array.prototype.values.call(this); }
 }
+native.defineHandlers(TextTrackList.prototype, 'addtrack', 'removetrack', 'change');
 class TextTrack extends EventTarget {
   mode = 'hidden';
   cues = [];
   activeCues = [];
-  oncuechange = null;
   constructor(kind, label, language) { super(); Object.assign(this, { id: '', kind, label, language }); }
   addCue(cue) { this.cues.push(cue); }
   removeCue(cue) { this.cues = this.cues.filter(other => other !== cue); }
 }
+native.defineHandlers(TextTrack.prototype, 'cuechange');
 class MediaMetadata {
   constructor({ title = '', artist = '', album = '', artwork = [] } = {}) { Object.assign(this, { title, artist, album, artwork }); }
 }

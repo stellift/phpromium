@@ -33,12 +33,6 @@ class FileReader extends EventTarget {
   #state = 0;
   #result = null;
   #token = 0;
-  onloadstart = null;
-  onprogress = null;
-  onload = null;
-  onabort = null;
-  onerror = null;
-  onloadend = null;
   get readyState() { return this.#state; }
   get result() { return this.#result; }
   get error() { return null; }
@@ -72,6 +66,7 @@ class FileReader extends EventTarget {
   }
   get [Symbol.toStringTag]() { return 'FileReader'; }
 }
+native.defineHandlers(FileReader.prototype, 'loadstart', 'progress', 'load', 'abort', 'error', 'loadend');
 for (const [name, value] of [['EMPTY', 0], ['LOADING', 1], ['DONE', 2]]) {
   Object.defineProperty(FileReader, name, { value });
   Object.defineProperty(FileReader.prototype, name, { value });

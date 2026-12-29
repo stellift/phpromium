@@ -6,9 +6,6 @@ class FontFace {
 }
 class FontFaceSet extends EventTarget {
   #faces = new Set();
-  onloading = null;
-  onloadingdone = null;
-  onloadingerror = null;
   get status() { return 'loaded'; }
   get ready() { return Promise.resolve(this); }
   get size() { return this.#faces.size; }
@@ -21,6 +18,7 @@ class FontFaceSet extends EventTarget {
   forEach(callback, self) { this.#faces.forEach(face => callback.call(self, face, face, this)); }
   [Symbol.iterator]() { return this.#faces.values(); }
 }
+native.defineHandlers(FontFaceSet.prototype, 'loading', 'loadingdone', 'loadingerror');
 const mediaQueries = new Set();
 const updateMediaQueries = () => mediaQueries.forEach(update => update());
 native.observeMedia(updateMediaQueries);
@@ -28,7 +26,6 @@ window.addEventListener('resize', updateMediaQueries);
 class MediaQueryList extends EventTarget {
   #media;
   #matches;
-  onchange = null;
   constructor(media) {
     super();
     this.#media = String(media);
@@ -46,7 +43,10 @@ class MediaQueryList extends EventTarget {
   addListener(listener) { this.addEventListener('change', listener); }
   removeListener(listener) { this.removeEventListener('change', listener); }
 }
-class Permissions { async query({ name }) { return Object.assign(new EventTarget(), { name, state: 'denied', onchange: null }); } }
+native.defineHandlers(MediaQueryList.prototype, 'change');
+class PermissionStatus extends EventTarget { }
+native.defineHandlers(PermissionStatus.prototype, 'change');
+class Permissions { async query({ name }) { return Object.assign(new PermissionStatus(), { name, state: 'denied' }); } }
 class Clipboard extends EventTarget {
   async writeText() { throw new DOMException('Write permission denied.', 'NotAllowedError'); }
   async readText() { throw new DOMException('Read permission denied.', 'NotAllowedError'); }
@@ -87,7 +87,9 @@ class Navigator {
   }
   get [Symbol.toStringTag]() { return 'Navigator'; }
 }
-const orientation = Object.assign(new EventTarget(), { type: 'landscape-primary', angle: 0, onchange: null });
+class ScreenOrientation extends EventTarget { }
+native.defineHandlers(ScreenOrientation.prototype, 'change');
+const orientation = Object.assign(new ScreenOrientation(), { type: 'landscape-primary', angle: 0 });
 class Screen {
   get width() { return window.innerWidth; }
   get height() { return window.innerHeight; }
@@ -100,8 +102,6 @@ class Screen {
   get orientation() { return orientation; }
 }
 class VisualViewport extends EventTarget {
-  onresize = null;
-  onscroll = null;
   get width() { return window.innerWidth; }
   get height() { return window.innerHeight; }
   get offsetLeft() { return 0; }
@@ -110,6 +110,7 @@ class VisualViewport extends EventTarget {
   get pageTop() { return window.scrollY; }
   get scale() { return 1; }
 }
+native.defineHandlers(VisualViewport.prototype, 'resize', 'scroll');
 return {
   FontFace, FontFaceSet, MediaQueryList, Navigator, Screen, VisualViewport, matchMedia: media => new MediaQueryList(media),
   navigator: new Navigator(), screen: new Screen(), visualViewport: new VisualViewport(), internals: { fonts: new FontFaceSet() },

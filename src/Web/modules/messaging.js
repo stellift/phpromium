@@ -1,15 +1,8 @@
 const peers = new WeakMap();
 class MessagePort extends EventTarget {
-  #handler = null;
   #isStarted = false;
   #isClosed = false;
   #queue = [];
-  onmessageerror = null;
-  get onmessage() { return this.#handler; }
-  set onmessage(handler) {
-    this.#handler = handler;
-    this.start();
-  }
   postMessage(message, options) {
     const target = peers.get(this);
     if (!target || this.#isClosed) return;
@@ -32,6 +25,9 @@ class MessagePort extends EventTarget {
   close() { this.#isClosed = true; }
   get [Symbol.toStringTag]() { return 'MessagePort'; }
 }
+native.defineHandlers(MessagePort.prototype, 'message', 'messageerror');
+const { get, set } = Object.getOwnPropertyDescriptor(MessagePort.prototype, 'onmessage');
+Object.defineProperty(MessagePort.prototype, 'onmessage', { get, set(handler) { set.call(this, handler); this.start(); }, configurable: true, enumerable: true });
 class MessageChannel {
   constructor() {
     this.port1 = new MessagePort();
@@ -44,7 +40,6 @@ class MessageChannel {
 const channels = new Map();
 class BroadcastChannel extends EventTarget {
   #name;
-  onmessage = null;
   constructor(name) {
     super();
     this.#name = String(name);
@@ -58,6 +53,7 @@ class BroadcastChannel extends EventTarget {
   }
   close() { channels.set(this.#name, (channels.get(this.#name) ?? []).filter(channel => channel !== this)); }
 }
+native.defineHandlers(BroadcastChannel.prototype, 'message', 'messageerror');
 function copy(value, seen) {
   if (typeof value === 'function' || typeof value === 'symbol') throw new DOMException(`${String(value)} could not be cloned.`, 'DataCloneError');
   if (value === null || typeof value !== 'object') return value;

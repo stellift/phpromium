@@ -5,7 +5,6 @@ class AbortSignal extends EventTarget {
   constructor() {
     if (!AbortSignal.#allowed) throw new TypeError('Illegal constructor');
     super();
-    this.onabort = null;
   }
   static create() {
     AbortSignal.#allowed = true;
@@ -43,6 +42,7 @@ class AbortSignal extends EventTarget {
   throwIfAborted() { if (this.#aborted) throw this.#reason; }
   get [Symbol.toStringTag]() { return 'AbortSignal'; }
 }
+native.defineHandlers(AbortSignal.prototype, 'abort');
 const createSignal = AbortSignal.create;
 const signalAbort = AbortSignal.signalAbort;
 delete AbortSignal.create;
