@@ -14,6 +14,11 @@ final class BoxFragment extends Fragment
 {
     /** @var list<Fragment> */
     public array $children = [];
+    /** @var list<array{float,float}> top and bottom of each line, noted inside columns only */
+    public array $lines = [];
+    /** @var list<array{float,float,float}> center, top and height */
+    public array $columnRules = [];
+    public bool $isContinuation = false;
     public float $naturalHeight = 0.0;
     public ?float $firstBaseline = null;
     public ?float $lastBaseline = null;

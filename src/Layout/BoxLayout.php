@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Phpromium\Layout;
 
+use Phpromium\Layout\Columns\ColumnGrid;
+use Phpromium\Layout\Columns\MulticolFormatter;
 use Phpromium\Layout\Flex\FlexFormatter;
 use Phpromium\Layout\Fragment\BoxFragment;
 use Phpromium\Layout\Grid\GridFormatter;
@@ -117,7 +119,7 @@ final class BoxLayout
         return $natural;
     }
 
-    private function formatIsolated(BoxFragment $fragment, ContentSpace $space): float
+    public function formatIsolated(BoxFragment $fragment, ContentSpace $space): float
     {
         $context = $this->context;
         $outer = [$context->floats, $context->originX, $context->originY];
@@ -133,7 +135,7 @@ final class BoxLayout
     private function formatter(BoxFragment $fragment, ContentSpace $space): Formatter
     {
         $this->context->tree->children($fragment->box);
-        $formatter = match ($fragment->box->display) {
+        $formatter = ColumnGrid::isRequestedBy($fragment->box) ? MulticolFormatter::class : match ($fragment->box->display) {
             'flex', 'inline-flex' => FlexFormatter::class,
             'grid', 'inline-grid' => GridFormatter::class,
             'table', 'inline-table' => TableFormatter::class,

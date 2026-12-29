@@ -18,6 +18,7 @@ final class LayoutContext
     public float $originX = 0.0;
     public float $originY = 0.0;
     public bool $isHeightQueried = false;
+    public bool $isInColumns = false;
     public ?LineClamp $lineClamp = null;
 
     /** @param array<string,array> $images */

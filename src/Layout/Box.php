@@ -65,7 +65,8 @@ final class Box
         $this->isInline = $display === 'inline' && !$this->isText && !$this->isReplaced;
         $this->isInlineLevel = $this->isText || str_starts_with($display, 'inline');
         $this->isIsolated = !$isAnonymous && ($isItem || $this->isAbsolute || $this->isFloating || $this->isReplaced
-            || ($display !== 'block' && $display !== 'list-item') || $node->tag === 'html' || $this->clips() || $this->isContained() || $this->hasContainedWidth());
+            || ($display !== 'block' && $display !== 'list-item') || $node->tag === 'html' || $this->clips() || $this->isContained() || $this->hasContainedWidth()
+            || isset($style['column-count']) || isset($style['column-width']) || ($style['column-span'] ?? 'none') === 'all');
         $this->usesContainerHeight = $isAnonymous || str_contains(($style['height'] ?? '') . ($style['min-height'] ?? '') . ($style['max-height'] ?? ''), '%');
     }
 

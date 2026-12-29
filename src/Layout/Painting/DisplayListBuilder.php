@@ -233,6 +233,15 @@ final class DisplayListBuilder
             || $edges->borderTop + $edges->borderBottom + $edges->borderLeft + $edges->borderRight > 0;
     }
 
+    private function paintColumnRules(BoxFragment $fragment): void
+    {
+        $rule = ColumnRule::decorate($fragment->box);
+        $width = ColumnRule::width($fragment->box);
+        foreach ($fragment->columnRules as [$center, $top, $height]) {
+            $this->painter->addBorders($rule, ColumnRule::geometry($fragment->pageX + $center, $fragment->pageY + $top, $width), $height);
+        }
+    }
+
     private function paintBox(BoxFragment $fragment): void
     {
         $box = $fragment->box;
@@ -259,7 +268,10 @@ final class DisplayListBuilder
         } else {
             $this->painter->addBorders($box->node, $geometry, $height);
         }
-        if ($box->display === 'list-item' && ($box->style['list-style-type'] ?? 'none') !== 'none') {
+        if ($fragment->columnRules !== [] && ColumnRule::isRequestedBy($box)) {
+            $this->paintColumnRules($fragment);
+        }
+        if (!$fragment->isContinuation && $box->display === 'list-item' && ($box->style['list-style-type'] ?? 'none') !== 'none') {
             $this->display->add(ListMarker::create($box->node, $geometry->contentX, $geometry->contentY));
         }
     }

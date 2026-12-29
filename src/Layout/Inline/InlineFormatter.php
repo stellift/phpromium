@@ -249,6 +249,9 @@ final class InlineFormatter extends Formatter
         }
         $top = $this->top + $this->y;
         $this->y += $this->builder->build($items, $this->left, $top, $this->available() - $width, $isLast);
+        if ($this->context->isInColumns) {
+            $this->fragment->lines[] = [$top, $this->top + $this->y];
+        }
         $this->fragment->noteBaselines($top + $this->builder->ascent, $top + $this->builder->ascent);
         $clamp?->consumeLine();
         $this->breaker->startLine();

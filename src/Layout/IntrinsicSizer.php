@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Phpromium\Layout;
 
+use Phpromium\Layout\Columns\ColumnGrid;
 use Phpromium\Layout\Grid\GridIntrinsicSizer;
 use Phpromium\Layout\Inline\InlineIntrinsicSizer;
 use Phpromium\Layout\Inline\InlineItemCollector;
@@ -104,14 +105,15 @@ final class IntrinsicSizer
             return [0.0, 0.0];
         }
         $children = $this->tree->children($box);
-
-        return match (true) {
+        $sizes = match (true) {
             $box->hasInlineChildren => InlineIntrinsicSizer::measure(InlineItemCollector::collect($box, $this->tree), $this),
             $box->display === 'table', $box->display === 'inline-table' => TableGrid::of($box, $this, $this->tree)->intrinsicWidths(),
             $box->display === 'grid', $box->display === 'inline-grid' => GridIntrinsicSizer::measure($box, $children, $this, $this->tree),
             $box->display === 'flex', $box->display === 'inline-flex' => $this->measureFlex($box, $children),
             default => $this->measureBlocks($children),
         };
+
+        return ColumnGrid::isRequestedBy($box) ? ColumnGrid::intrinsicWidths($box, $sizes) : $sizes;
     }
 
     /**
