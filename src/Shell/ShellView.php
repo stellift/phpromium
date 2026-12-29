@@ -183,7 +183,8 @@ final class ShellView
             $this->motion->animate(Reveal::MOTION, 1, Reveal::DURATION);
             $areas = [];
         }
-        foreach ($reveal->advance($this->motion->value(Reveal::MOTION), $areas) as [$rows, $left, $top]) {
+        $frame = iterator_to_array($reveal->advance($this->motion->value(Reveal::MOTION), $areas), false);
+        foreach ($frame as [$rows, $left, $top]) {
             $display->present($rows, $left, $top);
         }
         if (!$this->motion->isMoving(Reveal::MOTION)) {
