@@ -21,9 +21,9 @@ final class EventQueue
     }
 
     /** @param Closure(list<string|int>): bool $handle tells whether the event was consumed */
-    public function handleArrived(Closure $handle): void
+    public function handleArrived(Closure $handle, float $wait = 0): void
     {
-        while (($event = $this->window->nextEvent(0)) !== null) {
+        for ($event = $this->window->nextEvent($wait); $event !== null; $event = $this->window->nextEvent(0)) {
             if (!$handle($event)) {
                 $this->deferred[] = $event;
             }

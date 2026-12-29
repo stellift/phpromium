@@ -11,12 +11,15 @@ final class Motion
     public const FAST = 0.12;
     public const NORMAL = 0.18;
     public const SLOW = 0.22;
+    private const LONGEST_STEP = 0.05;
 
     /** @var array<string,float> */
     private array $settled = [];
     /** @var array<string,Transition> */
     private array $transitions = [];
     private readonly Closure $clock;
+    private float $time = 0;
+    private ?float $lastFrame = null;
 
     /** @param ?Closure(): float $clock */
     public function __construct(public readonly bool $isEnabled = true, ?Closure $clock = null)
@@ -39,7 +42,7 @@ final class Motion
             $this->place($name, $to);
             return;
         }
-        $this->transitions[$name] = new Transition($from, $to, $this->now(), $duration);
+        $this->transitions[$name] = new Transition($from, $to, $this->time, $duration);
     }
 
     public function place(string $name, float $value): void
@@ -55,7 +58,7 @@ final class Motion
 
     public function value(string $name, float $default = 0.0): float
     {
-        return ($this->transitions[$name] ?? null)?->valueAt($this->now()) ?? $this->settled[$name] ?? $default;
+        return ($this->transitions[$name] ?? null)?->valueAt($this->time) ?? $this->settled[$name] ?? $default;
     }
 
     public function isMoving(string $name = ''): bool
@@ -67,12 +70,15 @@ final class Motion
     public function advance(): array
     {
         $now = $this->now();
+        $this->time += min(self::LONGEST_STEP, max(0.0, $now - ($this->lastFrame ?? $now)));
         $names = array_keys($this->transitions);
         foreach ($this->transitions as $name => $transition) {
-            if ($transition->isOver($now)) {
+            if ($transition->isOver($this->time)) {
                 $this->place($name, $transition->to);
             }
         }
+
+        $this->lastFrame = $this->transitions === [] ? null : $now;
 
         return $names;
     }
