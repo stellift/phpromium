@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Phpromium\Css;
 
-use Phpromium\Dom\Node;
-
 final readonly class StyleRule
 {
     private const LAYER_SHIFT = 54;
@@ -22,12 +20,6 @@ final readonly class StyleRule
             | $selector->specificity << self::SPECIFICITY_SHIFT
             | min(1023, $sheetPosition) << self::SHEET_SHIFT
             | min(self::POSITION_LIMIT, $position);
-        $this->isDecidedByPath = $block->container === null && $selector->isDecidedByPath(true);
-    }
-
-    public function accepts(Node $node): bool
-    {
-        return $this->selector->matchesBeyondNames($node)
-            && ($this->block->container === null || $this->block->container->accepts($this->selector->pseudoElement === '' ? $node->renderedParent() : $node));
+        $this->isDecidedByPath = $selector->isDecidedByPath(true);
     }
 }

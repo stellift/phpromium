@@ -226,4 +226,9 @@ proc_terminate($server);
 unlink($router);
 $check('parallel downloads', count($loader->images) === 8 && $elapsed < 1.0, sprintf('%d images in %.2f s', count($loader->images), $elapsed));
 
+$plain = base64_encode(file_get_contents(__DIR__ . '/images/plain.gif'));
+$page = new Page($client, "http://127.0.0.1:$port/", implode('', array_map(static fn(int $index) => "<img src=\"data:image/gif;name=$index;base64,$plain\">", range(1, 6))), 400, false);
+$page->loadArrivedImages(0, 5);
+$check('arrived images load together', count($page->images) === 6, count($page->images) . ' images');
+
 exit($failures === 0 ? 0 : 1);

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Phpromium\Layout;
 
-use Phpromium\Css\ContainerSizes;
 use Phpromium\Dom\Node;
 use Phpromium\Layout\Display\DisplayItem;
 use Phpromium\Layout\Fragment\BoxFragment;
@@ -104,19 +103,6 @@ final class LayoutEngine
         return $isTransformed
             ? [[$fragment->pageX, $fragment->pageY], [$right, $fragment->pageY], [$fragment->pageX, $bottom], [$right, $bottom]]
             : [[$fragment->pageX, $fragment->pageY], [$right, $bottom]];
-    }
-
-    public function changesContainers(): bool
-    {
-        return ContainerSizes::update($this->contentSize(...));
-    }
-
-    /** @return ?array{float,float} */
-    private function contentSize(Node $element): ?array
-    {
-        $fragment = $this->index->of($element)[0] ?? null;
-
-        return $fragment === null ? null : [$fragment->width - $fragment->edges->horizontal, $fragment->height - $fragment->edges->vertical];
     }
 
     /** @return ?array{float,float} */

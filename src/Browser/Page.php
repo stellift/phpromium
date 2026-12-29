@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Phpromium\Browser;
 
-use Phpromium\Css\ContainerSizes;
 use Phpromium\Css\InteractionState;
 use Phpromium\Css\Stylesheet;
 use Phpromium\Dom\Node;
@@ -15,8 +14,7 @@ use Phpromium\Net\Url;
 
 final class Page
 {
-    private const FONT_POLL_INTERVAL = 0.02;
-    private const MAX_CONTAINER_PASSES = 3;
+    private const POLL_INTERVAL = 0.02;
 
     public readonly Node $document;
     public readonly ResourceLoader $resources;
@@ -106,34 +104,35 @@ final class Page
 
     public function relayout(): void
     {
-        $this->runLayout();
-        for ($pass = 1; $pass < self::MAX_CONTAINER_PASSES && $this->layout->changesContainers(); $pass++) {
-            $this->applyStyles();
-            $this->runLayout();
-        }
+        $this->layout = new LayoutEngine($this->images, $this->width);
+        $this->layout->run($this->root());
         $this->imageLoader->fit($this->layout);
     }
 
-    private function runLayout(): void
-    {
-        $this->layout = new LayoutEngine($this->images, $this->width);
-        $this->layout->run($this->root());
-    }
-
-    public function loadNextImage(float $scroll = 0): bool
+    public function loadNextImage(float $scroll = 0, float $wait = self::POLL_INTERVAL): bool
     {
         if ($this->fonts->collectLoaded($this->stylesheet->fontFaces, $this->document, $this->baseUrl)) {
             return $this->hasNewFonts = true;
         }
-        if ($this->imageLoader->advance($this->document, $this->layout, $this->baseUrl, $scroll)) {
+        if ($this->imageLoader->advance($this->document, $this->layout, $this->baseUrl, $scroll, $wait)) {
             return true;
         }
         if ($this->fonts->isWaiting()) {
-            $this->resources->poll(self::FONT_POLL_INTERVAL);
+            $this->resources->poll($wait);
             return true;
         }
 
         return false;
+    }
+
+    public function loadArrivedImages(float $scroll, float $timeLimit): bool
+    {
+        $deadline = microtime(true) + $timeLimit;
+        do {
+            $isPending = $this->loadNextImage($scroll, 0);
+        } while ($this->imageLoader->hasArrived() && microtime(true) < $deadline);
+
+        return $isPending;
     }
 
     public function takeNewResources(): bool

@@ -35,7 +35,9 @@ final class Browser
     private const REPAINT_COST_FACTOR = 2;
     private const BUSY_REPAINT_INTERVAL = 1.0;
     private const BUSY_REPAINT_COST_FACTOR = 32;
-    private const BUSY_IMAGE_TIME = 0.03;
+    private const IMAGE_TIME = 0.15;
+    private const BUSY_IMAGE_TIME = 0.05;
+    private const BUSY_IMAGE_INTERVAL = 0.1;
     private const MAX_SCRIPT_REDIRECTS = 5;
     private const WHEEL_STEP = 70;
     private const ARROW_STEP = 50;
@@ -64,6 +66,7 @@ final class Browser
     private readonly StorageAreas $storage;
     private float $nextRepaint = 0;
     private float $nextBusyRepaint = 0;
+    private float $nextBusyImages = 0;
     private float $scroll = 0;
     private ?float $restoredScroll = null;
     private bool $isRunning = false;
@@ -157,7 +160,11 @@ final class Browser
             }
             $hasInput = $hasInput || $this->hasNewPage;
             $this->hasNewPage = false;
+            $hasPendingImages = $this->page->loadArrivedImages($this->scroll, self::IMAGE_TIME);
+            $hasNewImages = $this->page->takeNewResources() || $hasNewImages;
+            $layout = $this->page->layout;
             $isDirty = ($hasInput || microtime(true) >= $this->nextRepaint) && $this->update() || $hasInput;
+            $hasNewImages = $hasNewImages && $layout === $this->page->layout;
             if (!$isDirty) {
                 $hasPendingImages = $this->page->loadNextImage($this->scroll);
                 $hasPendingImages || $this->shell->settle($this->tab, $this->page);
@@ -315,10 +322,13 @@ final class Browser
     private function updateWhileBusy(): bool
     {
         $start = microtime(true);
+        if ($start >= $this->nextBusyImages) {
+            $this->page->loadArrivedImages($this->scroll, self::BUSY_IMAGE_TIME);
+            $this->nextBusyImages = microtime(true) + self::BUSY_IMAGE_INTERVAL;
+        }
         if ($start < $this->nextBusyRepaint) {
             return false;
         }
-        while ($this->page->loadNextImage($this->scroll) && microtime(true) - $start < self::BUSY_IMAGE_TIME);
         $isUpdated = $this->update();
         if ($this->page->takeNewResources()) {
             $this->page->relayout();

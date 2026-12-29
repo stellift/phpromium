@@ -20,7 +20,6 @@ final class ImageLoader
 {
     private const TIMEOUT = 10;
     private const MAX_PARALLEL = 8;
-    private const POLL_INTERVAL = 0.02;
 
     /** @var array<string,array> */
     public array $images = [];
@@ -54,7 +53,7 @@ final class ImageLoader
         $this->notified = new WeakMap();
     }
 
-    public function advance(Node $document, LayoutEngine $layout, string $baseUrl, float $scroll): bool
+    public function advance(Node $document, LayoutEngine $layout, string $baseUrl, float $scroll, float $wait = 0.02): bool
     {
         if ($this->scannedLayout !== $layout || $this->scannedScroll !== $scroll) {
             $this->scan($document, $layout, $scroll);
@@ -63,13 +62,18 @@ final class ImageLoader
         }
         $this->startQueued($baseUrl);
         if ($this->active !== []) {
-            $this->resources->poll($this->undecoded === [] ? self::POLL_INTERVAL : 0);
+            $this->resources->poll($this->undecoded === [] ? $wait : 0);
         }
         $this->collectFinished();
         $this->decodeNext();
         $this->notify();
 
         return $this->queue !== [] || $this->undecoded !== [] || $this->active !== [];
+    }
+
+    public function hasArrived(): bool
+    {
+        return $this->undecoded !== [];
     }
 
     public function takeNewImages(): bool

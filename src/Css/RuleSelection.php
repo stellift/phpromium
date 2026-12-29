@@ -31,7 +31,7 @@ final class RuleSelection
         }
         $rejected = [];
         foreach ($this->undecided as $position => $isUndecided) {
-            if (!$this->rules[$position]->accepts($node)) {
+            if (!$this->rules[$position]->selector->matchesBeyondNames($node)) {
                 $rejected[$position] = true;
             }
         }

@@ -21,26 +21,26 @@ final class SheetParser
         if (str_contains($css, '/*')) {
             $css = preg_replace(self::COMMENT, '', $css) ?? $css;
         }
-        (new self($sheet))->parseRules(preg_replace('/^\xef\xbb\xbf|<!--|-->/', '', $css) ?? $css, $layer, 0, null);
+        (new self($sheet))->parseRules(preg_replace('/^\xef\xbb\xbf|<!--|-->/', '', $css) ?? $css, $layer, 0);
 
         return $sheet;
     }
 
-    private function parseRules(string $source, string $layer, int $depth, ?ContainerCondition $container): void
+    private function parseRules(string $source, string $layer, int $depth): void
     {
         if ($depth > self::MAX_DEPTH) {
             return;
         }
         foreach (BlockReader::read($source) as [$prelude, $body]) {
             if ($prelude[0] === '@') {
-                $this->parseAtRule($prelude, $body, $layer, $depth, null, $container);
+                $this->parseAtRule($prelude, $body, $layer, $depth, null);
             } elseif ($body !== null) {
-                $this->parseStyleRule($prelude, $body, $layer, $depth, $container);
+                $this->parseStyleRule($prelude, $body, $layer, $depth);
             }
         }
     }
 
-    private function parseAtRule(string $prelude, ?string $body, string $layer, int $depth, ?string $parent, ?ContainerCondition $container): void
+    private function parseAtRule(string $prelude, ?string $body, string $layer, int $depth, ?string $parent): void
     {
         if (!preg_match(self::AT_RULE, $prelude, $match)) {
             return;
@@ -53,8 +53,6 @@ final class SheetParser
         }
         if ($name === 'layer') {
             $layer = $this->declareLayer($condition, $layer);
-        } elseif ($name === 'container') {
-            $container = new ContainerCondition($condition, $container);
         }
         $isActive = match ($name) {
             'media' => MediaQuery::matches($condition),
@@ -107,10 +105,10 @@ final class SheetParser
         }
     }
 
-    private function parseStyleRule(string $prelude, string $body, string $layer, int $depth, ?ContainerCondition $container): void
+    private function parseStyleRule(string $prelude, string $body, string $layer, int $depth): void
     {
         if (!str_contains($body, '{')) {
-            $this->addBlock($prelude, $body, $layer, $container);
+            $this->addBlock($prelude, $body, $layer);
             return;
         }
         if ($depth > self::MAX_DEPTH) {
@@ -119,21 +117,21 @@ final class SheetParser
         $declarations = '';
         foreach (BlockReader::read($body) as [$nestedPrelude, $nestedBody]) {
             if ($nestedPrelude[0] === '@') {
-                $this->addBlock($prelude, $declarations, $layer, $container);
+                $this->addBlock($prelude, $declarations, $layer);
                 $declarations = '';
-                $this->parseAtRule($nestedPrelude, $nestedBody, $layer, $depth, $prelude, $container);
+                $this->parseAtRule($nestedPrelude, $nestedBody, $layer, $depth, $prelude);
             } elseif ($nestedBody === null) {
                 $declarations .= "$nestedPrelude;";
             } elseif (!preg_match(self::PROPERTY_BLOCK, $nestedPrelude)) {
-                $this->addBlock($prelude, $declarations, $layer, $container);
+                $this->addBlock($prelude, $declarations, $layer);
                 $declarations = '';
-                $this->parseStyleRule(NestedSelector::resolve($nestedPrelude, $prelude), $nestedBody, $layer, $depth + 1, $container);
+                $this->parseStyleRule(NestedSelector::resolve($nestedPrelude, $prelude), $nestedBody, $layer, $depth + 1);
             }
         }
-        $this->addBlock($prelude, $declarations, $layer, $container);
+        $this->addBlock($prelude, $declarations, $layer);
     }
 
-    private function addBlock(string $prelude, string $body, string $layer, ?ContainerCondition $container): void
+    private function addBlock(string $prelude, string $body, string $layer): void
     {
         if ($body !== '') {
             $this->sheet->rules->add(new StyleBlock($prelude, $body, $layer, $this->sheet->baseUrl, $container), $prelude);
