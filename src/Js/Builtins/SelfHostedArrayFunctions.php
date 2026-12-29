@@ -200,6 +200,7 @@ final class SelfHostedArrayFunctions
         $library = $engine->newObject();
         $engine->compile(self::SOURCE)->call($library, []);
         foreach ($library->properties as $function) {
+            $function->code->literal->ensureParsed();
             $function->code->hotness = TierManager::HOT;
         }
 
