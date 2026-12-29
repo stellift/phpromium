@@ -6,7 +6,7 @@ namespace Phpromium\Js\Jit\Maglev;
 
 use Phpromium\Js\Jit\Codegen\TaggedValue;
 use Phpromium\Js\Jit\Maglev\Ir\BitcastUint32ToInt32;
-use Phpromium\Js\Jit\Maglev\Ir\CallKnownJSFunction;
+use Phpromium\Js\Jit\Maglev\Ir\CallNode;
 use Phpromium\Js\Jit\Maglev\Ir\ChangeInt32ToFloat64;
 use Phpromium\Js\Jit\Maglev\Ir\ChangeUint32ToFloat64;
 use Phpromium\Js\Jit\Maglev\Ir\CheckedFloat64ToInt32;
@@ -14,6 +14,7 @@ use Phpromium\Js\Jit\Maglev\Ir\CheckedNumberToFloat64;
 use Phpromium\Js\Jit\Maglev\Ir\CheckedSmiUntag;
 use Phpromium\Js\Jit\Maglev\Ir\CheckedUint32ToInt32;
 use Phpromium\Js\Jit\Maglev\Ir\Constant;
+use Phpromium\Js\Jit\Maglev\Ir\ConvertReceiver;
 use Phpromium\Js\Jit\Maglev\Ir\Float64Add;
 use Phpromium\Js\Jit\Maglev\Ir\Float64BinaryNode;
 use Phpromium\Js\Jit\Maglev\Ir\Float64Compare;
@@ -84,7 +85,7 @@ final class MaglevReducer
             $node instanceof Float64Compare => $this->booleanConstant($this->tryFoldFloat64CompareOperation($node->operation, $node->input(), $node->input(1))),
             $node instanceof LogicalNot => $this->tryFoldLogicalNot($node->input()),
             $node instanceof ToBoolean => $this->booleanConstant($this->tryFoldToBoolean($node->input())),
-            $node->inputs === [], $node instanceof CallKnownJSFunction, $node instanceof Float64Modulus => null,
+            $node->inputs === [], $node instanceof CallNode, $node instanceof ConvertReceiver, $node instanceof Float64Modulus => null,
             count($node->inputs) === 1 => $this->tryFoldUnaryOperation($node, $node->input()),
             $node instanceof Float64BinaryNode => $this->tryFoldFloat64BinaryOperation($node::class, $node->input(), $node->input(1)),
             default => $this->tryFoldInt32BinaryOperation($node, $node->input(), $node->input(1)),

@@ -6,6 +6,7 @@ namespace Phpromium\Js\Jit\Maglev;
 
 use Phpromium\Js\Bytecode\Feedback;
 use Phpromium\Js\Bytecode\Op;
+use Phpromium\Js\Jit\Codegen\HandleScope;
 use Phpromium\Js\Jit\Codegen\TaggedValue;
 use Phpromium\Js\Jit\Deoptimizer\DeoptFrame;
 use Phpromium\Js\Jit\Deoptimizer\DeoptimizeReason;
@@ -25,6 +26,7 @@ use Phpromium\Js\Jit\Maglev\Ir\CheckedFloat64ToInt32;
 use Phpromium\Js\Jit\Maglev\Ir\CheckedNumberToFloat64;
 use Phpromium\Js\Jit\Maglev\Ir\CheckedSmiUntag;
 use Phpromium\Js\Jit\Maglev\Ir\CheckedUint32ToInt32;
+use Phpromium\Js\Jit\Maglev\Ir\CheckHandlePressure;
 use Phpromium\Js\Jit\Maglev\Ir\CheckNotHole;
 use Phpromium\Js\Jit\Maglev\Ir\CheckNumber;
 use Phpromium\Js\Jit\Maglev\Ir\Constant;
@@ -62,6 +64,7 @@ use Phpromium\Js\Jit\Maglev\Ir\Phi;
 use Phpromium\Js\Jit\Maglev\Ir\ReduceInterruptBudget;
 use Phpromium\Js\Jit\Maglev\Ir\ReturnNode;
 use Phpromium\Js\Jit\Maglev\Ir\SmiConstant;
+use Phpromium\Js\Jit\Maglev\Ir\TaggedEqual;
 use Phpromium\Js\Jit\Maglev\Ir\ToBoolean;
 use Phpromium\Js\Jit\Maglev\Ir\TruncateFloat64ToInt32;
 use Phpromium\Js\Jit\Maglev\Ir\Uint32ToNumber;
@@ -69,9 +72,12 @@ use Phpromium\Js\Jit\Maglev\Ir\UnsafeNumberToFloat64;
 use Phpromium\Js\Jit\Maglev\Ir\UnsafeSmiUntag;
 use Phpromium\Js\Jit\Maglev\Ir\ValueNode;
 use Phpromium\Js\Runtime\Conversions;
+use Phpromium\Js\Runtime\ScriptFunction;
 
 final class MaglevGraphBuilder
 {
+    use BuildsHeapOperations;
+
     private const FLOAT64_OPERATIONS = [
         Op::ADD => Float64Add::class, Op::SUB => Float64Subtract::class, Op::MUL => Float64Multiply::class,
         Op::DIV => Float64Divide::class, Op::MOD => Float64Modulus::class,
@@ -106,6 +112,8 @@ final class MaglevGraphBuilder
     /** @var array<int,true> */
     private array $peeledLoops = [];
     private ?int $peelingLoop = null;
+    private InitialValue $function;
+    private InitialValue $receiver;
 
     public function __construct(
         private readonly MaglevCompilationInfo $info,
@@ -187,16 +195,25 @@ final class MaglevGraphBuilder
 
     private function deoptFrame(int $pc, array $registers, ?int $resultRegister = null, bool $isLoopEntry = false): DeoptFrame
     {
-        return new DeoptFrame($this->info->function, $pc, $registers, $this->callSite?->call->lazyDeoptInfo->frame, $resultRegister, $isLoopEntry);
+        return new DeoptFrame($this->info->function, $pc, $registers, $this->callSite?->call->lazyDeoptInfo->frame, $resultRegister, $isLoopEntry, $this->info->isSpecialized ? null : $this->analysis->scopeRegister);
     }
 
     private function buildEntry(): void
     {
         $this->block = $this->newBlock();
         $this->state = new InterpreterFrameState($this->initialRegisters(), new KnownNodeAspects());
+        if (!$this->info->isSpecialized) {
+            $this->graph->usesHandles = true;
+            $this->graph->stackSlots = HandleScope::FRAME_WORDS;
+            $this->block->nodes[] = $this->function = new InitialValue(StackSlot::FUNCTION_INDEX, NodeType::FUNCTION);
+            $this->block->nodes[] = $this->receiver = new InitialValue(StackSlot::RECEIVER_INDEX, NodeType::UNKNOWN);
+        }
         foreach ($this->info->entryRegisters() as $index => $register) {
             $initial = new InitialValue($index, $this->info->observedTypes[$register] ?? NodeType::UNKNOWN);
             $this->state->registers[$register] = $this->block->nodes[] = $initial;
+        }
+        if (!$this->info->isSpecialized && isset($this->liveIn($this->entryPoint)[$this->analysis->scopeRegister])) {
+            $this->state->registers[$this->analysis->scopeRegister] ??= $this->loadSlot($this->function, ScriptFunction::class, 'scope');
         }
         $this->add(new FunctionEntryStackCheck());
         $this->add(new ReduceInterruptBudget());
@@ -227,7 +244,8 @@ final class MaglevGraphBuilder
     {
         $size = $this->analysis->loopSize($this->pc);
 
-        return !isset($this->peeledLoops[$this->pc])
+        return $this->info->isSpecialized
+            && !isset($this->peeledLoops[$this->pc])
             && $this->analysis->isInnermostLoop($this->pc)
             && $size > 1
             && $size < self::MAX_PEELED_LOOP_SIZE
@@ -322,6 +340,9 @@ final class MaglevGraphBuilder
     private function visit(array $instruction): void
     {
         [$op, $a, $b, $c, $d] = $instruction;
+        if (!$this->info->isSpecialized && $this->visitHeapOperation($op, $a, $b, $c, $d)) {
+            return;
+        }
         match ($op) {
             Op::LOAD_CONST => $this->set($a, $this->graph->constant($b)),
             Op::MOVE => $this->set($a, $this->get($b)),
@@ -491,13 +512,13 @@ final class MaglevGraphBuilder
     private function visitNot(int $target, ValueNode $value): void
     {
         $isBoolean = NodeType::is($this->state->aspects->typeOf($value), NodeType::BOOLEAN);
-        $this->set($target, $this->add(new LogicalNot($isBoolean ? $value : $this->add(new ToBoolean($this->encodable($value))))));
+        $this->set($target, $this->add(new LogicalNot($isBoolean ? $value : $this->add(new ToBoolean($value)))));
     }
 
     private function visitToNumber(int $target, ValueNode $value): void
     {
         if (!NodeType::is($this->state->aspects->typeOf($value), NodeType::NUMBER)) {
-            $this->add(new CheckNumber($this->encodable($value)));
+            $this->add(new CheckNumber($value));
             $this->state->aspects->narrowType($value, NodeType::NUMBER);
         }
         $this->set($target, $value);
@@ -510,6 +531,9 @@ final class MaglevGraphBuilder
             throw new MaglevBailout('call without a known target');
         }
         $function = $callee->value;
+        if (!$function instanceof ScriptFunction) {
+            throw new MaglevBailout('call of a native function');
+        }
         $handle = $this->info->dispatchHandleFor($function);
         $arity = $function->code->literal->parameterCount;
         $arguments = array_pad(array_slice($arguments, 0, $arity), $arity, $this->graph->undefined());
@@ -517,7 +541,7 @@ final class MaglevGraphBuilder
         $live = $this->analysis->liveIn($this->pc + 1);
         unset($live[$target]);
         $frame = $this->deoptFrame($this->pc + 1, array_intersect_key($this->state->registers, $live), $target);
-        $call = new CallKnownJSFunction($handle, new LazyDeoptInfo($frame, $function), ...$taggedArguments);
+        $call = new CallKnownJSFunction($handle, new LazyDeoptInfo($frame, $function), $callee, $self, ...$taggedArguments);
         $this->set($target, $this->add($call));
         $inliningDepth = $this->callSite?->inliningDepth ?? 0;
         if (MaglevInliner::canInlineCall($function, $inliningDepth)) {
@@ -548,6 +572,9 @@ final class MaglevGraphBuilder
             return;
         }
         $this->add(new ReduceInterruptBudget());
+        if (!$this->info->isSpecialized) {
+            $this->add(new CheckHandlePressure());
+        }
         foreach ($this->loopPhis[$target] as $register => $phi) {
             $phi->inputs[] = new Input($this->tagged($this->get($register)));
         }
@@ -583,6 +610,7 @@ final class MaglevGraphBuilder
             return;
         }
         $this->branch(match (true) {
+            $value instanceof TaggedEqual => new BranchIfRootConstant($value->bits, $value->input()),
             $value instanceof Int32Compare => new BranchIfInt32Compare($value->operation, $value->input(), $value->input(1)),
             $value instanceof Float64Compare => new BranchIfFloat64Compare($value->operation, $value->input(), $value->input(1)),
             NodeType::is($this->state->aspects->typeOf($value), NodeType::BOOLEAN) => new BranchIfRootConstant(TaggedValue::TRUE, $value),
@@ -613,15 +641,6 @@ final class MaglevGraphBuilder
         }
     }
 
-    private function encodable(ValueNode $value): ValueNode
-    {
-        if ($value instanceof HeapConstant) {
-            throw new MaglevBailout('function used as a value');
-        }
-
-        return $value;
-    }
-
     private function tagged(ValueNode $value): ValueNode
     {
         return $this->getTagged($value, $this->state->aspects, $this->block);
@@ -630,7 +649,7 @@ final class MaglevGraphBuilder
     private function getTagged(ValueNode $value, KnownNodeAspects $aspects, BasicBlock $block): ValueNode
     {
         if ($value->isTagged()) {
-            return $this->encodable($value);
+            return $value;
         }
         if ($value instanceof Constant) {
             return $this->graph->constantAs($value, ValueRepresentation::Tagged);
@@ -658,7 +677,7 @@ final class MaglevGraphBuilder
         $int32 = $aspects->int32Alternatives[$value->key] ??= $this->add(match ($value->representation()) {
             ValueRepresentation::Uint32 => new CheckedUint32ToInt32($value),
             ValueRepresentation::Float64 => new CheckedFloat64ToInt32($value),
-            default => $isSmi ? new UnsafeSmiUntag($value) : new CheckedSmiUntag($this->encodable($value)),
+            default => $isSmi ? new UnsafeSmiUntag($value) : new CheckedSmiUntag($value),
         });
         if ($value->isTagged()) {
             $aspects->narrowType($value, NodeType::SMI);
@@ -694,7 +713,7 @@ final class MaglevGraphBuilder
             $value->representation() === ValueRepresentation::Int32 => new ChangeInt32ToFloat64($value),
             $value->representation() === ValueRepresentation::Uint32 => new ChangeUint32ToFloat64($value),
             NodeType::is($this->state->aspects->typeOf($value), NodeType::NUMBER) => new UnsafeNumberToFloat64($value),
-            default => new CheckedNumberToFloat64($this->encodable($value)),
+            default => new CheckedNumberToFloat64($value),
         };
     }
 

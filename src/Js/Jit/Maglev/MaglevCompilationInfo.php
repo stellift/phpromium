@@ -26,17 +26,18 @@ final class MaglevCompilationInfo
         public readonly ScriptFunction $function,
         public readonly ?int $osrOffset,
         public readonly array $observedTypes,
-        private readonly JsObject $global,
+        public readonly bool $isSpecialized,
+        public readonly JsObject $global,
         private readonly JSDispatchTable $dispatchTable,
         private readonly Closure $isCallable,
     ) {
         $this->code = $function->code;
-        $this->analysis = new BytecodeAnalysis($this->code);
+        $this->analysis = new BytecodeAnalysis($this->code, !$isSpecialized);
     }
 
     public function forInlinedFunction(ScriptFunction $function): self
     {
-        return new self($function, null, [], $this->global, $this->dispatchTable, $this->isCallable);
+        return new self($function, null, [], $this->isSpecialized, $this->global, $this->dispatchTable, $this->isCallable);
     }
 
     public function absorb(self $inlined): void
@@ -49,7 +50,7 @@ final class MaglevCompilationInfo
     {
         return $this->osrOffset === null
             ? ($this->code->literal->parameterCount > 0 ? range(0, $this->code->literal->parameterCount - 1) : [])
-            : array_values(array_filter(array_keys($this->analysis->liveIn($this->osrOffset)), fn(int $register) => $register < $this->code->registerCount - count($this->code->constants)));
+            : array_values(array_filter(array_keys($this->analysis->liveIn($this->osrOffset)), fn(int $register) => $register < $this->code->registerCount - count($this->code->constants) || $register === $this->analysis->scopeRegister));
     }
 
     public function loadGlobal(string $name): mixed

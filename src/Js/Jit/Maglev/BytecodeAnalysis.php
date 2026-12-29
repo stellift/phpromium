@@ -7,14 +7,14 @@ namespace Phpromium\Js\Jit\Maglev;
 use Phpromium\Js\Bytecode\CodeObject;
 use Phpromium\Js\Bytecode\Feedback;
 use Phpromium\Js\Bytecode\Op;
-use Phpromium\Js\Jit\Codegen\TaggedValue;
+use Phpromium\Js\Bytecode\Operands;
+use UnitEnum;
 
 final class BytecodeAnalysis
 {
-    private const LOADS = [Op::LOAD_CONST, Op::LOAD_GLOBAL, Op::LOAD_SCOPED];
     private const CONDITIONAL_JUMPS = [Op::JUMP_IF_TRUE, Op::JUMP_IF_FALSE, Op::JUMP_IF_NULLISH, Op::JUMP_IF_DEFINED];
-    private const SUPPORTED = [
-        ...self::LOADS, ...self::CONDITIONAL_JUMPS, Op::MOVE, Op::CHECK_INITIALIZED,
+    private const SPECIALIZABLE = [
+        ...self::CONDITIONAL_JUMPS, Op::LOAD_CONST, Op::LOAD_GLOBAL, Op::LOAD_SCOPED, Op::MOVE, Op::CHECK_INITIALIZED,
         Op::ADD, Op::SUB, Op::MUL, Op::DIV, Op::MOD, Op::BIT_AND, Op::BIT_OR, Op::BIT_XOR,
         Op::SHIFT_LEFT, Op::SHIFT_RIGHT, Op::SHIFT_RIGHT_UNSIGNED,
         Op::EQUAL, Op::NOT_EQUAL, Op::STRICT_EQUAL, Op::STRICT_NOT_EQUAL,
@@ -22,6 +22,21 @@ final class BytecodeAnalysis
         Op::INCREMENT, Op::DECREMENT, Op::NEGATE, Op::TO_NUMBER, Op::NOT, Op::BIT_NOT,
         Op::JUMP, Op::JUMP_LOOP, Op::CALL, Op::RETURN,
     ];
+    private const GENERIC = [
+        Op::STORE_GLOBAL, Op::TYPEOF_GLOBAL, Op::STORE_SCOPED, Op::LOAD_THIS, Op::LOAD_HOME_OBJECT, Op::LOAD_CALLEE,
+        Op::PUSH_SCOPE, Op::POP_SCOPE, Op::CLONE_SCOPE, Op::SAVE_SCOPE, Op::RESTORE_SCOPE,
+        Op::EXP, Op::INSTANCE_OF, Op::IN, Op::TYPEOF, Op::GET_NAMED, Op::SET_NAMED, Op::GET_KEYED, Op::SET_KEYED, Op::DELETE_KEYED,
+        Op::GET_SUPER, Op::REQUIRE_OBJECT, Op::CALL_SPREAD, Op::CONSTRUCT, Op::CONSTRUCT_SPREAD,
+        Op::NEW_OBJECT, Op::NEW_ARRAY, Op::ARRAY_PUSH, Op::ARRAY_SPREAD, Op::APPEND_HOLE, Op::DEFINE_FIELD, Op::DEFINE_METHOD,
+        Op::DEFINE_GETTER, Op::DEFINE_SETTER, Op::COPY_PROPERTIES, Op::NEW_REGEXP, Op::NEW_FUNCTION, Op::NEW_CLASS, Op::TEMPLATE_OBJECT,
+        Op::CONCAT, Op::GET_ITERATOR, Op::GET_KEYS_ITERATOR, Op::ITERATOR_NEXT, Op::ITERATOR_CLOSE, Op::THROW, Op::THROW_CONST_ASSIGN,
+        Op::HAS_BINDING, Op::NEW_BIGINT, Op::TO_OBJECT, Op::NEW_LITERAL, Op::INSTANTIATE_TEMPLATE,
+    ];
+    private const READS_SCOPE = [
+        Op::LOAD_SCOPED => true, Op::STORE_SCOPED => true, Op::PUSH_SCOPE => true, Op::POP_SCOPE => true, Op::CLONE_SCOPE => true,
+        Op::SAVE_SCOPE => true, Op::NEW_FUNCTION => true, Op::NEW_CLASS => true,
+    ];
+    private const WRITES_SCOPE = [Op::PUSH_SCOPE => true, Op::POP_SCOPE => true, Op::CLONE_SCOPE => true, Op::RESTORE_SCOPE => true];
     private const MAX_INSTRUCTIONS = 2000;
 
     /** @var array<int,array<int,true>> */
@@ -30,12 +45,23 @@ final class BytecodeAnalysis
     private readonly array $loopEnds;
     /** @var array<int,array<int,true>> */
     private array $liveIn = [];
+    /** @var array<int,array<int,true>> */
+    private array $read = [];
+    /** @var array<int,array<int,true>> */
+    private array $written = [];
+    /** @var array<int,list<int>> */
+    private array $successors = [];
+    public readonly int $scopeRegister;
 
-    public function __construct(CodeObject $code)
+    public function __construct(CodeObject $code, private readonly bool $tracksScope)
     {
+        $this->scopeRegister = $code->registerCount + 1;
+        foreach ($code->instructions as $pc => $instruction) {
+            $this->describe($pc, $instruction);
+        }
         $this->loopEnds = self::findLoopEnds($code->instructions);
-        $this->loopAssignments = self::findLoops($code->instructions);
-        $this->computeLiveness($code->instructions);
+        $this->loopAssignments = $this->findLoops($code->instructions);
+        $this->computeLiveness();
     }
 
     public static function isSupported(CodeObject $code): bool
@@ -49,8 +75,22 @@ final class BytecodeAnalysis
 
         return count($code->instructions) <= self::MAX_INSTRUCTIONS
             && count($loops) === count(array_unique($loops))
-            && array_all($code->instructions, self::isSupportedInstruction(...))
-            && array_all($code->constants, static fn(mixed $constant) => TaggedValue::encode($constant) !== null);
+            && self::usesOnly($code, [...self::SPECIALIZABLE, ...self::GENERIC]);
+    }
+
+    public static function isSpecializable(CodeObject $code): bool
+    {
+        $isPrimitive = static fn(mixed $constant) => !is_string($constant) && (!is_object($constant) || $constant instanceof UnitEnum);
+
+        return self::usesOnly($code, self::SPECIALIZABLE)
+            && array_all($code->constants, $isPrimitive)
+            && array_all($code->instructions, static fn(array $instruction) => $instruction[0] !== Op::LOAD_CONST || $isPrimitive($instruction[2]));
+    }
+
+    /** @param list<int> $operations */
+    private static function usesOnly(CodeObject $code, array $operations): bool
+    {
+        return array_diff(array_column($code->instructions, 0), $operations) === [];
     }
 
     public static function hasFeedback(CodeObject $code): bool
@@ -62,12 +102,6 @@ final class BytecodeAnalysis
     public static function hasLoopOrCall(CodeObject $code): bool
     {
         return array_any($code->instructions, static fn(array $instruction) => $instruction[0] === Op::JUMP_LOOP || $instruction[0] === Op::CALL);
-    }
-
-    private static function isSupportedInstruction(array $instruction): bool
-    {
-        return in_array($instruction[0], self::SUPPORTED, true)
-            && ($instruction[0] !== Op::LOAD_CONST || TaggedValue::encode($instruction[2]) !== null);
     }
 
     /** @return array<int,true> */
@@ -95,83 +129,59 @@ final class BytecodeAnalysis
     }
 
     /** @return array<int,array<int,true>> */
-    private static function findLoops(array $instructions): array
+    private function findLoops(array $instructions): array
     {
         $loops = [];
         foreach ($instructions as $end => $instruction) {
-            if ($instruction[0] !== Op::JUMP_LOOP) {
-                continue;
+            if ($instruction[0] === Op::JUMP_LOOP) {
+                $loops[$instruction[1]] = array_replace(...array_slice($this->written, $instruction[1], $end - $instruction[1] + 1));
             }
-            $assigned = [];
-            for ($pc = $instruction[1]; $pc < $end; $pc++) {
-                $written = self::written($instructions[$pc]);
-                if ($written !== null) {
-                    $assigned[$written] = true;
-                }
-            }
-            $loops[$instruction[1]] = $assigned;
         }
 
         return $loops;
     }
 
-    private function computeLiveness(array $instructions): void
+    private function describe(int $pc, array $instruction): void
     {
-        $this->liveIn = array_fill(0, count($instructions) + 1, []);
+        $operation = $instruction[0];
+        $read = $this->tracksScope && isset(self::READS_SCOPE[$operation]) ? [$this->scopeRegister] : [];
+        foreach (Operands::reads()[$operation] as $position) {
+            $operand = $instruction[$position];
+            array_push($read, ...(is_array($operand) ? $operand : ($operand === null ? [] : [$operand])));
+        }
+        $written = Operands::written($instruction);
+        $this->read[$pc] = array_fill_keys($read, true);
+        $this->written[$pc] = ($written === null ? [] : [$written => true]) + (isset(self::WRITES_SCOPE[$operation]) ? [$this->scopeRegister => true] : []);
+        $target = isset(Operands::JUMP_TARGET[$operation]) ? [$instruction[Operands::JUMP_TARGET[$operation]]] : [];
+        $this->successors[$pc] = isset(Operands::ENDS_FLOW[$operation]) ? $target : [$pc + 1, ...$target];
+    }
+
+    private function computeLiveness(): void
+    {
+        $this->liveIn = array_fill(0, count($this->successors) + 1, []);
         do {
             $hasChanged = false;
-            for ($pc = count($instructions) - 1; $pc >= 0; $pc--) {
-                $live = $this->liveBefore($pc, $instructions[$pc]);
+            for ($pc = count($this->successors) - 1; $pc >= 0; $pc--) {
+                $live = array_diff_key($this->liveOut($pc), $this->written[$pc]) + $this->read[$pc];
                 $hasChanged = $hasChanged || count($live) !== count($this->liveIn[$pc]);
                 $this->liveIn[$pc] = $live;
             }
         } while ($hasChanged);
     }
 
+    public function writtenBy(int $pc): ?int
+    {
+        return array_key_first(array_diff_key($this->written[$pc], [$this->scopeRegister => true]));
+    }
+
     /** @return array<int,true> */
-    private function liveBefore(int $pc, array $instruction): array
+    public function liveOut(int $pc): array
     {
         $live = [];
-        foreach (self::successors($pc, $instruction) as $successor) {
+        foreach ($this->successors[$pc] as $successor) {
             $live += $this->liveIn[$successor];
         }
-        $written = self::written($instruction);
-        if ($written !== null) {
-            unset($live[$written]);
-        }
 
-        return $live + array_fill_keys(self::read($instruction), true);
-    }
-
-    /** @return list<int> */
-    private static function successors(int $pc, array $instruction): array
-    {
-        return match (true) {
-            $instruction[0] === Op::RETURN => [],
-            $instruction[0] === Op::JUMP, $instruction[0] === Op::JUMP_LOOP => [$instruction[1]],
-            in_array($instruction[0], self::CONDITIONAL_JUMPS, true) => [$pc + 1, $instruction[2]],
-            default => [$pc + 1],
-        };
-    }
-
-    /** @return list<int> */
-    private static function read(array $instruction): array
-    {
-        [$op, $a, $b, $c, $d] = $instruction;
-
-        return match (true) {
-            in_array($op, self::LOADS, true), $op === Op::JUMP, $op === Op::JUMP_LOOP => [],
-            $op === Op::CHECK_INITIALIZED, $op === Op::RETURN, in_array($op, self::CONDITIONAL_JUMPS, true) => [$a],
-            $op === Op::CALL => [$b, $c, ...$d],
-            $op >= Op::ADD && $op <= Op::GREATER_EQUAL => [$b, $c],
-            default => [$b],
-        };
-    }
-
-    private static function written(array $instruction): ?int
-    {
-        $isRead = in_array($instruction[0], [Op::CHECK_INITIALIZED, Op::RETURN, Op::JUMP, Op::JUMP_LOOP, ...self::CONDITIONAL_JUMPS], true);
-
-        return $isRead ? null : $instruction[1];
+        return $live;
     }
 }

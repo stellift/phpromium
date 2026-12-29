@@ -36,6 +36,7 @@ final class CodeObject
     public int $hotness = 0;
     public int $deoptimizations = 0;
     public bool $optimizationDisabled = false;
+    public int $nativeEntry = 0;
 
     public ?Closure $compiled = null;
     public ?Closure $directEntry = null;

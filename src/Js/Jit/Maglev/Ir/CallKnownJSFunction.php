@@ -8,36 +8,12 @@ use Phpromium\Js\Jit\Codegen\IsolateData;
 use Phpromium\Js\Jit\Codegen\Register;
 use Phpromium\Js\Jit\Deoptimizer\LazyDeoptInfo;
 use Phpromium\Js\Jit\Maglev\MaglevAssembler;
-use Phpromium\Js\Jit\Maglev\ValueRepresentation;
 
-final class CallKnownJSFunction extends ValueNode
+final class CallKnownJSFunction extends CallNode
 {
-    public function __construct(
-        public readonly int $dispatchHandle,
-        public readonly LazyDeoptInfo $lazyDeoptInfo,
-        ValueNode ...$arguments,
-    ) {
-        parent::__construct(...$arguments);
-    }
-
-    public function representation(): ValueRepresentation
+    public function __construct(public readonly int $dispatchHandle, LazyDeoptInfo $lazyDeoptInfo, ValueNode ...$inputs)
     {
-        return ValueRepresentation::Tagged;
-    }
-
-    public function isRequiredWhenUnused(): bool
-    {
-        return true;
-    }
-
-    public function expressionKey(): ?string
-    {
-        return null;
-    }
-
-    public function setValueLocationConstraints(): void
-    {
-        $this->defineAsFixed(Register::RETURN);
+        parent::__construct($lazyDeoptInfo, ...$inputs);
     }
 
     public function generateCode(MaglevAssembler $masm): void
@@ -48,8 +24,6 @@ final class CallKnownJSFunction extends ValueNode
         $masm->movl(Register::DISPATCH_HANDLE, $this->dispatchHandle);
         $masm->call(IsolateData::dispatchEntry($this->dispatchHandle));
         $masm->recordLazyDeopt($this->lazyDeoptInfo);
-        if ($this->inputs !== []) {
-            $masm->addq(Register::RSP, count($this->inputs) * IsolateData::WORD);
-        }
+        $masm->addq(Register::RSP, count($this->inputs) * IsolateData::WORD);
     }
 }

@@ -7,7 +7,7 @@ namespace Phpromium\Js\Jit\Maglev;
 use LogicException;
 use Phpromium\Js\Jit\Codegen\DoubleRegister;
 use Phpromium\Js\Jit\Codegen\Register;
-use Phpromium\Js\Jit\Maglev\Ir\CallKnownJSFunction;
+use Phpromium\Js\Jit\Maglev\Ir\CallNode;
 use Phpromium\Js\Jit\Maglev\Ir\Constant;
 use Phpromium\Js\Jit\Maglev\Ir\ControlNode;
 use Phpromium\Js\Jit\Maglev\Ir\GapMove;
@@ -74,14 +74,14 @@ final class StraightForwardRegisterAllocator
     private function allocateNode(NodeBase $node): void
     {
         $this->assignInputs($node);
-        if ($node instanceof CallKnownJSFunction) {
+        if ($node instanceof CallNode) {
             $this->spillAndClearRegisters();
         }
         if ($node instanceof ValueNode) {
             $this->allocateResult($node);
         }
         $this->assignDeoptInputs($node->eagerDeoptInfo->inputs ?? []);
-        if ($node instanceof CallKnownJSFunction) {
+        if ($node instanceof CallNode) {
             $this->assignLazyDeoptInputs($node->lazyDeoptInfo->inputs);
         }
         if ($node instanceof ValueNode && $node->nextUse === null) {

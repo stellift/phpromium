@@ -6,6 +6,7 @@ namespace Phpromium\Js\Jit\Maglev;
 
 use Closure;
 use Phpromium\Js\Jit\Codegen\AssemblerX64;
+use Phpromium\Js\Jit\Codegen\Builtin;
 use Phpromium\Js\Jit\Codegen\Condition;
 use Phpromium\Js\Jit\Codegen\DoubleRegister;
 use Phpromium\Js\Jit\Codegen\IsolateData;
@@ -17,17 +18,59 @@ use Phpromium\Js\Jit\Deoptimizer\DeoptInfo;
 use Phpromium\Js\Jit\Deoptimizer\EagerDeoptInfo;
 use Phpromium\Js\Jit\Deoptimizer\LazyDeoptInfo;
 use Phpromium\Js\Jit\Maglev\Ir\Constant;
+use Phpromium\Js\Jit\Maglev\Ir\InitialValue;
 use Phpromium\Js\Jit\Maglev\Ir\NodeBase;
 
 final class MaglevAssembler extends AssemblerX64
 {
     public ?BasicBlock $nextBlock = null;
+    public bool $releasesHandles = false;
     /** @var list<EagerDeoptInfo> */
     private array $eagerDeopts = [];
     /** @var array<int,DeoptInfo> */
     public private(set) array $deoptInfos = [];
     /** @var list<Closure> */
     private array $deferred = [];
+
+    public function __construct(private readonly RuntimeMethods $methods) {}
+
+    public function defer(Closure $generate): void
+    {
+        $this->deferred[] = $generate;
+    }
+
+    public function callBuiltin(Builtin $builtin): void
+    {
+        $this->call(IsolateData::field(IsolateData::BUILTINS + $builtin->value * IsolateData::WORD));
+    }
+
+    public function callRuntime(string $method, int $count, LazyDeoptInfo $info): void
+    {
+        $this->movq(Register::R11, $this->methods->addressOf($method));
+        $this->movl(Register::R10, $count);
+        $this->callBuiltin(Builtin::CallRuntime);
+        $this->recordLazyDeopt($info);
+        if ($count > 0) {
+            $this->addq(Register::RSP, $count * IsolateData::WORD);
+        }
+    }
+
+    /**
+     * @param array<int,Input> $inputs
+     * @param array<int,true> $rooted
+     */
+    public function rootValues(array $inputs, array $rooted): void
+    {
+        foreach ($inputs as $input) {
+            $node = $input->node;
+            $isPointer = $node->isTagged() && ($node->type() & NodeType::POINTER) !== 0;
+            if ($isPointer && !isset($rooted[$node->key]) && !$node instanceof Constant && !$node instanceof InitialValue) {
+                $rooted[$node->key] = true;
+                $this->move(Register::SCRATCH, $input->location);
+                $this->callBuiltin(Builtin::RootValue);
+            }
+        }
+    }
 
     public function emitEagerDeoptIf(Condition $condition, NodeBase $node): void
     {
@@ -221,9 +264,15 @@ final class MaglevAssembler extends AssemblerX64
         $this->j(Condition::Equal, $isSmi);
         $this->compareTagWithNonDouble();
         $this->j(Condition::Below, $isDouble);
-        $this->movq(Register::SCRATCH, TaggedValue::TRUE);
-        $this->cmpq($value, Register::SCRATCH);
-        $this->j(Condition::Equal, $isTrue);
+        foreach ([[TaggedValue::TRUE, $isTrue], [TaggedValue::FALSE, $isFalse], [TaggedValue::UNDEFINED, $isFalse]] as [$bits, $target]) {
+            $this->movq(Register::SCRATCH, $bits);
+            $this->cmpq($value, Register::SCRATCH);
+            $this->j(Condition::Equal, $target);
+        }
+        $this->movq(Register::SCRATCH, $value);
+        $this->callBuiltin(Builtin::ToBoolean);
+        $this->testl(Register::SCRATCH, Register::SCRATCH);
+        $this->j(Condition::NotEqual, $isTrue);
         $this->jmp($isFalse);
         $this->bind($isSmi);
         $this->testl($value, $value);

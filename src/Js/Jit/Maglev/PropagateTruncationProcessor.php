@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Phpromium\Js\Jit\Maglev;
 
-use Phpromium\Js\Jit\Maglev\Ir\CallKnownJSFunction;
+use Phpromium\Js\Jit\Maglev\Ir\CallNode;
 use Phpromium\Js\Jit\Maglev\Ir\ChangeInt32ToFloat64;
 use Phpromium\Js\Jit\Maglev\Ir\ChangeUint32ToFloat64;
 use Phpromium\Js\Jit\Maglev\Ir\Constant;
@@ -50,7 +50,7 @@ final class PropagateTruncationProcessor
     private function process(NodeBase $node): void
     {
         $this->unsetCanTruncate($node->eagerDeoptInfo->inputs ?? []);
-        if ($node instanceof CallKnownJSFunction) {
+        if ($node instanceof CallNode) {
             $this->unsetCanTruncate($node->lazyDeoptInfo->inputs);
         }
         if (!$this->observesOnlyLowBits($node)) {

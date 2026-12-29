@@ -17,6 +17,7 @@ final class DeoptFrame
         public readonly ?self $parent = null,
         public readonly ?int $resultRegister = null,
         public readonly bool $isLoopEntry = false,
+        public readonly ?int $scopeRegister = null,
     ) {}
 
     /** @return non-empty-list<self> */

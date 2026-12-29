@@ -18,7 +18,10 @@ final class NodeType
     public const NULLISH = 8;
     public const FUNCTION = 16;
     public const HOLE = 32;
-    public const UNKNOWN = 63;
+    public const OBJECT = 64;
+    public const STRING = 128;
+    public const UNKNOWN = 255;
+    public const POINTER = self::FUNCTION | self::OBJECT | self::STRING;
 
     public static function is(int $type, int $expected): bool
     {
@@ -34,7 +37,8 @@ final class NodeType
             $value === null, $value === JsNull::Null => self::NULLISH,
             $value === Hole::Uninitialized => self::HOLE,
             $value instanceof ScriptFunction => self::FUNCTION,
-            default => self::UNKNOWN,
+            is_string($value) => self::STRING,
+            default => self::OBJECT,
         };
     }
 }

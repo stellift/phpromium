@@ -16,11 +16,12 @@ enum DeoptimizeReason: string
     case OSREarlyExit = 'exit from OSR\'d inner loop';
     case StackOverflow = 'stack overflow';
     case InterruptBudget = 'interrupt budget';
+    case HandleScopeFull = 'handle scope full';
 
     public function invalidatesCode(): bool
     {
         return match ($this) {
-            self::OSREarlyExit, self::StackOverflow, self::InterruptBudget => false,
+            self::OSREarlyExit, self::StackOverflow, self::InterruptBudget, self::HandleScopeFull => false,
             default => true,
         };
     }

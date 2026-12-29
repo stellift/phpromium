@@ -9,4 +9,5 @@ enum DeoptimizeKind: int
     case None = 0;
     case Eager = 1;
     case InterpreterEntry = 2;
+    case Exception = 3;
 }

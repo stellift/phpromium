@@ -70,7 +70,7 @@ class AssemblerX64
         }
     }
 
-    public function addl(Register $target, Register|int $source): void
+    public function addl(Register|Operand $target, Register|int $source): void
     {
         $this->emitArithmetic(0, $target, $source, false);
     }
@@ -85,7 +85,7 @@ class AssemblerX64
         $this->emitArithmetic(4, $target, $source, false);
     }
 
-    public function subl(Register $target, Register|int $source): void
+    public function subl(Register|Operand $target, Register|int $source): void
     {
         $this->emitArithmetic(5, $target, $source, false);
     }
@@ -95,14 +95,19 @@ class AssemblerX64
         $this->emitArithmetic(6, $target, $source, false);
     }
 
-    public function cmpl(Register $left, Register|int $right): void
+    public function cmpl(Register|Operand $left, Register|Operand|int $right): void
     {
         $this->emitArithmetic(7, $left, $right, false);
     }
 
-    public function addq(Register $target, Register|int $source): void
+    public function addq(Register|Operand $target, Register|Operand|int $source): void
     {
         $this->emitArithmetic(0, $target, $source, true);
+    }
+
+    public function andq(Register $target, Register|int $source): void
+    {
+        $this->emitArithmetic(4, $target, $source, true);
     }
 
     public function orq(Register $target, Register|int $source): void
@@ -120,7 +125,7 @@ class AssemblerX64
         $this->emitArithmetic(6, $target, $source, true);
     }
 
-    public function cmpq(Register $left, Register|Operand|int $right): void
+    public function cmpq(Register|Operand $left, Register|Operand|int $right): void
     {
         $this->emitArithmetic(7, $left, $right, true);
     }
@@ -196,8 +201,13 @@ class AssemblerX64
         $this->buffer .= $count === null ? '' : chr($count);
     }
 
-    public function movl(Register $target, Register|Operand|int $source): void
+    public function movl(Register|Operand $target, Register|Operand|int $source): void
     {
+        if ($target instanceof Operand) {
+            $this->emit($source instanceof Register ? "\x89" : "\xC7", $source instanceof Register ? $source->value : 0, $target);
+            $this->buffer .= is_int($source) ? pack('V', $source) : '';
+            return;
+        }
         if (is_int($source)) {
             $this->buffer .= ($target->value > 7 ? "\x41" : '') . chr(0xB8 | $target->value & 7) . pack('V', $source);
             return;
@@ -214,6 +224,16 @@ class AssemblerX64
         } else {
             $this->emit("\x8B", $target->value, $source, true);
         }
+    }
+
+    public function movzbl(Register $target, Operand $source): void
+    {
+        $this->emit("\x0F\xB6", $target->value, $source);
+    }
+
+    public function movslq(Register $target, Register $source): void
+    {
+        $this->emit("\x63", $target->value, $source, true);
     }
 
     public function leaq(Register $target, Operand $source): void
@@ -239,14 +259,22 @@ class AssemblerX64
         $this->buffer .= ($target->value > 7 ? "\x41" : '') . chr(0x58 | $target->value & 7);
     }
 
-    public function call(Register|Operand $target): void
+    public function call(Register|Operand|Label $target): void
     {
+        if ($target instanceof Label) {
+            $this->emitJump("\xE8", $target);
+            return;
+        }
         $this->emit("\xFF", 2, $target);
     }
 
-    public function jmp(Label $target): void
+    public function jmp(Register|Operand|Label $target): void
     {
-        $this->emitJump("\xE9", $target);
+        if ($target instanceof Label) {
+            $this->emitJump("\xE9", $target);
+            return;
+        }
+        $this->emit("\xFF", 4, $target);
     }
 
     public function j(Condition $condition, Label $target): void
@@ -266,6 +294,21 @@ class AssemblerX64
     public function ret(): void
     {
         $this->buffer .= "\xC3";
+    }
+
+    public function clc(): void
+    {
+        $this->buffer .= "\xF8";
+    }
+
+    public function stc(): void
+    {
+        $this->buffer .= "\xF9";
+    }
+
+    public function repeCmpsb(): void
+    {
+        $this->buffer .= "\xFC\xF3\xA6";
     }
 
     public function repmovsq(): void

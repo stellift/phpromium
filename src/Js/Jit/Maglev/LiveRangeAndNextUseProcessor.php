@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Phpromium\Js\Jit\Maglev;
 
-use Phpromium\Js\Jit\Maglev\Ir\CallKnownJSFunction;
+use Phpromium\Js\Jit\Maglev\Ir\CallNode;
 use Phpromium\Js\Jit\Maglev\Ir\JumpLoop;
 use Phpromium\Js\Jit\Maglev\Ir\NodeBase;
 use Phpromium\Js\Jit\Maglev\Ir\Phi;
@@ -48,7 +48,7 @@ final class LiveRangeAndNextUseProcessor
         }
         $this->markInputs($node->inputs, $node->id);
         $this->markInputs($node->eagerDeoptInfo->inputs ?? [], $node->id);
-        if ($node instanceof CallKnownJSFunction) {
+        if ($node instanceof CallNode) {
             $this->markInputs($node->lazyDeoptInfo->inputs, $node->id);
             array_last($this->loops)?->loopInfo->recordCall($node->id);
         }

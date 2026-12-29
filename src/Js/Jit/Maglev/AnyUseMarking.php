@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Phpromium\Js\Jit\Maglev;
 
-use Phpromium\Js\Jit\Maglev\Ir\CallKnownJSFunction;
+use Phpromium\Js\Jit\Maglev\Ir\CallNode;
 use Phpromium\Js\Jit\Maglev\Ir\InitialValue;
 use Phpromium\Js\Jit\Maglev\Ir\NodeBase;
 use Phpromium\Js\Jit\Maglev\Ir\ValueNode;
@@ -54,7 +54,7 @@ final class AnyUseMarking
     {
         $node->eagerDeoptInfo?->resolveInputs();
         $lazyInputs = [];
-        if ($node instanceof CallKnownJSFunction) {
+        if ($node instanceof CallNode) {
             $node->lazyDeoptInfo->resolveInputs();
             $lazyInputs = $node->lazyDeoptInfo->inputs;
         }

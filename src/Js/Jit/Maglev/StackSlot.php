@@ -10,7 +10,9 @@ use Phpromium\Js\Jit\Codegen\Register;
 
 final readonly class StackSlot
 {
-    private const FIRST_ARGUMENT_OFFSET = 16;
+    public const FUNCTION_INDEX = -2;
+    public const RECEIVER_INDEX = -1;
+    private const FIRST_ARGUMENT_OFFSET = 32;
 
     public function __construct(public int $offset) {}
 

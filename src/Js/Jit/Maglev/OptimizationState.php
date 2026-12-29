@@ -16,6 +16,7 @@ final class OptimizationState
     public array $observedTypes = [];
     public ?Closure $fallback = null;
     public int $interpreterEntries = 0;
+    public bool $isGeneric = false;
     private int $deoptimizations = 0;
     public private(set) bool $isDisabled = false;
 

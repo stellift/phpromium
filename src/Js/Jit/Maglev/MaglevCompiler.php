@@ -10,7 +10,7 @@ final class MaglevCompiler
 {
     private const MAX_STACK_SLOTS = 500;
 
-    public function __construct(private readonly CodeSpace $codeSpace) {}
+    public function __construct(private readonly CodeSpace $codeSpace, private readonly RuntimeMethods $methods) {}
 
     public function compile(MaglevCompilationInfo $info): NativeCode
     {
@@ -26,7 +26,7 @@ final class MaglevCompiler
         if ($graph->stackSlots > self::MAX_STACK_SLOTS) {
             throw new MaglevBailout('frame too large');
         }
-        $masm = (new MaglevCodeGenerator($graph))->assemble();
+        $masm = (new MaglevCodeGenerator($graph, $this->methods))->assemble();
         $code = $masm->code();
         $address = $this->codeSpace->install($code);
         $deoptInfos = [];
@@ -34,6 +34,6 @@ final class MaglevCompiler
             $deoptInfos[$address + $offset] = $deoptInfo;
         }
 
-        return new NativeCode($info, $address, strlen($code), $deoptInfos, $graph->callees());
+        return new NativeCode($info, $address, strlen($code), $deoptInfos, $graph->callees(), $graph->heapConstants());
     }
 }

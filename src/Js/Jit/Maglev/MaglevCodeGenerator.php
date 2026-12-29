@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Phpromium\Js\Jit\Maglev;
 
+use Phpromium\Js\Jit\Codegen\HandleScope;
 use Phpromium\Js\Jit\Codegen\IsolateData;
+use Phpromium\Js\Jit\Codegen\Operand;
 use Phpromium\Js\Jit\Codegen\Register;
 use Phpromium\Js\Jit\Maglev\Ir\ValueNode;
 
@@ -14,9 +16,10 @@ final class MaglevCodeGenerator
 
     private readonly MaglevAssembler $masm;
 
-    public function __construct(private readonly Graph $graph)
+    public function __construct(private readonly Graph $graph, RuntimeMethods $methods)
     {
-        $this->masm = new MaglevAssembler();
+        $this->masm = new MaglevAssembler($methods);
+        $this->masm->releasesHandles = $graph->usesHandles;
     }
 
     public function assemble(): MaglevAssembler
@@ -38,6 +41,12 @@ final class MaglevCodeGenerator
         $this->masm->movq(Register::RBP, Register::RSP);
         if ($this->graph->stackSlots > 0) {
             $this->masm->subq(Register::RSP, $this->graph->stackSlots * IsolateData::WORD);
+        }
+        if ($this->graph->usesHandles) {
+            foreach ([HandleScope::FRAME_TOP => IsolateData::HANDLE_TOP, HandleScope::FRAME_PRESSURE => IsolateData::HANDLE_PRESSURE] as $slot => $field) {
+                $this->masm->movq(Register::SCRATCH, IsolateData::field($field));
+                $this->masm->movq(new Operand(Register::RBP, $slot), Register::SCRATCH);
+            }
         }
     }
 

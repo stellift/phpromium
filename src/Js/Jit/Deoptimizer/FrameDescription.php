@@ -10,6 +10,7 @@ use Phpromium\Js\Jit\Codegen\Register;
 use Phpromium\Js\Jit\Codegen\TaggedValue;
 use Phpromium\Js\Jit\Maglev\Input;
 use Phpromium\Js\Jit\Maglev\Ir\Constant;
+use Phpromium\Js\Jit\Maglev\StackSlot;
 use Phpromium\Js\Jit\Maglev\ValueRepresentation;
 use Phpromium\Js\Runtime\Conversions;
 
@@ -50,6 +51,11 @@ final readonly class FrameDescription
     private function readFrame(int $offset): int
     {
         return $this->readStack($this->framePointer - $this->stackTop + $offset);
+    }
+
+    public function argument(int $index): mixed
+    {
+        return TaggedValue::decode($this->readFrame(StackSlot::argument($index)->offset));
     }
 
     public function valueOf(Input $input): mixed

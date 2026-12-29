@@ -7,33 +7,93 @@ namespace Phpromium\Js\Jit\Maglev;
 use FFI;
 use FFI\CData;
 use Phpromium\Js\Jit\Codegen\Builtins;
+use Phpromium\Js\Jit\Codegen\ClassTable;
 use Phpromium\Js\Jit\Codegen\CodeSpace;
+use Phpromium\Js\Jit\Codegen\DeoptimizeKind;
+use Phpromium\Js\Jit\Codegen\HandleScope;
 use Phpromium\Js\Jit\Codegen\IsolateData;
 use Phpromium\Js\Jit\Codegen\JSDispatchTable;
 use Phpromium\Js\Jit\Codegen\NativeMemory;
+use Phpromium\Js\Jit\Zend\ZendHeap;
+use Phpromium\Js\Runtime\Hole;
+use Phpromium\Js\Runtime\JsBigInt;
+use Phpromium\Js\Runtime\JsNull;
+use Phpromium\Js\Runtime\JsObject;
+use Phpromium\Js\Runtime\ScriptFunction;
 use RuntimeException;
 
 final class Isolate
 {
-    private const INTERRUPT_BUDGET = 20_000_000;
-    private const JS_ENTRY_TYPE = 'int64_t (*)(int64_t, int64_t, int64_t, int64_t)';
+    private const MIN_INTERRUPT_BUDGET = 2_000;
+    private const MAX_INTERRUPT_BUDGET = 20_000_000;
+    private const INTERRUPT_INTERVAL = 20_000_000;
+    private const JS_ENTRY_TYPE = 'int64_t (*)(int64_t, int64_t, int64_t)';
+    private const RELEASE_ENTRY_TYPE = 'void (*)(int64_t)';
 
     public readonly IsolateData $data;
     public readonly CodeSpace $codeSpace;
     public readonly JSDispatchTable $dispatchTable;
+    public readonly RuntimeMethods $methods;
+    public readonly ClassTable $classes;
+    public readonly int $adaptorReturn;
     private readonly CData $jsEntry;
+    private readonly CData $releaseEntry;
+    private MaglevRuntime $runtime;
+    private int $interruptBudget = self::MIN_INTERRUPT_BUDGET;
+    private int $lastInterrupt = 0;
 
     public function __construct()
     {
+        $heap = ZendHeap::shared();
         $memory = new NativeMemory();
         $this->data = new IsolateData($memory);
         $this->codeSpace = new CodeSpace($memory);
-        $builtins = new Builtins($this->codeSpace);
+        $builtins = new Builtins($this->codeSpace, $heap);
         $this->data->write(IsolateData::DEOPTIMIZATION_ENTRY, $builtins->deoptimizationEntry);
         $this->data->write(IsolateData::DOUBLE_TO_I_ENTRY, $builtins->doubleToI);
         $this->dispatchTable = new JSDispatchTable($this->data, $builtins->interpreterEntryTrampoline);
         $this->jsEntry = $this->codeSpace->functionAt($builtins->jsEntry, self::JS_ENTRY_TYPE);
+        $this->releaseEntry = $this->codeSpace->functionAt($builtins->releaseEntry, self::RELEASE_ENTRY_TYPE);
+        $this->adaptorReturn = $builtins->adaptorReturn;
+        foreach ($builtins->addresses as $index => $address) {
+            $this->data->write(IsolateData::BUILTINS + $index * IsolateData::WORD, $address);
+        }
+        $this->methods = new RuntimeMethods($heap);
+        $this->classes = new ClassTable($memory, $heap);
+        $this->initializeHeapFields($heap, $memory);
         $this->resetInterruptBudget();
+    }
+
+    private function initializeHeapFields(ZendHeap $heap, NativeMemory $memory): void
+    {
+        $handles = $memory->addressOf($memory->map(HandleScope::BUFFER_SIZE));
+        $fields = [
+            IsolateData::HANDLE_TOP => $handles,
+            IsolateData::HANDLE_BASE => $handles,
+            IsolateData::NULL_OBJECT => $heap->addressOf(JsNull::Null),
+            IsolateData::HOLE_OBJECT => $heap->addressOf(Hole::Uninitialized),
+            IsolateData::RUNTIME_CLASS => $heap->classAddress(MaglevRuntime::class),
+            IsolateData::CALL_KNOWN_FUNCTION => $heap->functionAddress('zend_call_known_function'),
+            IsolateData::ZVAL_DESTRUCTOR => $heap->functionAddress('zval_ptr_dtor'),
+            IsolateData::ARGUMENTS_ZVAL => $heap->staticPropertyAddress('arguments'),
+            IsolateData::RESULT_ZVAL => $heap->staticPropertyAddress('result'),
+            IsolateData::CLASS_TABLE => $this->classes->address,
+            IsolateData::SCRIPT_FUNCTION_CLASS => $heap->classAddress(ScriptFunction::class),
+            IsolateData::BIGINT_CLASS => $heap->classAddress(JsBigInt::class),
+            IsolateData::CALL_METHOD => $this->methods->addressOf('call'),
+            IsolateData::TRUTHY_METHOD => $this->methods->addressOf('toBoolean'),
+        ];
+        array_walk($fields, fn(int $value, int $offset) => $this->data->write($offset, $value));
+    }
+
+    public function attach(MaglevRuntime $runtime, JsObject $stringPrototype): void
+    {
+        $this->runtime = $runtime;
+        $this->data->write(IsolateData::RUNTIME_OBJECT, ZendHeap::shared()->addressOf($runtime));
+        $this->data->write(IsolateData::STRING_PROTOTYPE, ZendHeap::shared()->addressOf($stringPrototype));
+        for ($object = $stringPrototype; $object !== null; $object = $object->prototype) {
+            $this->classes->learn($object);
+        }
     }
 
     public static function isSupported(): bool
@@ -48,21 +108,25 @@ final class Isolate
             return false;
         }
 
-        return true;
+        return ZendHeap::isSupported();
     }
 
     public function resetInterruptBudget(): void
     {
-        $this->data->write(IsolateData::INTERRUPT_BUDGET, self::INTERRUPT_BUDGET);
+        $now = hrtime(true);
+        $scale = self::INTERRUPT_INTERVAL / max($now - $this->lastInterrupt, 1);
+        $this->interruptBudget = (int) min(max($this->interruptBudget * $scale, self::MIN_INTERRUPT_BUDGET), self::MAX_INTERRUPT_BUDGET);
+        $this->lastInterrupt = $now;
+        $this->data->write(IsolateData::INTERRUPT_BUDGET, $this->interruptBudget);
     }
 
-    /** @param list<int> $arguments */
-    public function call(int $address, array $arguments): int
+    public function call(int $address, int $count): DeoptimizeKind
     {
-        foreach ($arguments as $index => $argument) {
-            $this->data->write(IsolateData::ARGUMENTS + $index * IsolateData::WORD, $argument);
-        }
+        return DeoptimizeKind::from(($this->jsEntry)($this->data->address, $address, $count));
+    }
 
-        return ($this->jsEntry)($this->data->address, $address, count($arguments), $this->data->address + IsolateData::ARGUMENTS);
+    public function releaseActivation(): void
+    {
+        ($this->releaseEntry)($this->data->address);
     }
 }

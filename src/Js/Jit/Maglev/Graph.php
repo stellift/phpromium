@@ -15,6 +15,8 @@ use Phpromium\Js\Jit\Maglev\Ir\RootConstant;
 use Phpromium\Js\Jit\Maglev\Ir\SmiConstant;
 use Phpromium\Js\Jit\Maglev\Ir\Uint32Constant;
 use Phpromium\Js\Runtime\Conversions;
+use Phpromium\Js\Runtime\Hole;
+use Phpromium\Js\Runtime\JsNull;
 use Phpromium\Js\Runtime\ScriptFunction;
 use SplPriorityQueue;
 
@@ -24,6 +26,7 @@ final class Graph
     public array $blocks = [];
     public int $stackSlots = 0;
     public int $peeledSize = 0;
+    public bool $usesHandles = false;
     /** @var SplPriorityQueue<int,MaglevCallSiteInfo> */
     public readonly SplPriorityQueue $inlineableCalls;
     /** @var array<string,Constant> */
@@ -68,6 +71,12 @@ final class Graph
         }
 
         return $callees;
+    }
+
+    /** @return list<mixed> values that the generated code refers to by address */
+    public function heapConstants(): array
+    {
+        return array_values(array_map(static fn(HeapConstant $constant) => $constant->value, array_filter($this->constants, static fn(Constant $constant) => $constant instanceof HeapConstant)));
     }
 
     public function resolveInputs(): void
@@ -120,14 +129,14 @@ final class Graph
 
     public function constant(mixed $value): Constant
     {
-        if ($value instanceof ScriptFunction) {
-            return $this->constants['function' . spl_object_id($value)] ??= new HeapConstant($value);
-        }
         if (TaggedValue::fitsInt32($value)) {
             return $this->smiConstant($value);
         }
         if (is_int($value) || is_float($value)) {
             return $this->constants['number' . TaggedValue::doubleToBits((float) $value)] ??= new HeapNumberConstant((float) $value);
+        }
+        if (is_string($value) || (is_object($value) && !$value instanceof JsNull && !$value instanceof Hole)) {
+            return $this->constants[is_string($value) ? "string$value" : 'object' . spl_object_id($value)] ??= new HeapConstant($value);
         }
         $bits = TaggedValue::encode($value) ?? throw new MaglevBailout('constant has no native representation');
 
