@@ -8,7 +8,12 @@ final class HttpClient
 {
     private const MAX_REDIRECTS = 10;
 
-    public function __construct(private readonly CookieJar $cookies = new CookieJar()) {}
+    public function __construct(private readonly CookieJar $cookies = new CookieJar(), private readonly bool $isCooperative = false) {}
+
+    public function cooperative(): self
+    {
+        return new self($this->cookies, true);
+    }
 
     public function fetch(Request $request): Response
     {
@@ -19,7 +24,7 @@ final class HttpClient
             if (stripos($request->url, 'data:') === 0) {
                 return self::decodeDataUrl($request->url);
             }
-            $response = (new HttpConnection($request, $this->cookies))->exchange();
+            $response = (new HttpConnection($request, $this->cookies, $this->isCooperative))->exchange();
             self::checkCrossOrigin($request, $response);
             if (!$response->isRedirect()) {
                 return $response;

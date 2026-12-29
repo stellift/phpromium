@@ -19,7 +19,7 @@ final class HttpConnection
     /** @var resource */
     private $socket;
 
-    public function __construct(private readonly Request $request, private readonly CookieJar $cookies)
+    public function __construct(private readonly Request $request, private readonly CookieJar $cookies, private readonly bool $isCooperative = false)
     {
         $parts = parse_url($request->url);
         if (!Url::isHttp($request->url) || $parts === false || empty($parts['host'])) {
@@ -38,12 +38,18 @@ final class HttpConnection
 
     private function connect(bool $isSecure, int $port): void
     {
+        if ($this->isCooperative && ($socket = CooperativeSocket::connect($this->host, $port, $isSecure, $this->deadline)) !== null) {
+            $this->socket = $socket;
+
+            return;
+        }
         $context = stream_context_create(['ssl' => ['peer_name' => trim($this->host, '[]'), 'SNI_enabled' => true]]);
         $address = ($isSecure ? 'ssl' : 'tcp') . "://{$this->host}:$port";
         $socket = @stream_socket_client($address, $code, $error, $this->request->timeout, STREAM_CLIENT_CONNECT, $context);
         if ($socket === false) {
             throw new NetworkException("Could not connect to {$this->host}" . ($error ? ": $error" : ' (network or TLS failure)'));
         }
+        stream_set_blocking($socket, !$this->isCooperative);
         $this->socket = $socket;
     }
 
@@ -65,7 +71,7 @@ final class HttpConnection
         $headers = [
             'Host' => $this->authority,
             'User-Agent' => 'Mozilla/5.0 (X11; Linux) phpromium/0.2',
-            'Accept' => 'text/html,text/css,image/png,*/*;q=0.5',
+            'Accept' => 'text/html,text/css,image/webp,image/png,image/*,*/*;q=0.5',
             'Accept-Language' => 'pt-BR,pt;q=0.9,en;q=0.8',
             'Accept-Encoding' => 'gzip',
             'Connection' => 'close',
@@ -84,6 +90,9 @@ final class HttpConnection
     private function send(string $data): void
     {
         for ($sent = 0; $sent < strlen($data); $sent += $written) {
+            if ($this->isCooperative) {
+                CooperativeSocket::waitWritable($this->socket, $this->deadline);
+            }
             $written = @fwrite($this->socket, substr($data, $sent));
             if (!$written) {
                 throw new NetworkException('Connection lost');
@@ -123,6 +132,9 @@ final class HttpConnection
         $remaining = $this->deadline - microtime(true);
         if ($remaining <= 0) {
             throw new NetworkException("Timed out waiting for {$this->host}");
+        }
+        if ($this->isCooperative) {
+            return CooperativeSocket::read($this->socket, self::CHUNK, $this->deadline);
         }
         stream_set_timeout($this->socket, (int) $remaining, (int) (fmod($remaining, 1) * 1e6));
 
