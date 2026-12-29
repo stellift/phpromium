@@ -15,6 +15,7 @@ final class ReplacedSizer
     private const ALTERNATIVE_TEXT_PADDING = 8;
     private const ALTERNATIVE_TEXT_HEIGHT = 20;
     private const MAX_ALTERNATIVE_TEXT_WIDTH = 300;
+    private const DEFAULT_WIDTH = 300.0;
     private const TICKABLE_SIZE = 13;
     private const CHARACTER_WIDTH = 0.56;
     private const DEFAULT_COLUMNS = 20;
@@ -29,46 +30,82 @@ final class ReplacedSizer
     {
         return match (true) {
             $node->tag === 'img' => $this->imageSize($node, $containerWidth),
+            $node->tag === 'svg' => self::svgSize($node, $containerWidth),
             FormControl::isTickable($node) => [self::TICKABLE_SIZE, self::TICKABLE_SIZE],
             default => self::controlSize($node, $containerWidth),
         };
     }
 
-    /** @return array{float,float} */
-    private function imageSize(Node $node, ?float $containerWidth): array
+    public function hasRatio(Node $node): bool
     {
-        $width = BoxMetrics::length($node, 'width', $containerWidth);
-        $height = BoxMetrics::length($node, 'height', null);
-        [$naturalWidth, $naturalHeight] = $this->naturalSize($node, $width === null);
-        if ($width === null && $height === null) {
-            $width = $naturalWidth;
-            $height = $naturalHeight;
-        } elseif ($width === null) {
-            $width = $naturalHeight ? $height * $naturalWidth / $naturalHeight : $height;
-        } elseif ($height === null) {
-            $height = $naturalWidth ? $width * $naturalHeight / $naturalWidth : 0;
+        if ($node->tag === 'svg') {
+            return NaturalSize::ofSvg($node)->ratio !== null;
         }
-        $maximum = BoxMetrics::length($node, 'max-width', $containerWidth);
-        if ($maximum !== null && $width > $maximum) {
-            return [$maximum, $height * ($maximum / $width)];
-        }
+        $source = $node->tag === 'img' ? ImageSource::of($node) : null;
 
-        return [$width, $height];
+        return $source !== null && NaturalSize::ofImage($node, $this->images[$source->reference] ?? null, $source->density)->ratio !== null;
     }
 
     /** @return array{float,float} */
-    private function naturalSize(Node $node, bool $fitsAlternativeText): array
+    private function imageSize(Node $node, ?float $containerWidth): array
     {
-        $image = $this->images[$node->attribute('src') ?? ''] ?? null;
-        $width = $image['w'] ?? (float) ($node->attribute('width') ?? 0);
-        $height = $image['h'] ?? (float) ($node->attribute('height') ?? 0);
-        $alternativeText = $node->attribute('alt');
-        if ($image !== null || $width || !$fitsAlternativeText || !$alternativeText) {
-            return [$width, $height];
+        $source = ImageSource::of($node);
+        $natural = NaturalSize::ofImage($node, $this->images[$source->reference] ?? null, $source->density);
+        if (!isset($this->images[$source->reference]) && !$natural->width && $node->attribute('alt') && BoxMetrics::length($node, 'width', $containerWidth) === null) {
+            return self::alternativeTextSize($node);
         }
-        $textWidth = Font::pick($node->style)->width($alternativeText, self::ALTERNATIVE_TEXT_SIZE);
 
-        return [min(self::MAX_ALTERNATIVE_TEXT_WIDTH, $textWidth + self::ALTERNATIVE_TEXT_PADDING), self::ALTERNATIVE_TEXT_HEIGHT];
+        return self::fittedSize($node, $natural, $containerWidth, $natural->width ?? 0);
+    }
+
+    /** @return array{float,float} */
+    private static function svgSize(Node $node, ?float $containerWidth): array
+    {
+        $natural = NaturalSize::ofSvg($node);
+
+        return self::fittedSize($node, $natural, $containerWidth, $natural->width ?? $containerWidth ?? self::DEFAULT_WIDTH);
+    }
+
+    /** @return array{float,float} */
+    private static function fittedSize(Node $node, NaturalSize $natural, ?float $containerWidth, float $automaticWidth): array
+    {
+        $horizontalEdges = BoxMetrics::horizontalEdges($node, $containerWidth ?? 0);
+        $verticalEdges = BoxMetrics::verticalEdges($node, $containerWidth ?? 0);
+        $specifiedWidth = self::contentLength($node, 'width', $containerWidth, $horizontalEdges);
+        $specifiedHeight = self::contentLength($node, 'height', null, $verticalEdges);
+        $ratio = $natural->ratio;
+        $width = $specifiedWidth ?? ($specifiedHeight !== null && $ratio !== null ? $specifiedHeight * $ratio : $automaticWidth);
+        $limitedWidth = self::limit($node, 'width', $width, $containerWidth, $horizontalEdges);
+        $isProportional = $ratio !== null && ($specifiedWidth !== null || $limitedWidth !== $width || $natural->width === null);
+        $height = $specifiedHeight ?? ($isProportional ? $limitedWidth / $ratio : $natural->height ?? 0);
+        $limitedHeight = self::limit($node, 'height', $height, null, $verticalEdges);
+        if ($specifiedWidth === null && $ratio !== null && $limitedHeight !== $height) {
+            $limitedWidth = self::limit($node, 'width', $limitedHeight * $ratio, $containerWidth, $horizontalEdges);
+        }
+
+        return [$limitedWidth + $horizontalEdges, $limitedHeight + $verticalEdges];
+    }
+
+    private static function limit(Node $node, string $dimension, float $length, ?float $percentageBase, float $edges): float
+    {
+        $length = min($length, self::contentLength($node, "max-$dimension", $percentageBase, $edges) ?? INF);
+
+        return max($length, self::contentLength($node, "min-$dimension", $percentageBase, $edges) ?? 0);
+    }
+
+    private static function contentLength(Node $node, string $property, ?float $percentageBase, float $edges): ?float
+    {
+        $length = BoxMetrics::borderBoxLength($node, $property, $percentageBase, $edges);
+
+        return $length === null ? null : $length - $edges;
+    }
+
+    /** @return array{float,float} */
+    private static function alternativeTextSize(Node $node): array
+    {
+        $width = Font::pick($node->style)->width($node->attribute('alt'), self::ALTERNATIVE_TEXT_SIZE) + self::ALTERNATIVE_TEXT_PADDING;
+
+        return [min(self::MAX_ALTERNATIVE_TEXT_WIDTH, $width), self::ALTERNATIVE_TEXT_HEIGHT];
     }
 
     /** @return array{float,float} */

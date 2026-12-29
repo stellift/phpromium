@@ -9,7 +9,10 @@ use Phpromium\Dom\Node;
 use Phpromium\Graphics\Font;
 use Phpromium\Layout\Display\DisplayList;
 use Phpromium\Layout\Display\ImageItem;
+use Phpromium\Layout\Display\PopEffectItem;
+use Phpromium\Layout\Display\PushEffectItem;
 use Phpromium\Layout\Display\RectangleItem;
+use Phpromium\Layout\Display\SvgItem;
 use Phpromium\Layout\Display\TextItem;
 
 final class ReplacedRenderer
@@ -22,6 +25,7 @@ final class ReplacedRenderer
     private const PLACEHOLDER_TEXT_COLOR = [130, 130, 130, 1.0];
     private const MISSING_IMAGE_COLOR = [236, 236, 236, 1.0];
     private const MISSING_IMAGE_MIN_SIZE = 8;
+    private const NEGLIGIBLE_OVERFLOW = 0.5;
     private const ALTERNATIVE_TEXT_COLOR = [110, 110, 110, 1.0];
     private const ALTERNATIVE_TEXT_INSET = 4;
     private const ALTERNATIVE_TEXT_BASELINE = 14;
@@ -33,6 +37,7 @@ final class ReplacedRenderer
     {
         match (true) {
             $node->tag === 'img' => $this->renderImage($node, $box, $height),
+            $node->tag === 'svg' => $this->renderSvg($node, $box, $height),
             FormControl::isTickable($node) => $this->renderTick($node, $box),
             default => $this->renderTextControl($node, $box, $height),
         };
@@ -40,11 +45,41 @@ final class ReplacedRenderer
 
     private function renderImage(Node $node, BoxGeometry $box, float $height): void
     {
-        if (isset($this->images[$node->attribute('src') ?? ''])) {
-            $this->display->add(new ImageItem($box->x, $box->y, $box->width, $height, $node));
-        } elseif ($box->width > self::MISSING_IMAGE_MIN_SIZE && $height > self::MISSING_IMAGE_MIN_SIZE) {
-            $this->display->add(new RectangleItem($box->x, $box->y, $box->width, $height, self::MISSING_IMAGE_COLOR, $node));
+        $source = ImageSource::of($node);
+        $image = $this->images[$source->reference] ?? null;
+        $contentHeight = max(0, $height - $box->verticalEdges);
+        if ($image !== null) {
+            $this->renderLoadedImage($node, $box, $contentHeight, $image, $source);
+        } elseif ($source->reference !== '' && $box->width > self::MISSING_IMAGE_MIN_SIZE && $height > self::MISSING_IMAGE_MIN_SIZE) {
+            $this->display->add(new RectangleItem($box->contentX, $box->contentY, $box->contentWidth, $contentHeight, self::MISSING_IMAGE_COLOR, $node));
             $this->renderAlternativeText($node, $box, $height);
+        }
+    }
+
+    /** @param array{w:int,h:int,naturalWidth?:int,naturalHeight?:int,svg?:Node} $image */
+    private function renderLoadedImage(Node $node, BoxGeometry $box, float $height, array $image, ImageSource $source): void
+    {
+        $natural = NaturalSize::ofImage($node, $image, $source->density);
+        [$x, $y, $width, $fittedHeight] = ObjectFit::place($node, $box->contentX, $box->contentY, $box->contentWidth, $height, $natural->width, $natural->height);
+        $item = isset($image['svg'])
+            ? new SvgItem($x, $y, $width, $fittedHeight, $node, $image['svg'])
+            : new ImageItem($x, $y, $width, $fittedHeight, $node, $source->reference);
+        $overflows = $width > $box->contentWidth + self::NEGLIGIBLE_OVERFLOW || $fittedHeight > $height + self::NEGLIGIBLE_OVERFLOW;
+        if (!$overflows) {
+            $this->display->add($item);
+
+            return;
+        }
+        $this->display->add(new PushEffectItem($box->contentX, $box->contentY, $box->contentWidth, $height, $node, clipRadii: [0.0, 0.0, 0.0, 0.0]));
+        $this->display->add($item);
+        $this->display->add(new PopEffectItem($box->contentX, $box->contentY, $box->contentWidth, $height, $node));
+    }
+
+    private function renderSvg(Node $node, BoxGeometry $box, float $height): void
+    {
+        $contentHeight = $height - $box->verticalEdges;
+        if ($box->contentWidth > 0 && $contentHeight > 0) {
+            $this->display->add(new SvgItem($box->contentX, $box->contentY, $box->contentWidth, $contentHeight, $node, $node));
         }
     }
 
