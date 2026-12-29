@@ -21,8 +21,7 @@ final class FieldsetLegend
         $available = max(0.0, $width - $edges->horizontal);
         $fragment = $boxes->layout($legend, new Constraints($available, shrinks: true));
         $marginLeft = $legend->margin('left', $available);
-        $free = max(0.0, $available - $fragment->width - $marginLeft - $legend->margin('right', $available));
-        $shift = $legend->hasAutoMargin('left') ? ($legend->hasAutoMargin('right') ? $free / 2 : $free) : 0.0;
+        $shift = self::shift($legend, $available - $fragment->width, $marginLeft, $legend->margin('right', $available));
         $y = max(0.0, $edges->borderTop - $fragment->height) / 2;
 
         return new self(
@@ -32,6 +31,20 @@ final class FieldsetLegend
             $edges->borderTop,
             $edges->withBorderTop(max($edges->borderTop, $y + $fragment->height + $legend->margin('bottom', $available))),
         );
+    }
+
+    private static function shift(Box $legend, float $free, float $marginLeft, float $marginRight): float
+    {
+        $freeBesideMargins = max(0.0, $free - $marginLeft - $marginRight);
+        if ($legend->hasAutoMargin('left')) {
+            return $legend->hasAutoMargin('right') ? $freeBesideMargins / 2 : $freeBesideMargins;
+        }
+
+        return match ($legend->style['text-align'] ?? 'left') {
+            'center' => max(0.0, $free / 2),
+            'right' => $freeBesideMargins,
+            default => 0.0,
+        };
     }
 
     public function attachTo(BoxFragment $fieldset): void
