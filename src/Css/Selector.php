@@ -78,9 +78,9 @@ final readonly class Selector
         return $this->pseudoElement === '' && $this->matchesFrom(0, $node);
     }
 
-    public function matchesNames(Node $node): bool
+    public function mayMatch(Node $node): bool
     {
-        return $this->compounds[0]->matchesNames($node);
+        return $this->compounds[0]->mayMatch($node);
     }
 
     public function matchesBeyondNames(Node $node): bool

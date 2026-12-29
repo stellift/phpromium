@@ -71,7 +71,7 @@ final class RuleSet
         $rules = [];
         foreach ($this->sheets as $sheetPosition => $sheet) {
             foreach ($sheet->rules->lookUp($isShadowLookup ? $names : [...$names, SelectorKeys::UNIVERSAL]) as [$position, $block, $selector]) {
-                if ($isShadowLookup || $selector->matchesNames($node)) {
+                if ($isShadowLookup || $selector->mayMatch($node)) {
                     $rules[] = new StyleRule($selector, $block, $this->layerRanks[$block->layer] ?? self::UNLAYERED, $sheetPosition, $position);
                 }
             }

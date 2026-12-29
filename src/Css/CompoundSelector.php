@@ -35,6 +35,11 @@ final class CompoundSelector
         return $this->classes === [] || $this->matchesClasses($node->classes());
     }
 
+    public function mayMatch(Node $node): bool
+    {
+        return $this->matchesNames($node) && array_all($this->conditions, static fn(SimpleSelector $condition) => !$condition instanceof NameCondition || $condition->mayMatch($node));
+    }
+
     public function matchesConditions(Node $node): bool
     {
         foreach ($this->conditions as $condition) {

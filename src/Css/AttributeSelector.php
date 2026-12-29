@@ -6,7 +6,7 @@ namespace Phpromium\Css;
 
 use Phpromium\Dom\Node;
 
-final readonly class AttributeSelector implements SimpleSelector
+final readonly class AttributeSelector implements NameCondition
 {
     private const CASE_INSENSITIVE = ['type', 'lang', 'dir', 'method', 'rel', 'media', 'align', 'checked', 'disabled', 'selected', 'multiple', 'readonly'];
 
@@ -17,6 +17,11 @@ final readonly class AttributeSelector implements SimpleSelector
     {
         $this->ignoresCase = $flag === 'i' || ($flag === '' && in_array($name, self::CASE_INSENSITIVE, true));
         $this->expected = $this->ignoresCase ? strtolower($expected) : $expected;
+    }
+
+    public function mayMatch(Node $node): bool
+    {
+        return isset($node->attributes[$this->name]);
     }
 
     public function matches(Node $node): bool
