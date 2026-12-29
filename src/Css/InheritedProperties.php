@@ -38,6 +38,7 @@ final class InheritedProperties
         'fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-linecap', 'stroke-linejoin',
         'stroke-dasharray', 'stroke-dashoffset', 'stroke-miterlimit', 'clip-rule', 'paint-order', 'text-anchor', 'border-spacing',
         'caption-side', 'empty-cells', 'list-style-image', 'quotes', 'tab-size', 'text-wrap', 'font-variant', 'font-stretch',
+        'font-kerning', 'font-optical-sizing',
         'font-feature-settings', 'font-variation-settings', 'color-scheme', 'accent-color', 'caret-color', 'user-select', 'hyphens',
         'text-align-last', 'text-justify', 'writing-mode', 'orphans', 'widows', '-webkit-text-fill-color', '-webkit-text-stroke',
         'text-decoration-color', 'text-decoration-style', 'text-decoration-thickness', 'text-underline-offset', 'scrollbar-color',
