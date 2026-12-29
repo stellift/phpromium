@@ -27,8 +27,8 @@ final class FlowPieces
     {
         $box = $fragment->box;
 
-        return !isset(self::FLOWS[$box->display]) || $box->isReplaced || $box->isScrollContainer() || $box->hasContainedHeight()
-            || ($fragment->height <= $this->limit && isset(self::AVOIDED[$box->style['break-inside'] ?? ''])) || ColumnGrid::isRequestedBy($box);
+        return !isset(self::FLOWS[$box->display]) || $box->isReplaced || $box->isScrollContainer() || $box->hasContainedHeight
+            || ($fragment->height <= $this->limit && isset(self::AVOIDED[$box->style['break-inside'] ?? ''])) || $box->isMulticol;
     }
 
     /** @return list<FlowPiece> */

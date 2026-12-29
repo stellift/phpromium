@@ -85,6 +85,11 @@ final class TreeStyler
             $key .= "|$property:$value";
         }
 
+        $known = $parent->children[$key] ?? null;
+        if ($known !== null && !$known->usesContainerUnits) {
+            return $known;
+        }
+
         return $this->shareRecord($parent, $key, $node->renderedParent(), fn(ContainerUnits $units) => $this->computer->compute(
             $parent,
             $userAgentRules->rules,
@@ -98,12 +103,8 @@ final class TreeStyler
     /** @param Closure(ContainerUnits): StyleRecord $compute */
     private function shareRecord(StyleRecord $parent, string $key, ?Node $innermostContainer, Closure $compute): StyleRecord
     {
-        $record = $parent->children[$key] ?? null;
-        if ($record !== null && !$record->usesContainerUnits) {
-            return $record;
-        }
         $units = new ContainerUnits($this->containers, $innermostContainer);
-        $record ??= $parent->children[$key] = $compute($units);
+        $record = $parent->children[$key] ??= $compute($units);
 
         return $record->usesContainerUnits ? $parent->children["$key|{$units->key()}"] ??= $compute($units) : $record;
     }

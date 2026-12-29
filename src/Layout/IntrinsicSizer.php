@@ -101,7 +101,7 @@ final class IntrinsicSizer
     /** @return array{float,float} */
     private function measureContent(Box $box): array
     {
-        if ($box->hasContainedWidth()) {
+        if ($box->hasContainedWidth) {
             return [0.0, 0.0];
         }
         $children = $this->tree->children($box);
@@ -112,12 +112,12 @@ final class IntrinsicSizer
             $box->display === 'flex', $box->display === 'inline-flex' => $this->measureFlex($box, $children),
             default => $this->measureBlocks($children),
         };
-        $legend = $this->tree->legend($box);
+        $legend = $box->isFieldset ? $this->tree->legend($box) : null;
         if ($legend !== null) {
             $sizes = array_map(max(...), $sizes, $this->outerSizes($legend));
         }
 
-        return ColumnGrid::isRequestedBy($box) ? ColumnGrid::intrinsicWidths($box, $sizes) : $sizes;
+        return $box->isMulticol ? ColumnGrid::intrinsicWidths($box, $sizes) : $sizes;
     }
 
     /**

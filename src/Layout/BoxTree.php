@@ -43,9 +43,6 @@ final class BoxTree
 
     public function legend(Box $box): ?Box
     {
-        if ($box->node->tag !== 'fieldset' || $box->isAnonymous) {
-            return null;
-        }
         $this->children($box);
 
         return $box->legend;
@@ -56,7 +53,7 @@ final class BoxTree
     {
         $nodes = [];
         self::flatten($box->node, $nodes);
-        if ($box->node->tag === 'fieldset' && !$box->isAnonymous) {
+        if ($box->isFieldset) {
             $nodes = self::takeLegend($box, $nodes);
         }
 

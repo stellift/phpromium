@@ -151,8 +151,7 @@ final class LineBuilder
         $metrics = InlineMetrics::of($box);
         $shift = VerticalAlignment::inlineShift($box, $metrics, $parent);
         $this->states[] = new InlineState($box, $metrics, $shift, $this->x, $isStart);
-        $edges = $box->edges(0);
-        if (!$this->ignoresStruts || $edges->horizontal + $edges->vertical > 0) {
+        if (!$this->ignoresStruts || $box->edges(0)->horizontal + $box->edges(0)->vertical > 0) {
             $this->extend($metrics, $shift);
         }
     }

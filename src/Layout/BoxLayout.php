@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Phpromium\Layout;
 
-use Phpromium\Layout\Columns\ColumnGrid;
 use Phpromium\Layout\Columns\MulticolFormatter;
 use Phpromium\Layout\Flex\FlexFormatter;
 use Phpromium\Layout\Fragment\BoxFragment;
@@ -58,7 +57,7 @@ final class BoxLayout
         $space = $size->contentSpace($fragment, $constraints, $this->context->passesHeightThrough($box));
         $fragment->hasDefiniteHeight = $space->percentageHeight !== null;
         $content = max($this->formatContent($fragment, $space, $constraints), self::markerHeight($box));
-        $natural = ($box->hasContainedHeight() ? 0.0 : $content) + $fragment->edges->vertical;
+        $natural = ($box->hasContainedHeight ? 0.0 : $content) + $fragment->edges->vertical;
         $fragment->naturalHeight = $natural;
         $fragment->height = $size->apply($box, $natural);
         if ($box->node->tag === 'button' && !$box->isAnonymous && $box->display !== 'flex' && $box->display !== 'inline-flex') {
@@ -78,7 +77,7 @@ final class BoxLayout
     {
         $edges = $box->edges($constraints->containerWidth);
         $width = $this->context->sizer->width($box, $constraints, $edges);
-        $legend = $this->context->tree->legend($box);
+        $legend = $box->isFieldset ? $this->context->tree->legend($box) : null;
         $placement = $legend === null ? null : FieldsetLegend::place($legend, $this, $width, $edges);
         $fragment = new BoxFragment($box, $width, 0.0, $placement?->edges ?? $edges);
         $placement?->attachTo($fragment);
@@ -140,7 +139,7 @@ final class BoxLayout
     private function formatter(BoxFragment $fragment, ContentSpace $space): Formatter
     {
         $this->context->tree->children($fragment->box);
-        $formatter = ColumnGrid::isRequestedBy($fragment->box) ? MulticolFormatter::class : match ($fragment->box->display) {
+        $formatter = $fragment->box->isMulticol ? MulticolFormatter::class : match ($fragment->box->display) {
             'flex', 'inline-flex' => FlexFormatter::class,
             'grid', 'inline-grid' => GridFormatter::class,
             'table', 'inline-table' => TableFormatter::class,
