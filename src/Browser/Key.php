@@ -7,6 +7,8 @@ namespace Phpromium\Browser;
 final class Key
 {
     public const BACKSPACE = 0xff08;
+    public const TAB = 0xff09;
+    public const BACK_TAB = 0xfe20;
     public const ENTER = 0xff0d;
     public const KEYPAD_ENTER = 0xff8d;
     public const ESCAPE = 0xff1b;
@@ -28,11 +30,11 @@ final class Key
     private const ALT_GRAPH = 0x80;
     private const UNICODE_OFFSET = 0x1000000;
     private const NAMES = [
-        self::BACKSPACE => 'Backspace', self::ENTER => 'Enter', self::KEYPAD_ENTER => 'Enter', self::ESCAPE => 'Escape', self::HOME => 'Home',
+        self::BACKSPACE => 'Backspace', self::TAB => 'Tab', self::BACK_TAB => 'Tab', self::ENTER => 'Enter', self::KEYPAD_ENTER => 'Enter', self::ESCAPE => 'Escape', self::HOME => 'Home',
         self::LEFT => 'ArrowLeft', self::UP => 'ArrowUp', self::RIGHT => 'ArrowRight', self::DOWN => 'ArrowDown', self::PAGE_UP => 'PageUp',
         self::PAGE_DOWN => 'PageDown', self::END => 'End', self::DELETE => 'Delete', self::F5 => 'F5',
     ];
-    private const CODES = ['Backspace' => 8, 'Enter' => 13, 'Escape' => 27, 'PageUp' => 33, 'PageDown' => 34, 'End' => 35, 'Home' => 36, 'ArrowLeft' => 37, 'ArrowUp' => 38, 'ArrowRight' => 39, 'ArrowDown' => 40, 'Delete' => 46, 'F5' => 116];
+    private const CODES = ['Backspace' => 8, 'Tab' => 9, 'Enter' => 13, 'Escape' => 27, 'PageUp' => 33, 'PageDown' => 34, 'End' => 35, 'Home' => 36, 'ArrowLeft' => 37, 'ArrowUp' => 38, 'ArrowRight' => 39, 'ArrowDown' => 40, 'Delete' => 46, 'F5' => 116];
 
     public readonly string $text;
     public readonly bool $hasControl;
