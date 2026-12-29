@@ -1,0 +1,14 @@
+<!DOCTYPE html><style>body{margin:0;font:14px sans-serif}.b{width:160px;height:100px;position:absolute}
+#fixed{position:fixed;top:0;left:0;right:0;height:40px;background:rgba(0,60,160,.85);color:#fff;z-index:9}
+#side{position:sticky;top:50px;width:120px;height:80px;background:#fc0;margin-left:700px}
+</style><div id=fixed>fixed header</div>
+<div style="position:relative;height:1600px">
+<div class=b style="left:20px;top:60px;overflow:hidden;border-radius:20px;background:#eee"><div style="width:120px;height:300px;overflow:hidden;background:#9cf"><div style="width:400px;height:60px;background:#f66">nested clip</div></div></div>
+<div class=b style="left:200px;top:60px;opacity:.5"><div style="background:#f00;height:60px">group</div><div style="background:#00f;height:60px;margin-top:-30px;color:#fff">opacity</div></div>
+<div class=b style="left:400px;top:80px;background:#6c6;transform:rotate(15deg)">rotate 15</div>
+<div class=b style="left:20px;top:220px;background:#6c6;transform:scale(.8);opacity:.7;overflow:hidden;border-radius:10px">scaled<div style="background:#fff;margin:20px;height:200px">inner</div></div>
+<div id=scroller class=b style="left:200px;top:220px;overflow:auto;border:2px solid #333;box-sizing:border-box"><div style="height:60px;background:#fdd">one</div><div style="height:60px;background:#dfd">two</div><div style="height:60px;background:#ddf">three</div></div>
+<div class=b style="left:400px;top:220px;background:#ccc;transform:translate(-50%,20px) skewX(20deg);left:480px">skew</div>
+<div class=b style="left:20px;top:360px;overflow-x:hidden;background:#eee"><div style="width:400px;height:140px;background:#fa0">x only clips?</div></div>
+</div>
+<div style="background:#f5f5ff;height:600px;position:absolute;top:60px;left:650px;width:300px"><div style="height:30px"></div><div id=side style="margin-left:20px">sticky</div></div>

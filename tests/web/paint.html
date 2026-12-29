@@ -1,0 +1,14 @@
+<!DOCTYPE html><meta charset="utf-8"><title>paint</title>
+<style>
+@font-face{font-family:Test Serif;src:url(fonts/missing.eot) format("embedded-opentype"),url(fonts/serif.woff2) format("woff2")}
+@font-face{font-family:Test Wide;font-weight:700;src:url(fonts/bold.otf) format("opentype")}
+@font-face{font-family:Unused;src:url(fonts/serif.ttf)}
+body{font:16px sans-serif;margin:20px;background:linear-gradient(#fff,#e8eef8)}
+.card{width:220px;border-radius:12px;background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.25);padding:14px;margin:12px 0}
+.s{font-family:'Test Serif',sans-serif;font-size:28px}.w{font-family:"Test Wide";font-weight:700;font-size:24px}
+.pill{display:inline-block;border-radius:99px;padding:8px 16px;background:#065fd4;color:#fff}
+.g{color:#fff;background:linear-gradient(90deg,#f12711,#f5af19);border:2px solid #333;border-radius:8px 24px;padding:20px;width:200px;text-shadow:0 1px 2px rgba(0,0,0,.5)}
+.d{text-decoration:underline dotted red}
+</style>
+<div class="card"><p class="s">Serif da web fonção</p><p class="w">Wide bold</p><span class="pill">Subscribe</span></div>
+<div class="g">Gradient</div><p class="d">dotted line</p><p style="font-family:'Test Wide'">normal weight falls back to 700 face</p><p class=s style="font-weight:bold;font-style:italic">Synthetic bold italic</p>
