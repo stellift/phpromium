@@ -1,0 +1,330 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Phpromium\Js;
+
+use Closure;
+use Fiber;
+use LogicException;
+use Phpromium\Js\Bytecode\CodeObject;
+use Phpromium\Js\Jit\TierManager;
+use Phpromium\Js\Runtime\Conversions;
+use Phpromium\Js\Runtime\Inspector;
+use Phpromium\Js\Runtime\Iteration;
+use Phpromium\Js\Runtime\JsArray;
+use Phpromium\Js\Runtime\JsError;
+use Phpromium\Js\Runtime\JsFunction;
+use Phpromium\Js\Runtime\JsGenerator;
+use Phpromium\Js\Runtime\JsObject;
+use Phpromium\Js\Runtime\JsPromise;
+use Phpromium\Js\Runtime\JsThrow;
+use Phpromium\Js\Runtime\NativeFunction;
+use Phpromium\Js\Runtime\Operators;
+use Phpromium\Js\Runtime\PropertyAccess;
+use Phpromium\Js\Runtime\RuntimeFunctions;
+use Phpromium\Js\Runtime\ScriptAborted;
+use Phpromium\Js\Runtime\ScriptFunction;
+use Phpromium\Js\Syntax\Parser;
+use Phpromium\Js\Syntax\SyntaxError;
+
+final class Engine
+{
+    public const MAX_DEPTH = 5000;
+    public const LOOP_BUDGET = 50_000;
+
+    public readonly Realm $realm;
+    public readonly Conversions $conversions;
+    public readonly Operators $operators;
+    public readonly PropertyAccess $properties;
+    public readonly Iteration $iteration;
+    public readonly RuntimeFunctions $runtime;
+    public readonly TierManager $tiers;
+    private readonly Interpreter $interpreter;
+
+    public int $depth = 0;
+    public int $callBudget = self::LOOP_BUDGET;
+    private float $deadline = INF;
+
+    /** @var list<Closure> */
+    private array $microtasks = [];
+    private bool $isDraining = false;
+
+    /** @param Closure(string, string): void $log */
+    public function __construct(private readonly Closure $log, private readonly float $timeLimit = 10.0)
+    {
+        $this->conversions = new Conversions($this);
+        $this->operators = new Operators($this);
+        $this->properties = new PropertyAccess($this);
+        $this->iteration = new Iteration($this);
+        $this->tiers = new TierManager();
+        $this->interpreter = new Interpreter($this);
+        $this->realm = new Realm();
+        $this->runtime = new RuntimeFunctions($this);
+        $this->realm->installBuiltins($this);
+    }
+
+    public function evaluate(string $source): mixed
+    {
+        return $this->runTask(fn() => $this->compile($source)->call(null, []));
+    }
+
+    public function compile(string $source): ScriptFunction
+    {
+        try {
+            $code = new CodeObject(Parser::parseScript($source));
+            $code->ensureBytecode();
+        } catch (SyntaxError|LogicException $error) {
+            $this->throwError('SyntaxError', $error->getMessage());
+        }
+
+        return new ScriptFunction($this, $code, null);
+    }
+
+    /** @param list<string> $parameters */
+    public function createFunction(array $parameters, string $body): ScriptFunction
+    {
+        $source = 'function anonymous(' . implode(',', $parameters) . "\n) {\n$body\n}";
+        $this->compile("($source)");
+        $script = $this->compile($source);
+
+        return new ScriptFunction($this, $script->code->children[0], null);
+    }
+
+    public function runTask(Closure $task): mixed
+    {
+        $this->depth = 0;
+        $this->deadline = microtime(true) + $this->timeLimit;
+        try {
+            return $task();
+        } finally {
+            $this->depth = 0;
+            $this->drainMicrotasks();
+            $this->deadline = INF;
+        }
+    }
+
+    public function enqueueMicrotask(Closure $job): void
+    {
+        $this->microtasks[] = $job;
+    }
+
+    private function drainMicrotasks(): void
+    {
+        if ($this->isDraining) {
+            return;
+        }
+        $this->isDraining = true;
+        try {
+            for ($index = 0; isset($this->microtasks[$index]); $index++) {
+                try {
+                    ($this->microtasks[$index])();
+                } catch (JsThrow $thrown) {
+                    $this->reportUnhandled($thrown->value);
+                }
+                $this->depth = 0;
+            }
+        } finally {
+            $this->microtasks = [];
+            $this->isDraining = false;
+        }
+    }
+
+    /** @param list<mixed> $arguments */
+    public function call(mixed $function, mixed $self, array $arguments, string $name = 'value'): mixed
+    {
+        if ($function instanceof ScriptFunction) {
+            return $this->invoke($function, $self, $arguments);
+        }
+        if (!$function instanceof JsFunction) {
+            $this->throwError('TypeError', "$name is not a function");
+        }
+
+        return $function->call($self, $arguments);
+    }
+
+    /** @param list<mixed> $arguments */
+    public function construct(mixed $constructor, array $arguments, string $name = 'value'): JsObject
+    {
+        if (!$constructor instanceof JsFunction || !$constructor->isConstructor()) {
+            $this->throwError('TypeError', "$name is not a constructor");
+        }
+
+        return $constructor->construct($arguments, $constructor);
+    }
+
+    /** @param list<mixed> $arguments */
+    public function invoke(ScriptFunction $function, mixed $self, array $arguments): mixed
+    {
+        $literal = $function->code->literal;
+        if ($literal->isGenerator) {
+            return $this->startGenerator($function, $self, $arguments);
+        }
+        if ($literal->isAsync) {
+            return $this->startAsync(fn() => $this->execute($function, $self, $arguments));
+        }
+        if ($literal->isClassConstructor()) {
+            $this->throwError('TypeError', "Class constructor {$literal->name} cannot be invoked without 'new'");
+        }
+
+        return $this->execute($function, $self, $arguments);
+    }
+
+    /** @param list<mixed> $arguments */
+    public function constructScript(ScriptFunction $function, array $arguments, JsObject $newTarget): JsObject
+    {
+        if ($function->code->literal->kind === $function->code->literal::DERIVED_CONSTRUCTOR) {
+            return $this->execute($function, null, $arguments, $newTarget);
+        }
+        $self = $this->newObject([], $this->prototypeFor($newTarget, $this->realm->objectPrototype));
+        $this->initializeFields($function, $self);
+        $result = $this->execute($function, $self, $arguments, $newTarget);
+
+        return $result instanceof JsObject ? $result : $self;
+    }
+
+    public function initializeFields(ScriptFunction $class, JsObject $self): void
+    {
+        foreach ($class->fieldInitializers as $initializer) {
+            $this->execute($initializer, $self, []);
+        }
+    }
+
+    public function prototypeFor(?JsObject $newTarget, JsObject $default): JsObject
+    {
+        $prototype = $newTarget?->get('prototype');
+
+        return $prototype instanceof JsObject ? $prototype : $default;
+    }
+
+    /** @param list<mixed> $arguments */
+    private function execute(ScriptFunction $function, mixed $self, array $arguments, ?JsObject $newTarget = null): mixed
+    {
+        $code = $function->code;
+        $code->ensureBytecode();
+        $compiled = $code->compiled ?? $this->tiers->onCall($code);
+        if ($compiled !== null) {
+            return $compiled($this, $function, $self, $arguments, $newTarget, null);
+        }
+        $registers = $code->registerCount > 0 ? array_fill(0, $code->registerCount, null) : [];
+        foreach ($code->literal->parameters as $index => $_) {
+            $registers[$index] = $arguments[$index] ?? null;
+        }
+
+        return $this->interpreter->run(new Frame($function, $self, $arguments, $newTarget, $registers, $function->scope));
+    }
+
+    public function deoptimize(Frame $frame): mixed
+    {
+        $this->tiers->onDeoptimization($frame->callee->code, $frame->pc);
+
+        return $this->resume($frame);
+    }
+
+    public function resume(Frame $frame): mixed
+    {
+        return $this->interpreter->run($frame);
+    }
+
+    private function startGenerator(ScriptFunction $function, mixed $self, array $arguments): JsGenerator
+    {
+        if ($function->code->literal->isAsync) {
+            $this->throwError('SyntaxError', 'Async generators are not supported');
+        }
+        $prototype = $this->prototypeFor($function, $this->realm->generatorPrototype);
+
+        return new JsGenerator($this, $prototype, fn() => $this->execute($function, $self, $arguments));
+    }
+
+    private function startAsync(Closure $body): JsPromise
+    {
+        $promise = new JsPromise($this);
+        $fiber = new Fiber($body);
+        $this->stepAsync($fiber, $promise, static fn() => $fiber->start());
+
+        return $promise;
+    }
+
+    private function stepAsync(Fiber $fiber, JsPromise $promise, Closure $advance): void
+    {
+        $depth = $this->depth;
+        try {
+            $awaited = $advance();
+        } catch (JsThrow $thrown) {
+            $promise->reject($thrown->value);
+            return;
+        } finally {
+            $this->depth = $depth;
+        }
+        if ($fiber->isTerminated()) {
+            $promise->resolve($fiber->getReturn());
+            return;
+        }
+        JsPromise::resolved($this, $awaited)->subscribe(
+            fn(mixed $value) => $this->stepAsync($fiber, $promise, static fn() => $fiber->resume([JsGenerator::NEXT, $value])),
+            fn(mixed $reason) => $this->stepAsync($fiber, $promise, static fn() => $fiber->resume([JsGenerator::THROW, $reason])),
+        );
+    }
+
+    public function guardStack(): void
+    {
+        if ($this->depth > self::MAX_DEPTH) {
+            $this->throwError('RangeError', 'Maximum call stack size exceeded');
+        }
+        $this->callBudget = $this->checkInterrupts();
+    }
+
+    public function checkInterrupts(): int
+    {
+        if (microtime(true) > $this->deadline) {
+            throw new ScriptAborted("Script terminated after {$this->timeLimit} s");
+        }
+
+        return self::LOOP_BUDGET;
+    }
+
+    /** @param array<string|int,mixed> $properties */
+    public function newObject(array $properties = [], ?JsObject $prototype = null): JsObject
+    {
+        $object = new JsObject($prototype ?? $this->realm->objectPrototype);
+        $object->properties = $properties;
+
+        return $object;
+    }
+
+    /** @param list<mixed> $items */
+    public function newArray(array $items = []): JsArray
+    {
+        return new JsArray($this->realm->arrayPrototype, $items);
+    }
+
+    /** @param Closure(mixed, list<mixed>, ?JsObject): mixed $body */
+    public function nativeFunction(string $name, int $arity, Closure $body): NativeFunction
+    {
+        return new NativeFunction($this, $name, $arity, $body);
+    }
+
+    public function newError(string $type, string $message): JsError
+    {
+        $error = new JsError($this->realm->errorPrototypes[$type]);
+        $error->define('message', $message, JsObject::HIDDEN);
+        $error->define('stack', "$type: $message", JsObject::HIDDEN);
+
+        return $error;
+    }
+
+    public function throwError(string $type, string $message): never
+    {
+        throw new JsThrow($this->newError($type, $message));
+    }
+
+    public function log(string $level, string $message): void
+    {
+        ($this->log)($level, $message);
+    }
+
+    public function reportUnhandled(mixed $error): void
+    {
+        $this->log('error', 'Uncaught ' . Inspector::format($error));
+    }
+}
