@@ -23,10 +23,21 @@ final class EventBindings extends Bindings
         $this->installState($this->prototype('Event'));
         $this->installMethods($this->prototype('Event'));
         $this->installPointer();
+        $this->installClipboard($this->interface('DataTransfer'));
         foreach (EventInterfaces::INITIALIZERS as $method => [$interface, $parameters]) {
             $this->installInitializer($this->prototype($interface), $method, $parameters);
         }
         $this->getter($global, 'event', fn() => $this->host->events->current);
+    }
+
+    private function installClipboard(JsObject $prototype): void
+    {
+        $this->method($prototype, 'getData', 1, fn(ClipboardData $self, array $arguments) => $self->read($this->string($arguments[0] ?? '')));
+        $this->method($prototype, 'setData', 2, fn(ClipboardData $self, array $arguments) => $self->write($this->string($arguments[0] ?? ''), $this->string($arguments[1] ?? '')));
+        $this->getter($prototype, 'types', fn(ClipboardData $self) => $this->engine->newArray($self->formats()));
+        foreach (['items', 'files'] as $name) {
+            $this->getter($prototype, $name, fn() => $this->engine->newArray());
+        }
     }
 
     private function create(string $interface, array $arguments, JsObject $newTarget): JsEvent

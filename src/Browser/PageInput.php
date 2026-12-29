@@ -7,9 +7,8 @@ namespace Phpromium\Browser;
 use Phpromium\Css\InteractionState;
 use Phpromium\Dom\FormControl;
 use Phpromium\Dom\Node;
-use Phpromium\Dom\TextCaret;
 use Phpromium\Js\Runtime\JsNull;
-use Phpromium\Layout\Display\TextItem;
+use Phpromium\Platform\Display;
 use Phpromium\Web\ScriptHost;
 
 final class PageInput
@@ -19,9 +18,15 @@ final class PageInput
     public bool $needsRefresh = false;
     private ?Node $hovered = null;
     private ?Node $pressed = null;
+    private ?Node $pressedField = null;
     private string $valueAtFocus = '';
 
-    public function __construct(private readonly Page $page, private readonly ?ScriptHost $scripts) {}
+    private readonly FieldEditor $editor;
+
+    public function __construct(private readonly Page $page, private readonly ?ScriptHost $scripts, ?Display $display = null)
+    {
+        $this->editor = new FieldEditor($page, $this->dispatch(...), $display, $scripts?->interfaces->prototype('DataTransfer'));
+    }
 
     /** @param array<string,mixed> $details */
     private function dispatch(?Node $target, string $type, array $details = []): bool
@@ -39,6 +44,7 @@ final class PageInput
         }
         $this->dispatch($target, 'pointermove', $position);
         $this->dispatch($target, 'mousemove', $position);
+        $this->pointToText($position['clientX'], true);
     }
 
     /** @param array<string,mixed> $position */
@@ -84,7 +90,15 @@ final class PageInput
         if ($this->dispatch($target, 'mousedown', $position + ['buttons' => 1, 'detail' => 1])) {
             $focused = self::focusable($target);
             $this->focus($focused);
-            $focused !== null && FormControl::isEditable($focused) && $this->placeCaret($focused, $position['clientX']);
+            $this->pressedField = $focused !== null && FormControl::isEditable($focused) ? $focused : null;
+            $this->pointToText($position['clientX'], false);
+        }
+    }
+
+    private function pointToText(float $x, bool $isExtending): void
+    {
+        if ($this->pressedField !== null) {
+            $this->needsRefresh = $this->editor->pointTo($this->pressedField, $x, $isExtending) || $this->needsRefresh;
         }
     }
 
@@ -104,6 +118,7 @@ final class PageInput
     public function release(Node $target, array $position): ?Node
     {
         [$pressed, $this->pressed] = [$this->pressed, null];
+        $this->pressedField = null;
         $this->needsRefresh = InteractionState::activate(null) || $this->needsRefresh;
         $this->dispatch($target, 'pointerup', $position);
         $this->dispatch($target, 'mouseup', $position + ['detail' => 1]);
@@ -196,77 +211,23 @@ final class PageInput
         } elseif ($key->isEnter() && $field->tag === 'input') {
             $this->commit($field);
             return $field;
-        } elseif (FormControl::isEditable($field) && $field->attribute('readonly') === null) {
-            $this->edit($field, $key);
+        } elseif (FormControl::isEditable($field)) {
+            $this->needsRefresh = $this->editor->type($field, $key) || $this->needsRefresh;
         }
 
         return null;
     }
 
-    private function edit(Node $field, Key $key): void
+    public function useShortcut(Key $key): void
     {
-        $isErasing = $key->symbol === Key::BACKSPACE || $key->symbol === Key::DELETE;
-        $text = $key->isEnter() ? "\n" : $key->text;
-        if (!$isErasing && $text === '') {
-            $this->moveCaret($field, $key);
-            return;
-        }
-        $kind = match (true) {
-            $key->symbol === Key::BACKSPACE => 'deleteContentBackward',
-            $key->symbol === Key::DELETE => 'deleteContentForward',
-            $key->isEnter() => 'insertLineBreak',
-            default => 'insertText',
-        };
-        $details = ['inputType' => $kind, 'data' => $isErasing || $key->isEnter() ? JsNull::Null : $text];
-        if (!$this->dispatch($field, 'beforeinput', $details)) {
-            return;
-        }
-        [$before, $after] = TextCaret::split($field);
-        if ($key->symbol === Key::DELETE) {
-            $after = substr($after, strlen(TextCaret::firstCharacter($after)));
-        } else {
-            $before = $isErasing ? substr($before, 0, strlen($before) - strlen(TextCaret::lastCharacter($before))) : $before . $text;
-        }
-        $field->setAttribute('value', $before . $after);
-        TextCaret::place($field, strlen($before));
-        $this->needsRefresh = true;
-        $this->dispatch($field, 'input', $details + ['cancelable' => false]);
+        $target = $this->page->focused ?? $this->page->root();
+        $this->needsRefresh = $this->editor->useShortcut($target, $key) || $this->needsRefresh;
     }
 
-    private function moveCaret(Node $field, Key $key): void
+    public function paste(string $text): void
     {
-        match ($key->symbol) {
-            Key::LEFT => TextCaret::moveBy($field, -1),
-            Key::RIGHT => TextCaret::moveBy($field, 1),
-            Key::HOME => TextCaret::moveToLineEdge($field, false),
-            Key::END => TextCaret::moveToLineEdge($field, true),
-            default => null,
-        };
-        $this->needsRefresh = $this->needsRefresh || in_array($key->symbol, [Key::LEFT, Key::RIGHT, Key::HOME, Key::END], true);
-    }
-
-    private function placeCaret(Node $field, float $x): void
-    {
-        $item = array_find($this->page->layout->items, static fn(object $item) => $item instanceof TextItem && $item->node === $field);
-        if ($item === null || $field->tag !== 'input' || FormControl::type($field) === 'password') {
-            return;
-        }
-        $value = FormControl::value($field);
-        if (!str_ends_with($value, $item->text)) {
-            return;
-        }
-        $offset = strlen($value) - strlen($item->text);
-        $left = $item->x;
-        foreach (preg_split('/(?=\X)/u', $item->text, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $character) {
-            $width = $item->font->width($character, $item->size);
-            if ($x < $left + $width / 2) {
-                break;
-            }
-            $left += $width;
-            $offset += strlen($character);
-        }
-        TextCaret::place($field, $offset);
-        $this->needsRefresh = true;
+        $target = $this->page->focused ?? $this->page->root();
+        $this->needsRefresh = $this->editor->paste($target, $text) || $this->needsRefresh;
     }
 
     public function forgetPointer(): void

@@ -75,6 +75,7 @@ final class EventInterfaces
         'pointerleave' => 'PointerEvent', 'mousedown' => 'MouseEvent', 'mouseup' => 'MouseEvent', 'mousemove' => 'MouseEvent', 'mouseover' => 'MouseEvent',
         'mouseout' => 'MouseEvent', 'mouseenter' => 'MouseEvent', 'mouseleave' => 'MouseEvent', 'dblclick' => 'MouseEvent', 'wheel' => 'WheelEvent',
         'keydown' => 'KeyboardEvent', 'keyup' => 'KeyboardEvent', 'keypress' => 'KeyboardEvent', 'input' => 'InputEvent', 'beforeinput' => 'InputEvent',
+        'copy' => 'ClipboardEvent', 'cut' => 'ClipboardEvent', 'paste' => 'ClipboardEvent',
         'focus' => 'FocusEvent', 'blur' => 'FocusEvent', 'focusin' => 'FocusEvent', 'focusout' => 'FocusEvent', 'submit' => 'SubmitEvent',
         'popstate' => 'PopStateEvent', 'hashchange' => 'HashChangeEvent', 'pageshow' => 'PageTransitionEvent', 'pagehide' => 'PageTransitionEvent',
         'error' => 'ErrorEvent', 'unhandledrejection' => 'PromiseRejectionEvent',

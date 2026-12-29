@@ -211,9 +211,10 @@ final class Browser
                 'press' => $this->press($event[1], $event[2], $event[3]),
                 'release' => $this->release($event[1], $event[2], $event[3]),
                 'move' => $motion = [$event[1], $event[2]],
+                'paste' => $this->input->paste($event[1]),
                 default => null,
             };
-            $isDirty = $isDirty || (!$this->isShellBusy && in_array($event[0], ['key', 'press'], true));
+            $isDirty = $isDirty || (!$this->isShellBusy && in_array($event[0], ['key', 'press', 'paste'], true));
         }
         $motion === null || $this->movePointer(...$motion);
         $isResized && $this->shell->resize(max(200, $this->window->width), max(120, $this->window->height));
@@ -399,10 +400,10 @@ final class Browser
         if ($this->isScripting) {
             $this->scripts = new ScriptHost($this->page, $this->history, $this->storage);
             $this->scripts->onBusy = $this->events === null ? null : $this->stayResponsive(...);
-            $this->input = new PageInput($this->page, $this->scripts);
+            $this->input = new PageInput($this->page, $this->scripts, $this->window);
             $this->window === null ? $this->scripts->load(self::SCRIPT_LOAD_TIME) : $this->scripts->loadUntilPaintable(self::FIRST_PAINT_TIME);
         } else {
-            $this->input = new PageInput($this->page, null);
+            $this->input = new PageInput($this->page, null, $this->window);
         }
         $this->update();
         $this->loadTime = sprintf('%d ms', (microtime(true) - $start) * 1000);
@@ -510,7 +511,8 @@ final class Browser
         if ($this->isShellBusy) {
             $this->obeyShell();
         } elseif ($key->hasControl) {
-            $this->input->keyDown($key);
+            $this->input->keyDown($key) && $this->input->useShortcut($key);
+            $this->update();
         } else {
             $this->pressKeyInPage($key);
         }

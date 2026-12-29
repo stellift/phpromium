@@ -20,6 +20,7 @@ final class ReplacedRenderer
 {
     private const FOCUS_ATTRIBUTE = 'data-foco';
     private const CARET_COLOR = [0, 0, 0, 1.0];
+    private const SELECTION_COLOR = [51, 144, 255, 0.35];
     private const TICK_COLOR = [30, 100, 220, 1.0];
     private const TICK_INSET = 3;
     private const TICK_SIZE = 7;
@@ -116,12 +117,19 @@ final class ReplacedRenderer
         $lineHeight = TextStyle::lineHeight($node->style, $font);
         $firstBaseline = $isMultiline ? $box->contentY + TextStyle::ascent($node->style, $font, $lineHeight) : $box->y + ControlText::baseline($node, $height);
         $edges = [];
+        $selection = $node->attribute(self::FOCUS_ATTRIBUTE) === null || $isEmpty ? null : ControlSelection::of($node);
+        $lineEnd = -1;
         foreach ($isMultiline ? explode("\n", $text) : [str_replace("\n", ' ', $text)] as $index => $line) {
+            $lineEnd += strlen($line) + 1;
             $line = self::visibleTail($line, $font, $size, $box->contentWidth);
             $width = $font->width($line, $size);
             $x = $box->contentX + ($node->style['text-align'] === 'center' ? max(0, ($box->contentWidth - $width) / 2) : 0);
             $baseline = $firstBaseline + $index * $lineHeight;
             $edges[] = [$x + ($isEmpty ? 0 : $width), $baseline];
+            $span = $selection?->span($line, $lineEnd - strlen($line), $font, $size);
+            if ($span !== null) {
+                $this->display->add(new RectangleItem($x + $span[0], $baseline - $size * 0.95, $span[1], $size * 1.25, self::SELECTION_COLOR, $node));
+            }
             $this->display->add(new TextItem($x, $box->y, $width, $height, $node, $line, $font, $size, $color, $baseline));
         }
         if ($node->attribute(self::FOCUS_ATTRIBUTE) !== null) {

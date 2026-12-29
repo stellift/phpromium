@@ -85,18 +85,23 @@ final class FormBindings extends Bindings
 
     private function installSelection(JsObject $prototype): void
     {
-        $position = static fn(JsNode $self) => Strings::toUnitOffset(FormControl::value($self->node), TextCaret::offset($self->node));
-        $place = function (JsNode $self, mixed $units): void {
+        $select = function (JsNode $self, mixed $start, mixed $end, bool $isBackward = false): void {
             $value = FormControl::value($self->node);
-            TextCaret::place($self->node, Strings::toByteOffset($value, max(0, min($this->integer($units), Strings::length($value)))));
+            $length = Strings::length($value);
+            $end = max(0, min($this->integer($end), $length));
+            $offsets = array_map(static fn(int $units) => Strings::toByteOffset($value, $units), [max(0, min($this->integer($start), $end)), $end]);
+            $isBackward ? TextCaret::place($self->node, ...$offsets) : TextCaret::place($self->node, ...array_reverse($offsets));
             $this->host->markChanged();
         };
-        foreach (['selectionStart', 'selectionEnd'] as $name) {
-            $this->getter($prototype, $name, $position, $place);
-        }
-        $this->getter($prototype, 'selectionDirection', static fn() => 'none', static fn() => null);
-        $this->method($prototype, 'select', 0, fn(JsNode $self) => $this->host->fire($self->node, 'select', ['bubbles' => true]));
-        $this->method($prototype, 'setSelectionRange', 2, static fn(JsNode $self, array $arguments) => $place($self, $arguments[1] ?? 0));
+        $edge = static fn(JsNode $self, int $side) => Strings::toUnitOffset(FormControl::value($self->node), TextCaret::range($self->node)[$side]);
+        $this->getter($prototype, 'selectionStart', static fn(JsNode $self) => $edge($self, 0), fn(JsNode $self, mixed $value) => $select($self, $value, max($this->integer($value), $edge($self, 1))));
+        $this->getter($prototype, 'selectionEnd', static fn(JsNode $self) => $edge($self, 1), static fn(JsNode $self, mixed $value) => $select($self, $edge($self, 0), $value));
+        $this->getter($prototype, 'selectionDirection', static fn(JsNode $self) => TextCaret::offset($self->node) < TextCaret::anchor($self->node) ? 'backward' : 'forward', static fn() => null);
+        $this->method($prototype, 'select', 0, function (JsNode $self) use ($select): void {
+            $select($self, 0, PHP_INT_MAX);
+            $this->host->fire($self->node, 'select', ['bubbles' => true]);
+        });
+        $this->method($prototype, 'setSelectionRange', 2, fn(JsNode $self, array $arguments) => $select($self, $arguments[0] ?? 0, $arguments[1] ?? 0, $this->string($arguments[2] ?? '') === 'backward'));
         $this->method($prototype, 'setRangeText', 1, fn(JsNode $self, array $arguments) => $self->set('value', FormControl::value($self->node) . $this->string($arguments[0] ?? '')));
     }
 
