@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Phpromium\Platform;
 
+use Closure;
 use RuntimeException;
 
 final class X11Window implements Display
@@ -31,6 +32,7 @@ final class X11Window implements Display
     private const KEYCODES_CHANGED = 1;
     private const ATOM_TYPE = 4;
     private const STRING_TYPE = 31;
+    private const CARDINAL_TYPE = 6;
     private const WM_NAME = 39;
     private const WM_CLASS = 67;
 
@@ -39,6 +41,8 @@ final class X11Window implements Display
     private readonly KeyComposer $composer;
     /** @var list<array{string,int,int}> */
     private array $typed = [];
+    /** @var ?Closure(): list<string> */
+    private ?Closure $drawIcon = null;
     private readonly int $window;
     private readonly int $graphicsContext;
     private readonly int $deleteWindowAtom;
@@ -100,6 +104,21 @@ final class X11Window implements Display
         $this->changeProperty($this->titleAtom, $this->utf8StringAtom, 8, substr($title, 0, self::MAX_TITLE_LENGTH));
     }
 
+    /** @param Closure(): list<string> $draw gives the pixels of an opaque square image, called when the window is first idle */
+    public function setIcon(Closure $draw): void
+    {
+        $this->drawIcon = $draw;
+    }
+
+    private function sendIcon(): void
+    {
+        $rows = ($this->drawIcon)();
+        $this->drawIcon = null;
+        $size = count($rows);
+        $pixels = implode('', $rows) | str_repeat("\0\0\0\xff", $size * $size);
+        $this->changeProperty($this->connection->internAtom('_NET_WM_ICON'), self::CARDINAL_TYPE, 32, pack('VV', $size, $size) . $pixels);
+    }
+
     public function present(array $rows, int $left, int $top): void
     {
         $width = intdiv(strlen($rows[0] ?? ''), self::BYTES_PER_PIXEL);
@@ -159,6 +178,9 @@ final class X11Window implements Display
     {
         if ($this->typed !== []) {
             return array_shift($this->typed);
+        }
+        if ($this->drawIcon !== null && $wait > 0) {
+            $this->sendIcon();
         }
         $packet = $this->connection->nextPacket($wait);
         if ($packet === null) {

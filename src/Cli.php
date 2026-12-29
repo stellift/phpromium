@@ -10,6 +10,7 @@ use Phpromium\Js\Shell as ScriptShell;
 use Phpromium\Net\Url;
 use Phpromium\Platform\TimingDisplay;
 use Phpromium\Platform\X11Window;
+use Phpromium\Shell\Icons\Elephant;
 use Phpromium\Shell\Motion\Motion;
 use Phpromium\Shell\Session\CrashRecovery;
 use Phpromium\Shell\Session\Preferences;
@@ -26,6 +27,7 @@ final class Cli
                phpromium --js file.js [--no-opt] [--no-native] [--trace-opt] [--trace-deopt] [--print-bytecode]
 
         TEXT;
+    private const ICON_SIZE = 64;
     private const MIN_WIDTH = 200;
     private const MIN_HEIGHT = 120;
 
@@ -123,6 +125,7 @@ final class Cli
         $session = $directory === null ? null : new SessionStore($directory);
         $shell = new Shell($width, $height, false, new Motion($this->isAnimated), $this->preferences($directory), $session);
         $window = new X11Window($width, $height);
+        $window->setIcon(static fn() => Elephant::tile(self::ICON_SIZE));
         CrashRecovery::install($window->close(...));
         $isRestored = $shell->restoreSession();
         $url = $isRestored && ($this->location === null || CrashRecovery::isRestarted()) ? $shell->tabs->active->url : $this->url();
