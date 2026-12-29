@@ -20,7 +20,10 @@ use Phpromium\Shell\Dither\Bayer;
 use Phpromium\Shell\Icons\FaviconLoader;
 use Phpromium\Shell\Icons\IcoDecoder;
 use Phpromium\Shell\Icons\Mark;
+use Phpromium\Shell\Session\DesktopTheme;
 use Phpromium\Shell\Session\Preferences;
+use Phpromium\Shell\Session\SettingsDatabase;
+use Phpromium\Shell\Session\ThemeChoice;
 use Phpromium\Shell\Pixels;
 use Phpromium\Shell\Start\StartSites;
 use Phpromium\Shell\Start\Swatch;
@@ -53,12 +56,19 @@ final class RecordingDisplay implements Display
     /** @var list<array{int,int,int,int}> */
     public array $areas = [];
     public string $clipboard = '';
+    public Canvas $screen;
+
+    public function __construct()
+    {
+        $this->screen = new Canvas($this->width, $this->height);
+    }
 
     public function setTitle(string $title): void {}
 
     public function present(array $rows, int $left, int $top): void
     {
         $this->areas[] = [$left, $top, strlen($rows[0]) >> 2, count($rows)];
+        Pixels::draw($this->screen, $rows, $left, $top);
     }
 
     public function setCursor(Cursor $cursor): void {}
@@ -408,6 +418,74 @@ foreach (['opening' => true, 'closing' => false] as $name => $isOpening) {
         $isExact = $isExact && $screen->rows === $reveal->rows();
     }
     $check("a circle $name goes from the old image to the new one", $isHeld && $isFirstOld && $isExact && $screen->rows === $new);
+}
+
+$item = static fn(int $parent, int $key, string $name, string $type, int $start, int $end) => pack('VVVva1xVV', 0, $parent, $key, strlen($name), $type, $start, $end);
+$names = '/org/gnome/desktop/interface/' . 'color-scheme' . "prefer-dark\0\0s";
+$text = 24 + 8 + 2 * 24;
+$database = 'GVariant' . pack('V4', 0, 0, 24, $text) . pack('VV', 0, 0)
+    . $item(0xffffffff, $text, '/org/gnome/desktop/interface/', 'L', 0, 0) . $item(0, $text + 29, 'color-scheme', 'v', $text + 41, $text + 55) . $names;
+$check('desktop settings are read', SettingsDatabase::parse($database)?->text('/org/gnome/desktop/interface/color-scheme') === 'prefer-dark' && SettingsDatabase::parse($database)->text('/org/gnome/color-scheme') === null);
+$check('broken desktop settings are ignored', SettingsDatabase::parse('') === null && SettingsDatabase::parse(substr($database, 0, 60)) === null && SettingsDatabase::parse(str_repeat("\xff", 90)) === null);
+$directory = sys_get_temp_dir() . '/phpromium-theme-' . getmypid();
+mkdir("$directory/dconf", 0o700, true);
+file_put_contents("$directory/dconf/user", $database);
+$preferences = Preferences::load("$directory/state", new DesktopTheme($directory));
+$isAutomatic = $preferences->choice === ThemeChoice::Automatic && $preferences->theme === 'dark';
+unlink("$directory/dconf/user");
+$isPatient = !$preferences->follow(1) && $preferences->follow(3) && $preferences->theme === 'light';
+$check('the automatic theme follows the desktop', $isAutomatic && $isPatient);
+$cycle = [];
+for ($step = 0; $step < 3; $step++) {
+    $preferences->chooseNext(3);
+    $cycle[] = "{$preferences->choice->value}:$preferences->theme";
+}
+$check('the theme button goes through all choices', $cycle === ['dark:dark', 'light:light', 'auto:light']);
+$preferences->chooseNext(3);
+$check('the theme choice is remembered', Preferences::load("$directory/state", new DesktopTheme(null))->choice === ThemeChoice::Dark);
+array_map(unlink(...), glob("$directory/state/*"));
+array_map(rmdir(...), ["$directory/state", "$directory/dconf", $directory]);
+
+foreach ([true, false] as $isAnimated) {
+    $time = 50.0;
+    $motion = new Motion($isAnimated, static function () use (&$time): float {
+        return $time;
+    });
+    $shell = new Shell(1000, 700, false, $motion);
+    $display = new RecordingDisplay();
+    $canvas = new Canvas($shell->viewportWidth, $shell->viewportHeight);
+    $shell->attach($display);
+    $shell->presentPage($canvas);
+    $time++;
+    $shell->tick();
+    $switch = static function () use ($shell, $canvas): void {
+        $shell->pressKey(new Key(ord('D'), 5));
+        $shell->takeCommand() === null || $shell->presentPage($canvas);
+    };
+    $finish = static function () use ($shell, &$time): int {
+        for ($frames = 0; $shell->timeUntilFrame() < INF; $frames++) {
+            $time += 1 / 60;
+            $shell->tick();
+        }
+
+        return $frames;
+    };
+    $switch();
+    $switch();
+    if (!$isAnimated) {
+        $check('without animations the theme changes at once', !$shell->isRevealing && $shell->timeUntilFrame() === INF && $display->screen->rows === $shell->compose());
+        continue;
+    }
+    for ($frame = 0; $frame < 9; $frame++) {
+        $time += 1 / 60;
+        $shell->tick();
+    }
+    $before = $display->screen->rows;
+    $switch();
+    $switch();
+    $check('a second switch starts from what is on the screen', $shell->isRevealing && count(array_diff_assoc($before, $display->screen->rows)) < 80);
+    $frames = $finish();
+    $check('the circle ends with the new theme and rests', $frames > 20 && !$shell->isRevealing && $display->screen->rows === $shell->compose());
 }
 
 $shell = new Shell(1100, 760, false);
