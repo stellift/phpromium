@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Phpromium\Js\Builtins;
 
 use Phpromium\Js\Runtime\Conversions;
+use Phpromium\Js\Runtime\JsBigInt;
 use Phpromium\Js\Runtime\JsObject;
 use Phpromium\Js\Runtime\JsPrimitiveWrapper;
 
@@ -17,7 +18,8 @@ final class NumberBuiltins extends BuiltinSet
     {
         $prototype = $this->engine->realm->numberPrototype;
         $number = $this->constructor($global, 'Number', 1, $prototype, function (mixed $self, array $arguments, ?JsObject $newTarget) use ($prototype): mixed {
-            $value = $arguments === [] ? 0 : $this->number($arguments[0]);
+            $value = $arguments === [] ? 0 : $this->engine->conversions->toNumeric($arguments[0]);
+            $value = $value instanceof JsBigInt ? $value->toNumber() : $value;
             return $newTarget === null ? $value : new JsPrimitiveWrapper($this->engine->prototypeFor($newTarget, $prototype), $value);
         });
         $this->constants($number, [
@@ -105,15 +107,6 @@ final class NumberBuiltins extends BuiltinSet
         $this->method($prototype, 'toPrecision', 1, fn(mixed $self, array $arguments) => ($arguments[0] ?? null) === null
             ? $this->string($this->value($self))
             : $this->toPrecision($this->value($self), $this->digits($arguments[0], 1, 100)));
-        $this->method($prototype, 'toLocaleString', 0, function (mixed $self, array $arguments): string {
-            $options = $arguments[1] ?? null;
-            $maximum = $options instanceof JsObject ? $options->get('maximumFractionDigits') : null;
-            $minimum = $options instanceof JsObject ? $this->integer($options->get('minimumFractionDigits')) : 0;
-            $text = number_format((float) $this->value($self), max($minimum, $this->integer($maximum, 3)), ',', '.');
-            [$whole, $fraction] = explode(',', $text) + [1 => ''];
-            $fraction = str_pad(rtrim($fraction, '0'), $minimum, '0');
-            return $fraction === '' ? $whole : "$whole,$fraction";
-        });
     }
 
     private function digits(mixed $value, int $minimum, int $maximum, int $default = 0): int

@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Phpromium\Js\Builtins;
 
 use Phpromium\Js\Runtime\Conversions;
-use Phpromium\Js\Runtime\JsArray;
+use Phpromium\Js\Runtime\JsBigInt;
 use Phpromium\Js\Runtime\JsFunction;
 use Phpromium\Js\Runtime\JsNull;
 use Phpromium\Js\Runtime\JsObject;
@@ -75,7 +75,7 @@ final class JsonBuiltins extends BuiltinSet
         $space = $arguments[2] ?? null;
         $this->ancestors = [];
         $this->replacer = $replacer instanceof JsFunction ? $replacer : null;
-        $this->allowedKeys = $replacer instanceof JsArray ? array_map($this->string(...), $replacer->items) : null;
+        $this->allowedKeys = ArrayBuiltins::isArray($replacer) ? array_map($this->string(...), ArrayBuiltins::listFrom($this->engine, $replacer)) : null;
         $this->gap = is_string($space) ? substr($space, 0, 10) : str_repeat(' ', max(0, min(10, $this->integer($space))));
 
         return $this->serialize($this->engine->newObject(['' => $arguments[0] ?? null]), '', $arguments[0] ?? null, '');
@@ -83,7 +83,7 @@ final class JsonBuiltins extends BuiltinSet
 
     private function serialize(JsObject $holder, string $key, mixed $value, string $indent): ?string
     {
-        $toJson = $value instanceof JsObject ? $value->get('toJSON') : null;
+        $toJson = $value instanceof JsObject || $value instanceof JsBigInt ? $this->engine->properties->getNamed($value, 'toJSON') : null;
         if ($toJson instanceof JsFunction) {
             $value = $toJson->call($value, [$key]);
         }
@@ -96,6 +96,7 @@ final class JsonBuiltins extends BuiltinSet
 
         return match (true) {
             $value === null, $value instanceof JsFunction, $value instanceof JsSymbol => null,
+            $value instanceof JsBigInt => $this->fail('TypeError', 'Do not know how to serialize a BigInt'),
             $value === JsNull::Null => 'null',
             is_string($value) => json_encode($value, self::STRING_FLAGS),
             is_float($value) => is_finite($value) ? $this->string($value) : 'null',
@@ -113,8 +114,9 @@ final class JsonBuiltins extends BuiltinSet
         $this->ancestors[$identity] = true;
         $inner = $indent . $this->gap;
         $parts = [];
-        if ($object instanceof JsArray) {
-            foreach ($object->items as $index => $item) {
+        $isArray = ArrayBuiltins::isArray($object);
+        if ($isArray) {
+            foreach (ArrayBuiltins::listFrom($this->engine, $object) as $index => $item) {
                 $parts[] = $this->serialize($object, (string) $index, $item, $inner) ?? 'null';
             }
         } else {
@@ -126,7 +128,7 @@ final class JsonBuiltins extends BuiltinSet
             }
         }
         unset($this->ancestors[$identity]);
-        [$open, $close] = $object instanceof JsArray ? ['[', ']'] : ['{', '}'];
+        [$open, $close] = $isArray ? ['[', ']'] : ['{', '}'];
         if ($parts === [] || $this->gap === '') {
             return $open . implode(',', $parts) . $close;
         }

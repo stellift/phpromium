@@ -7,6 +7,7 @@ namespace Phpromium\Js\Builtins;
 use Phpromium\Js\Runtime\Inspector;
 use Phpromium\Js\Runtime\JsError;
 use Phpromium\Js\Runtime\JsObject;
+use Phpromium\Js\Runtime\StackTrace;
 
 final class ErrorBuiltins extends BuiltinSet
 {
@@ -27,7 +28,12 @@ final class ErrorBuiltins extends BuiltinSet
             $constructor->prototype = $base ?? $constructor->prototype;
             $base ??= $constructor;
         }
-        $this->method($base, 'captureStackTrace', 1, static fn() => null);
+        $this->method($base, 'captureStackTrace', 1, static function (mixed $self, array $arguments): void {
+            if (($arguments[0] ?? null) instanceof JsObject) {
+                $arguments[0]->define('stack', Inspector::formatError($arguments[0]) . StackTrace::capture(), JsObject::HIDDEN);
+            }
+        });
+        $base->define('stackTraceLimit', 10);
         $this->method($this->engine->realm->errorPrototypes['Error'], 'toString', 0, static fn(JsObject $self) => Inspector::formatError($self));
     }
 
@@ -40,7 +46,7 @@ final class ErrorBuiltins extends BuiltinSet
         if (($arguments[1] ?? null) instanceof JsObject && $arguments[1]->has('cause')) {
             $error->define('cause', $arguments[1]->get('cause'), JsObject::HIDDEN);
         }
-        $error->define('stack', Inspector::formatError($error), JsObject::HIDDEN);
+        $error->define('stack', Inspector::formatError($error) . StackTrace::capture(), JsObject::HIDDEN);
 
         return $error;
     }

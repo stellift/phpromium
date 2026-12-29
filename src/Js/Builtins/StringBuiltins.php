@@ -4,16 +4,19 @@ declare(strict_types=1);
 
 namespace Phpromium\Js\Builtins;
 
+use Closure;
 use Generator;
-use Normalizer;
+use Phpromium\Js\Runtime\Conversions;
 use Phpromium\Js\Runtime\JsArray;
 use Phpromium\Js\Runtime\JsFunction;
+use Phpromium\Js\Runtime\JsIterator;
 use Phpromium\Js\Runtime\JsNull;
 use Phpromium\Js\Runtime\JsObject;
 use Phpromium\Js\Runtime\JsPrimitiveWrapper;
 use Phpromium\Js\Runtime\JsRegExp;
 use Phpromium\Js\Runtime\JsSymbol;
 use Phpromium\Js\Runtime\Strings;
+use Phpromium\Js\Runtime\UnicodeNormalizer;
 
 final class StringBuiltins extends BuiltinSet
 {
@@ -94,7 +97,7 @@ final class StringBuiltins extends BuiltinSet
     private function installSearch(JsObject $prototype): void
     {
         $this->method($prototype, 'indexOf', 1, fn(mixed $self, array $arguments) => Strings::indexOf($this->text($self), $this->string($arguments[0] ?? null), max(0, $this->integer($arguments[1] ?? null))));
-        $this->method($prototype, 'lastIndexOf', 1, fn(mixed $self, array $arguments) => Strings::lastIndexOf($this->text($self), $this->string($arguments[0] ?? null)));
+        $this->method($prototype, 'lastIndexOf', 1, fn(mixed $self, array $arguments) => $this->lastIndexOf($this->text($self), $this->string($arguments[0] ?? null), $arguments[1] ?? null));
         $this->method($prototype, 'includes', 1, fn(mixed $self, array $arguments) => Strings::indexOf($this->text($self), $this->string($arguments[0] ?? null), max(0, $this->integer($arguments[1] ?? null))) >= 0);
         $this->method($prototype, 'startsWith', 1, function (mixed $self, array $arguments): bool {
             $text = $this->text($self);
@@ -103,19 +106,15 @@ final class StringBuiltins extends BuiltinSet
         $this->method($prototype, 'endsWith', 1, function (mixed $self, array $arguments): bool {
             $text = $this->text($self);
             $end = $this->integer($arguments[1] ?? null, Strings::length($text));
-            return str_ends_with(Strings::slice($text, 0, $end), $this->string($arguments[0] ?? null));
-        });
-        $this->method($prototype, 'localeCompare', 1, function (mixed $self, array $arguments): int {
-            [$left, $right] = [$this->text($self), $this->string($arguments[0] ?? null)];
-            return strcmp(self::collationKey($left), self::collationKey($right)) <=> 0 ?: strcmp($right, $left) <=> 0;
+            return str_ends_with(Strings::slice($text, 0, max(0, min($end, Strings::length($text)))), $this->string($arguments[0] ?? null));
         });
     }
 
-    private static function collationKey(string $text): string
+    private function lastIndexOf(string $text, string $search, mixed $position): int
     {
-        $plain = html_entity_decode(preg_replace('/&([a-zA-Z])(?:acute|grave|circ|tilde|uml|cedil|ring);/', '$1', htmlentities($text, ENT_QUOTES, 'UTF-8')), ENT_QUOTES, 'UTF-8');
+        $limit = $position === null ? NAN : $this->number($position);
 
-        return strtolower($plain);
+        return Strings::lastIndexOf(is_nan($limit) ? $text : Strings::slice($text, 0, (int) max(0, min($limit, Strings::length($text))) + Strings::length($search)), $search);
     }
 
     private function installTransformations(JsObject $prototype): void
@@ -155,7 +154,17 @@ final class StringBuiltins extends BuiltinSet
             return str_repeat($text, $count);
         });
         $this->method($prototype, 'concat', 1, fn(mixed $self, array $arguments) => $this->text($self) . implode('', array_map($this->string(...), $arguments)));
-        $this->method($prototype, 'normalize', 0, fn(mixed $self) => class_exists(Normalizer::class) ? Normalizer::normalize($this->text($self)) : $this->text($self));
+        foreach (['isWellFormed' => false, 'toWellFormed' => true] as $name => $isRepaired) {
+            $this->method($prototype, $name, 0, function (mixed $self) use ($isRepaired): string|bool {
+                $text = $this->text($self);
+                return $isRepaired ? Strings::toWellFormed($text) : Strings::toWellFormed($text) === $text;
+            });
+        }
+        $this->method($prototype, 'normalize', 0, fn(mixed $self, array $arguments) => match (($arguments[0] ?? null) === null ? 'NFC' : $this->string($arguments[0])) {
+            'NFC', 'NFKC' => UnicodeNormalizer::compose($this->text($self)),
+            'NFD', 'NFKD' => UnicodeNormalizer::decompose($this->text($self)),
+            default => $this->fail('RangeError', 'The normalization form should be one of NFC, NFD, NFKC, NFKD.'),
+        });
     }
 
     private function padding(mixed $self, array $arguments): string
@@ -174,22 +183,37 @@ final class StringBuiltins extends BuiltinSet
 
     private function installPatterns(JsObject $prototype): void
     {
-        $this->method($prototype, 'split', 2, fn(mixed $self, array $arguments) => $this->split($this->text($self), $arguments[0] ?? null, $this->integer($arguments[1] ?? null, PHP_INT_MAX)));
-        $this->method($prototype, 'replace', 2, fn(mixed $self, array $arguments) => $this->replace($this->text($self), $arguments[0] ?? null, $arguments[1] ?? null, false));
-        $this->method($prototype, 'replaceAll', 2, fn(mixed $self, array $arguments) => $this->replace($this->text($self), $arguments[0] ?? null, $arguments[1] ?? null, true));
-        $this->method($prototype, 'match', 1, function (mixed $self, array $arguments): mixed {
-            $regexp = $this->toRegExp($arguments[0] ?? null);
+        $this->pattern($prototype, 'split', JsSymbol::SPLIT, fn(string $text, mixed $separator, mixed $limit) => $this->split($text, $separator, $limit === null ? PHP_INT_MAX : Conversions::toUint32($this->number($limit))), 2);
+        $this->pattern($prototype, 'replace', JsSymbol::REPLACE, fn(string $text, mixed $search, mixed $replacement) => $this->replace($text, $search, $replacement, false), 2);
+        $this->pattern($prototype, 'replaceAll', JsSymbol::REPLACE, fn(string $text, mixed $search, mixed $replacement) => $this->replace($text, $search, $replacement, true), 2);
+        $this->pattern($prototype, 'match', JsSymbol::MATCH, function (string $text, mixed $pattern): mixed {
+            $regexp = $this->toRegExp($pattern);
             if (!$regexp->hasFlag('g')) {
-                return RegExpBuiltins::execute($this->engine, $regexp, $this->text($self)) ?? JsNull::Null;
+                return RegExpBuiltins::execute($this->engine, $regexp, $text) ?? JsNull::Null;
             }
-            $matches = array_map(static fn(array $groups) => $groups[0][0], iterator_to_array(RegExpBuiltins::matches($regexp, $this->text($self)), false));
+            $regexp->set('lastIndex', 0);
+            $matches = array_map(static fn(array $groups) => $groups[0][0], iterator_to_array(RegExpBuiltins::matches($regexp, $text), false));
             return $matches === [] ? JsNull::Null : $this->engine->newArray($matches);
         });
-        $this->method($prototype, 'matchAll', 1, fn(mixed $self, array $arguments) => $this->iterator($this->matchAll($this->toRegExp($arguments[0] ?? null), $this->text($self))));
-        $this->method($prototype, 'search', 1, function (mixed $self, array $arguments): int {
-            $text = $this->text($self);
-            $groups = $this->toRegExp($arguments[0] ?? null)->match($text, 0);
+        $this->pattern($prototype, 'matchAll', JsSymbol::MATCH_ALL, function (string $text, mixed $pattern): JsIterator {
+            if ($pattern instanceof JsRegExp && !$pattern->hasFlag('g')) {
+                $this->fail('TypeError', 'String.prototype.matchAll called with a non-global RegExp argument');
+            }
+            return $this->iterator($this->matchAll($this->toRegExp($pattern), $text));
+        });
+        $this->pattern($prototype, 'search', JsSymbol::SEARCH, function (string $text, mixed $pattern): int {
+            $groups = $this->toRegExp($pattern)->match($text, 0);
             return $groups === null ? -1 : Strings::toUnitOffset($text, $groups[0][1]);
+        });
+    }
+
+    private function pattern(JsObject $prototype, string $name, string $symbol, Closure $body, int $arity = 1): void
+    {
+        $this->method($prototype, $name, $arity, function (mixed $self, array $arguments) use ($symbol, $body): mixed {
+            [$pattern, $extra] = $arguments + [null, null];
+            $custom = $pattern instanceof JsObject && !$pattern instanceof JsRegExp ? $pattern->get($symbol) : null;
+
+            return $custom instanceof JsFunction ? $custom->call($pattern, [$self, ...array_slice($arguments, 1)]) : $body($this->text($self), $pattern, $extra);
         });
     }
 
@@ -201,7 +225,7 @@ final class StringBuiltins extends BuiltinSet
     private function matchAll(JsRegExp $regexp, string $text): Generator
     {
         foreach (RegExpBuiltins::matches($regexp, $text) as $groups) {
-            yield RegExpBuiltins::toMatchArray($this->engine, $text, $groups);
+            yield RegExpBuiltins::toMatchArray($this->engine, $text, $groups, $regexp->hasFlag('d'));
         }
     }
 
@@ -256,7 +280,10 @@ final class StringBuiltins extends BuiltinSet
     {
         $replacer = $replacement instanceof JsFunction ? $replacement : $this->string($replacement);
         if ($search instanceof JsRegExp) {
-            $matches = $search->hasFlag('g') ? RegExpBuiltins::matches($search, $text) : array_filter([$search->match($text, 0)]);
+            if ($all && !$search->hasFlag('g')) {
+                $this->fail('TypeError', 'replaceAll must be called with a global RegExp');
+            }
+            $matches = $this->regExpMatches($search, $text);
         } else {
             $matches = $this->occurrences($text, $this->string($search), $all);
         }
@@ -269,6 +296,22 @@ final class StringBuiltins extends BuiltinSet
         }
 
         return $result . substr($text, $last);
+    }
+
+    /** @return iterable<array<int|string,array{?string,int}>> */
+    private function regExpMatches(JsRegExp $search, string $text): iterable
+    {
+        if ($search->hasFlag('g')) {
+            $search->set('lastIndex', 0);
+            return RegExpBuiltins::matches($search, $text);
+        }
+        if (!$search->hasFlag('y')) {
+            return array_filter([$search->match($text, 0)]);
+        }
+        $groups = $search->match($text, Strings::toByteOffset($text, $this->integer($search->get('lastIndex'))));
+        $search->set('lastIndex', $groups === null ? 0 : Strings::toUnitOffset($text, $groups[0][1] + strlen($groups[0][0])));
+
+        return array_filter([$groups]);
     }
 
     private function occurrences(string $text, string $search, bool $all): Generator

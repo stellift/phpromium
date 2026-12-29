@@ -14,15 +14,13 @@ final class CollectionBuiltins extends BuiltinSet
 {
     public function install(JsObject $global): void
     {
-        foreach (['Map' => true, 'WeakMap' => true, 'Set' => false, 'WeakSet' => false] as $name => $isMap) {
+        foreach (['Map' => true, 'Set' => false] as $name => $isMap) {
             $prototype = $this->engine->newObject();
-            $this->constructor($global, $name, 0, $prototype, fn(mixed $self, array $arguments, ?JsObject $newTarget) => $this->create($name, $isMap, $prototype, $arguments[0] ?? null, $this->requireNew($newTarget, $name)));
+            $constructor = $this->constructor($global, $name, 0, $prototype, fn(mixed $self, array $arguments, ?JsObject $newTarget) => $this->create($name, $isMap, $prototype, $arguments[0] ?? null, $this->requireNew($newTarget, $name)));
+            $this->species($constructor);
             $this->installCommon($prototype, $name);
             $isMap ? $this->installMap($prototype) : $this->installSet($prototype);
         }
-        $prototype = $this->engine->newObject();
-        $this->constructor($global, 'WeakRef', 1, $prototype, fn(mixed $self, array $arguments) => $this->engine->newObject(["\0#target" => $arguments[0] ?? null], $prototype));
-        $this->method($prototype, 'deref', 0, static fn(JsObject $self) => $self->get("\0#target"));
     }
 
     private function create(string $name, bool $isMap, JsObject $prototype, mixed $source, JsObject $newTarget): JsCollection
@@ -40,16 +38,16 @@ final class CollectionBuiltins extends BuiltinSet
 
     private function installCommon(JsObject $prototype, string $name): void
     {
-        $prototype->define(JsSymbol::TO_STRING_TAG, $name, JsObject::HIDDEN);
-        $this->getter($prototype, 'size', static fn(JsCollection $self) => count($self->entries));
+        $prototype->define(JsSymbol::TO_STRING_TAG, $name, JsObject::HIDDEN | JsObject::READ_ONLY);
+        $this->getter($prototype, 'size', static fn(JsCollection $self) => $self->count());
         $this->method($prototype, 'has', 1, static fn(JsCollection $self, array $arguments) => $self->contains($arguments[0] ?? null));
         $this->method($prototype, 'delete', 1, static fn(JsCollection $self, array $arguments) => $self->remove($arguments[0] ?? null));
         $this->method($prototype, 'clear', 0, static function (JsCollection $self): void {
-            $self->entries = [];
+            $self->clear();
         });
         $this->method($prototype, 'forEach', 1, function (JsCollection $self, array $arguments): void {
             $callback = $this->requireFunction($arguments[0] ?? null);
-            foreach ($self->entries as [$key, $value]) {
+            foreach ($self->visit() as [$key, $value]) {
                 $callback->call($arguments[1] ?? null, [$value, $key, $self]);
             }
         });
@@ -88,7 +86,7 @@ final class CollectionBuiltins extends BuiltinSet
 
     private static function iterate(JsCollection $collection, callable $project): Generator
     {
-        foreach ($collection->entries as $entry) {
+        foreach ($collection->visit() as $entry) {
             yield $project($entry);
         }
     }

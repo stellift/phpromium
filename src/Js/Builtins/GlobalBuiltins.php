@@ -7,6 +7,7 @@ namespace Phpromium\Js\Builtins;
 use Phpromium\Js\Runtime\Conversions;
 use Phpromium\Js\Runtime\Inspector;
 use Phpromium\Js\Runtime\JsObject;
+use Phpromium\Js\Runtime\Strings;
 
 final class GlobalBuiltins extends BuiltinSet
 {
@@ -26,7 +27,7 @@ final class GlobalBuiltins extends BuiltinSet
         $global->define('globalThis', $global, JsObject::HIDDEN);
         $this->installEncoding($global);
         $this->installConsole($global);
-        $this->method($global, 'eval', 1, fn(mixed $self, array $arguments) => is_string($arguments[0] ?? null) ? $this->engine->compile($arguments[0])->call(null, []) : $arguments[0] ?? null);
+        $this->method($global, 'eval', 1, fn(mixed $self, array $arguments) => is_string($arguments[0] ?? null) ? $this->engine->compile($arguments[0], true)->call(null, []) : $arguments[0] ?? null);
         $this->method($global, 'queueMicrotask', 1, function (mixed $self, array $arguments): void {
             $callback = $this->requireFunction($arguments[0] ?? null);
             $this->engine->enqueueMicrotask(static fn() => $callback->call(null, []));
@@ -41,27 +42,45 @@ final class GlobalBuiltins extends BuiltinSet
     {
         $this->method($global, 'encodeURIComponent', 1, fn(mixed $self, array $arguments) => strtr(rawurlencode($this->string($arguments[0] ?? null)), self::URI_COMPONENT_SAFE));
         $this->method($global, 'encodeURI', 1, fn(mixed $self, array $arguments) => strtr(rawurlencode($this->string($arguments[0] ?? null)), self::URI_SAFE));
-        foreach (['decodeURIComponent', 'decodeURI', 'unescape'] as $name) {
-            $this->method($global, $name, 1, function (mixed $self, array $arguments): string {
-                $decoded = rawurldecode($this->string($arguments[0] ?? null));
-                return preg_match('//u', $decoded) ? $decoded : $this->fail('URIError', 'URI malformed');
-            });
-        }
+        $this->method($global, 'decodeURIComponent', 1, fn(mixed $self, array $arguments) => $this->decodeUri($this->string($arguments[0] ?? null)));
+        $this->method($global, 'decodeURI', 1, fn(mixed $self, array $arguments) => $this->decodeUri(preg_replace('/%(?=2[346BCF]|3[ABDF]|40)/i', '%25', $this->string($arguments[0] ?? null))));
+        $this->method($global, 'escape', 1, fn(mixed $self, array $arguments) => preg_replace_callback(
+            '~[\x00-\x7f](?<![\w@*+./-])|[\xc0-\xff][\x80-\xbf]*~',
+            static fn(array $match) => ord($match[0][0]) < 0x80 ? sprintf('%%%02X', ord($match[0])) : self::escapeUnits($match[0]),
+            $this->string($arguments[0] ?? null),
+        ));
+        $this->method($global, 'unescape', 1, fn(mixed $self, array $arguments) => preg_replace_callback(
+            '/%u([\da-f]{4})|%([\da-f]{2})/i',
+            static fn(array $match) => Strings::fromCodePoint(hexdec($match[2] ?? $match[1])),
+            $this->string($arguments[0] ?? null),
+        ));
         $this->method($global, 'btoa', 1, fn(mixed $self, array $arguments) => base64_encode(self::toLatin1($this->string($arguments[0] ?? null))));
         $this->method($global, 'atob', 1, function (mixed $self, array $arguments): string {
             $decoded = base64_decode($this->string($arguments[0] ?? null), true);
-            return $decoded === false ? $this->fail('Error', 'The string to be decoded is not correctly encoded') : self::fromLatin1($decoded);
+            return $decoded === false ? $this->fail('Error', 'The string to be decoded is not correctly encoded') : Strings::fromLatin1($decoded);
         });
+    }
+
+    private function decodeUri(string $text): string
+    {
+        $decoded = rawurldecode($text);
+
+        return preg_match('/%(?![\da-f]{2})/i', $text) === 0 && preg_match('//u', $decoded) === 1 ? $decoded : $this->fail('URIError', 'URI malformed');
+    }
+
+    private static function escapeUnits(string $character): string
+    {
+        $escaped = '';
+        for ($index = 0; ($unit = Strings::unitAt($character, $index)) !== null; $index++) {
+            $escaped .= $unit < 0x100 ? sprintf('%%%02X', $unit) : sprintf('%%u%04X', $unit);
+        }
+
+        return $escaped;
     }
 
     private static function toLatin1(string $text): string
     {
         return preg_replace_callback('/[\xc2\xc3][\x80-\xbf]/', static fn(array $match) => chr((ord($match[0][0]) & 3) << 6 | ord($match[0][1]) & 0x3F), $text);
-    }
-
-    private static function fromLatin1(string $bytes): string
-    {
-        return preg_replace_callback('/[\x80-\xff]/', static fn(array $match) => chr(0xC0 | ord($match[0]) >> 6) . chr(0x80 | ord($match[0]) & 0x3F), $bytes);
     }
 
     private function installConsole(JsObject $global): void

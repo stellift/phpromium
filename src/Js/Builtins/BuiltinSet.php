@@ -6,9 +6,11 @@ namespace Phpromium\Js\Builtins;
 
 use Closure;
 use Phpromium\Js\Engine;
+use Phpromium\Js\Runtime\Inspector;
 use Phpromium\Js\Runtime\JsFunction;
 use Phpromium\Js\Runtime\JsIterator;
 use Phpromium\Js\Runtime\JsObject;
+use Phpromium\Js\Runtime\JsSymbol;
 use Phpromium\Js\Runtime\NativeFunction;
 
 abstract class BuiltinSet
@@ -25,11 +27,11 @@ abstract class BuiltinSet
         return $function;
     }
 
-    protected function getter(JsObject $target, string $name, Closure $read, ?Closure $write = null): void
+    protected function getter(JsObject $target, string $name, Closure $read, ?Closure $write = null, ?string $key = null): void
     {
         $getter = $this->engine->nativeFunction("get $name", 0, static fn(mixed $self) => $read($self));
         $setter = $write === null ? null : $this->engine->nativeFunction("set $name", 1, static fn(mixed $self, array $arguments) => $write($self, $arguments[0] ?? null));
-        $target->defineAccessor($name, $getter, $setter);
+        $target->defineAccessor($key ?? $name, $getter, $setter);
     }
 
     protected function constructor(JsObject $global, string $name, int $arity, JsObject $prototype, Closure $body): NativeFunction
@@ -42,6 +44,11 @@ abstract class BuiltinSet
         return $constructor;
     }
 
+    protected function species(JsObject $constructor): void
+    {
+        $this->getter($constructor, '[Symbol.species]', static fn(mixed $self) => $self, null, JsSymbol::SPECIES);
+    }
+
     protected function constants(JsObject $target, array $values): void
     {
         foreach ($values as $name => $value) {
@@ -52,7 +59,7 @@ abstract class BuiltinSet
     protected function requireFunction(mixed $value): JsFunction
     {
         if (!$value instanceof JsFunction) {
-            $this->fail('TypeError', \Phpromium\Js\Runtime\Inspector::summary($value) . ' is not a function');
+            $this->fail('TypeError', Inspector::summary($value) . ' is not a function');
         }
 
         return $value;

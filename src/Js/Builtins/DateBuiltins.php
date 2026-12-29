@@ -120,7 +120,6 @@ final class DateBuiltins extends BuiltinSet
     {
         $formats = [
             'toString' => 'D M d Y H:i:s \G\M\TO', 'toDateString' => 'D M d Y', 'toTimeString' => 'H:i:s \G\M\TO',
-            'toLocaleString' => 'd/m/Y, H:i:s', 'toLocaleDateString' => 'd/m/Y', 'toLocaleTimeString' => 'H:i:s',
         ];
         foreach ($formats as $name => $format) {
             $this->method($prototype, $name, 0, static fn(JsDate $self) => is_nan($self->time) ? 'Invalid Date' : self::format($format, $self->time));
