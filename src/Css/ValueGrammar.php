@@ -39,6 +39,10 @@ final class ValueGrammar
         'object-fit' => 'fill|contain|cover|none|scale-down',
         'border-collapse' => 'collapse|separate',
         'table-layout' => 'auto|fixed',
+        'column-count' => 'auto|0*[1-9]\d*',
+        'column-fill' => 'auto|balance|balance-all',
+        'column-span' => 'none|all',
+        'column-rule-style' => self::LINE_STYLES,
         'isolation' => 'auto|isolate',
         'border-top-style' => self::LINE_STYLES,
         'border-right-style' => self::LINE_STYLES,
@@ -66,7 +70,7 @@ final class ValueGrammar
     private const LENGTHS = [
         'width', 'height', 'min-width', 'min-height', 'max-width', 'max-height', 'top', 'right', 'bottom', 'left', 'margin-top',
         'margin-right', 'margin-bottom', 'margin-left', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'row-gap',
-        'column-gap', 'flex-basis', 'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width',
+        'column-gap', 'column-width', 'column-rule-width', 'flex-basis', 'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width',
         'outline-width', 'outline-offset', 'letter-spacing', 'word-spacing', 'text-indent',
     ];
     private const NUMBERS = ['opacity', 'order', 'z-index', 'flex-grow', 'flex-shrink'];

@@ -82,10 +82,25 @@ final class Longhands
             'overflow' => self::expandPair('overflow-x', 'overflow-y', $value),
             'place-items', 'place-content', 'place-self' => self::expandPair('align' . substr($property, 5), 'justify' . substr($property, 5), $value),
             'grid', 'grid-template', 'grid-area', 'grid-column', 'grid-row' => GridShorthand::expand($property, $value),
+            'columns' => self::expandColumns($value),
+            'column-rule' => self::expandLine(['column-rule'], $value),
             'container' => self::expandContainer($value),
             'animation' => AnimationShorthand::expand($value),
             default => [$property => $value],
         };
+    }
+
+    /** @return array<string,string> */
+    private static function expandColumns(string $value): array
+    {
+        $longhands = ['column-count' => 'auto', 'column-width' => 'auto'];
+        foreach (Splitter::split($value, ' ') as $part) {
+            if ($part !== 'auto') {
+                $longhands[strspn($part, '0123456789') === strlen($part) ? 'column-count' : 'column-width'] = $part;
+            }
+        }
+
+        return $longhands;
     }
 
     /** @return array<string,string> */
