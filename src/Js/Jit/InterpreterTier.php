@@ -22,7 +22,7 @@ final class InterpreterTier implements Tier
         return self::interpret(...);
     }
 
-    private static function interpret(Engine $engine, ScriptFunction $callee, mixed $self, array $arguments, mixed $newTarget, ?Frame $frame): mixed
+    public static function interpret(Engine $engine, ScriptFunction $callee, mixed $self, array $arguments, mixed $newTarget, ?Frame $frame): mixed
     {
         $code = $callee->code;
         $registers = $frame->registers ?? array_slice($arguments, 0, $code->literal->parameterCount) + $code->initialRegisters;

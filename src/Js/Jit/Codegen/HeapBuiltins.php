@@ -776,7 +776,7 @@ final class HeapBuiltins
 
     private function generateCallFunction(HeapAssembler $masm): void
     {
-        [$slow, $adapt, $padded, $copy, $copied] = array_map(static fn() => new Label(), range(0, 4));
+        [$slow, $adapt, $padded, $copy] = array_map(static fn() => new Label(), range(0, 3));
         [$argumentCount, $formalCount, $entry] = [Register::RAX, Register::RCX, Register::RSI];
         $masm->movq(Register::RDI, new Operand(Register::RSP, IsolateData::WORD));
         $masm->jumpIfNotTag(Register::RDI, TaggedValue::OBJECT_TAG_SHORT, $slow);
@@ -798,6 +798,7 @@ final class HeapBuiltins
         $masm->pushq(Register::RBP);
         $masm->movq(Register::RBP, Register::RSP);
         $masm->movq(Register::R10, TaggedValue::UNDEFINED);
+        $masm->movl(Register::RDX, $argumentCount);
         $masm->subl($formalCount, $argumentCount);
         $masm->bind($padded);
         $masm->pushq(Register::R10);
@@ -813,7 +814,7 @@ final class HeapBuiltins
         $masm->pushq(new Operand(Register::RDI));
         $masm->subl($argumentCount, 1);
         $masm->j(Condition::NotEqual, $copy);
-        $masm->bind($copied);
+        $masm->movl($argumentCount, Register::RDX);
         $masm->call($entry);
         $this->adaptorReturnOffset = $masm->pcOffset();
         $masm->movq(Register::RSP, Register::RBP);

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Phpromium\Js\Jit\Deoptimizer;
 
+use Phpromium\Js\Frame;
 use Phpromium\Js\Jit\Maglev\Ir\ValueNode;
 use Phpromium\Js\Runtime\ScriptFunction;
 
@@ -18,6 +19,7 @@ final class DeoptFrame
         public readonly ?int $resultRegister = null,
         public readonly bool $isLoopEntry = false,
         public readonly ?int $scopeRegister = null,
+        public readonly int $handler = Frame::NO_HANDLER,
     ) {}
 
     /** @return non-empty-list<self> */

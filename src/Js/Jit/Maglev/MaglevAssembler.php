@@ -25,6 +25,7 @@ final class MaglevAssembler extends AssemblerX64
 {
     public ?BasicBlock $nextBlock = null;
     public bool $releasesHandles = false;
+    public int $frameSize = 0;
     /** @var list<EagerDeoptInfo> */
     private array $eagerDeopts = [];
     /** @var array<int,DeoptInfo> */
@@ -46,13 +47,18 @@ final class MaglevAssembler extends AssemblerX64
 
     public function callRuntime(string $method, int $count, LazyDeoptInfo $info): void
     {
-        $this->movq(Register::R11, $this->methods->addressOf($method));
         $this->movl(Register::R10, $count);
-        $this->callBuiltin(Builtin::CallRuntime);
-        $this->recordLazyDeopt($info);
+        $this->callRuntimeWithCount($method, $info);
         if ($count > 0) {
             $this->addq(Register::RSP, $count * IsolateData::WORD);
         }
+    }
+
+    public function callRuntimeWithCount(string $method, LazyDeoptInfo $info): void
+    {
+        $this->movq(Register::R11, $this->methods->addressOf($method));
+        $this->callBuiltin(Builtin::CallRuntime);
+        $this->recordLazyDeopt($info);
     }
 
     /**

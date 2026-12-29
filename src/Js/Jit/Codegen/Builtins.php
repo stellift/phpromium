@@ -124,7 +124,8 @@ final class Builtins
         $masm->movq(Register::RAX, TaggedValue::UNDEFINED);
         $masm->jmp($push);
         $masm->bind($done);
-        $masm->leaq(Register::RAX, new Operand($count, -2));
+        $masm->movl(Register::RAX, new Operand($table, ZendLayout::ARRAY_USED));
+        $masm->subl(Register::RAX, 2);
     }
 
     private function storeResult(HeapAssembler $masm): void

@@ -17,6 +17,8 @@ use Phpromium\Js\Jit\Deoptimizer\TranslatedFrame;
 use Phpromium\Js\Jit\InterpreterTier;
 use Phpromium\Js\Jit\Tier;
 use Phpromium\Js\Jit\Zend\ZendHeap;
+use Phpromium\Js\Runtime\GeneratorReturn;
+use Phpromium\Js\Runtime\JsThrow;
 use Phpromium\Js\Runtime\ScriptFunction;
 use RuntimeException;
 use Throwable;
@@ -27,6 +29,7 @@ final class MaglevTier implements Tier
     private const FUNCTION_ENTRY = 'entry';
     private const INTERPRETER_ENTRIES_BEFORE_COMPILING = 2;
     private const MAX_NESTING = 400;
+    private const MAX_ARGUMENTS = 1000;
 
     public bool $traceOptimizations = false;
     public bool $traceDeoptimizations = false;
@@ -81,7 +84,10 @@ final class MaglevTier implements Tier
 
     private function enter(Engine $engine, ScriptFunction $callee, mixed $self, array $arguments, mixed $newTarget, ?Frame $frame): mixed
     {
-        $native = $this->nesting < self::MAX_NESTING ? $this->prepare($engine, $callee, $arguments, $frame) : null;
+        if ($this->nesting >= self::MAX_NESTING || count($arguments) > self::MAX_ARGUMENTS) {
+            return InterpreterTier::interpret($engine, $callee, $self, $arguments, $newTarget, $frame);
+        }
+        $native = $this->prepare($engine, $callee, $arguments, $frame);
         if ($native === null) {
             return $this->fallback($callee->code)($engine, $callee, $self, $arguments, $newTarget, $frame);
         }
@@ -90,9 +96,17 @@ final class MaglevTier implements Tier
             $engine->guardStack();
         }
         ZendHeap::$arguments = $frame === null ? [$callee, $self, ...$arguments] : [$callee, $self, ...$native->entryValues($frame)];
+        $entry = $frame ?? new Frame($callee, $self, $arguments, $newTarget, [], $callee->scope);
+        $count = max(count($native->entryRegisters), $frame === null ? count($arguments) : 0);
         $this->nesting++;
         try {
-            $kind = $this->isolate->call($native->address, count($native->entryRegisters) + 2);
+            $kind = $this->isolate->call($native->address, $count + 2);
+        } catch (JsThrow|GeneratorReturn $thrown) {
+            $frames = $this->deoptimizer->computeHandlingFrames();
+            $this->isolate->releaseActivation();
+            $engine->depth = $depth - 1;
+
+            return $this->resumeFrames($engine, $entry, $frames, $thrown);
         } catch (Throwable $thrown) {
             $this->isolate->releaseActivation();
             throw $thrown;
@@ -103,7 +117,6 @@ final class MaglevTier implements Tier
         if ($kind === DeoptimizeKind::None) {
             return ZendHeap::$result;
         }
-        $entry = $frame ?? new Frame($callee, $self, $arguments, $newTarget, [], $callee->scope);
 
         return $this->resumeInInterpreter($engine, $entry);
     }
@@ -272,20 +285,47 @@ final class MaglevTier implements Tier
         $frames = $this->deoptimizer->computeOutputFrames($entry->callee);
         $this->isolate->releaseActivation();
         $this->recordDeoptimization($engine, $frames[0]);
+
+        return $this->resumeFrames($engine, $entry, $frames, null);
+    }
+
+    /** @param list<TranslatedFrame> $frames */
+    private function resumeFrames(Engine $engine, Frame $entry, array $frames, JsThrow|GeneratorReturn|null $thrown): mixed
+    {
         $depth = $engine->depth;
         $result = null;
         foreach ($frames as $index => $frame) {
-            if ($frame->resultRegister !== null) {
+            if ($thrown !== null && $frame->handler === Frame::NO_HANDLER) {
+                continue;
+            }
+            if ($thrown === null && $frame->resultRegister !== null) {
                 $frame->registers[$frame->resultRegister] = $result;
             }
             $engine->depth = $depth + count($frames) - $index - 1;
-            $isOutermost = $index === count($frames) - 1;
-            $result = $engine->resume($isOutermost
-                ? new Frame($entry->callee, $entry->self, $entry->arguments, $entry->newTarget, $frame->registers, $frame->scope ?? $entry->scope, $frame->pc)
-                : new Frame($frame->function, $frame->self, [], null, $frame->registers, $frame->scope ?? $frame->function->scope, $frame->pc));
+            try {
+                $result = $engine->resume($this->interpretedFrame($frame, $index === count($frames) - 1 ? $entry : null, $thrown));
+                $thrown = null;
+            } catch (JsThrow|GeneratorReturn $next) {
+                $thrown = $next;
+            }
         }
 
-        return $result;
+        return $thrown === null ? $result : throw $thrown;
+    }
+
+    private function interpretedFrame(TranslatedFrame $frame, ?Frame $entry, JsThrow|GeneratorReturn|null $thrown): Frame
+    {
+        return new Frame(
+            $entry->callee ?? $frame->function,
+            $entry === null ? $frame->self : $entry->self,
+            $entry->arguments ?? $frame->arguments,
+            $entry?->newTarget,
+            $frame->registers,
+            $frame->scope ?? $entry->scope ?? $frame->function->scope,
+            $thrown === null ? $frame->pc : $frame->handler,
+            $frame->handler,
+            exception: $thrown instanceof JsThrow ? $thrown->value : $thrown,
+        );
     }
 
     private function recordDeoptimization(Engine $engine, TranslatedFrame $frame): void

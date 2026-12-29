@@ -28,5 +28,6 @@ final class Frame
         public int $pc = 0,
         public int $handler = self::NO_HANDLER,
         public readonly bool $canOptimize = true,
+        public readonly mixed $exception = null,
     ) {}
 }

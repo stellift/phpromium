@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Phpromium\Js\Jit\Deoptimizer;
 
 use Phpromium\Js\Jit\Codegen\DoubleRegister;
+use Phpromium\Js\Jit\Codegen\HandleScope;
 use Phpromium\Js\Jit\Codegen\IsolateData;
 use Phpromium\Js\Jit\Codegen\Register;
 use Phpromium\Js\Jit\Codegen\TaggedValue;
@@ -56,6 +57,14 @@ final readonly class FrameDescription
     public function argument(int $index): mixed
     {
         return TaggedValue::decode($this->readFrame(StackSlot::argument($index)->offset));
+    }
+
+    /** @return list<mixed> */
+    public function arguments(): array
+    {
+        $count = $this->isEntryFrame() || $this->caller()->isEntryFrame() ? 0 : $this->readFrame(HandleScope::FRAME_ARGUMENT_COUNT) & 0xFFFF_FFFF;
+
+        return $count === 0 ? [] : array_map($this->argument(...), range(0, $count - 1));
     }
 
     public function valueOf(Input $input): mixed

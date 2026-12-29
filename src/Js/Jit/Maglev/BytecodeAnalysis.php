@@ -8,6 +8,7 @@ use Phpromium\Js\Bytecode\CodeObject;
 use Phpromium\Js\Bytecode\Feedback;
 use Phpromium\Js\Bytecode\Op;
 use Phpromium\Js\Bytecode\Operands;
+use Phpromium\Js\Frame;
 use UnitEnum;
 
 final class BytecodeAnalysis
@@ -30,7 +31,7 @@ final class BytecodeAnalysis
         Op::NEW_OBJECT, Op::NEW_ARRAY, Op::ARRAY_PUSH, Op::ARRAY_SPREAD, Op::APPEND_HOLE, Op::DEFINE_FIELD, Op::DEFINE_METHOD,
         Op::DEFINE_GETTER, Op::DEFINE_SETTER, Op::COPY_PROPERTIES, Op::NEW_REGEXP, Op::NEW_FUNCTION, Op::NEW_CLASS, Op::TEMPLATE_OBJECT,
         Op::CONCAT, Op::GET_ITERATOR, Op::GET_KEYS_ITERATOR, Op::ITERATOR_NEXT, Op::ITERATOR_CLOSE, Op::THROW, Op::THROW_CONST_ASSIGN,
-        Op::HAS_BINDING, Op::NEW_BIGINT, Op::TO_OBJECT, Op::NEW_LITERAL, Op::INSTANTIATE_TEMPLATE,
+        Op::LOAD_ARGUMENTS, Op::LOAD_REST, Op::SET_HANDLER, Op::LOAD_EXCEPTION, Op::HAS_BINDING, Op::NEW_BIGINT, Op::TO_OBJECT, Op::NEW_LITERAL, Op::INSTANTIATE_TEMPLATE,
     ];
     private const READS_SCOPE = [
         Op::LOAD_SCOPED => true, Op::STORE_SCOPED => true, Op::PUSH_SCOPE => true, Op::POP_SCOPE => true, Op::CLONE_SCOPE => true,
@@ -51,6 +52,8 @@ final class BytecodeAnalysis
     private array $written = [];
     /** @var array<int,list<int>> */
     private array $successors = [];
+    /** @var array<int,int> */
+    private array $handlers = [];
     public readonly int $scopeRegister;
 
     public function __construct(CodeObject $code, private readonly bool $tracksScope)
@@ -59,6 +62,7 @@ final class BytecodeAnalysis
         foreach ($code->instructions as $pc => $instruction) {
             $this->describe($pc, $instruction);
         }
+        $this->findHandlers($code->instructions);
         $this->loopEnds = self::findLoopEnds($code->instructions);
         $this->loopAssignments = $this->findLoops($code->instructions);
         $this->computeLiveness();
@@ -67,7 +71,7 @@ final class BytecodeAnalysis
     public static function isSupported(CodeObject $code): bool
     {
         $literal = $code->literal;
-        if ($literal->isGenerator || $literal->isAsync || $literal->isClassConstructor()) {
+        if ($literal->isGenerator || $literal->isAsync) {
             return false;
         }
         $code->ensureBytecode();
@@ -152,8 +156,40 @@ final class BytecodeAnalysis
         $written = Operands::written($instruction);
         $this->read[$pc] = array_fill_keys($read, true);
         $this->written[$pc] = ($written === null ? [] : [$written => true]) + (isset(self::WRITES_SCOPE[$operation]) ? [$this->scopeRegister => true] : []);
-        $target = isset(Operands::JUMP_TARGET[$operation]) ? [$instruction[Operands::JUMP_TARGET[$operation]]] : [];
+        $target = $operation !== Op::SET_HANDLER && isset(Operands::JUMP_TARGET[$operation]) ? [$instruction[Operands::JUMP_TARGET[$operation]]] : [];
         $this->successors[$pc] = isset(Operands::ENDS_FLOW[$operation]) ? $target : [$pc + 1, ...$target];
+    }
+
+    /** @param list<array> $instructions */
+    private function findHandlers(array $instructions): void
+    {
+        $pending = [0 => Frame::NO_HANDLER];
+        while ($pending !== []) {
+            $pc = array_key_last($pending);
+            $handler = array_pop($pending);
+            if (isset($this->handlers[$pc]) || !isset($instructions[$pc])) {
+                continue;
+            }
+            $this->handlers[$pc] = $handler;
+            if ($instructions[$pc][0] === Op::SET_HANDLER) {
+                $handler = $instructions[$pc][1];
+                $pending += $handler === Frame::NO_HANDLER ? [] : [$handler => $handler];
+            }
+            foreach ($this->successors[$pc] as $successor) {
+                $pending[$successor] ??= $handler;
+            }
+        }
+    }
+
+    public function handlerAt(int $pc): int
+    {
+        return $this->handlers[$pc] ?? Frame::NO_HANDLER;
+    }
+
+    /** @return array<int,true> */
+    public function liveInHandler(int $pc): array
+    {
+        return $this->liveIn[$this->handlerAt($pc)] ?? [];
     }
 
     private function computeLiveness(): void
@@ -162,7 +198,7 @@ final class BytecodeAnalysis
         do {
             $hasChanged = false;
             for ($pc = count($this->successors) - 1; $pc >= 0; $pc--) {
-                $live = array_diff_key($this->liveOut($pc), $this->written[$pc]) + $this->read[$pc];
+                $live = array_diff_key($this->liveOut($pc), $this->written[$pc]) + $this->read[$pc] + $this->liveInHandler($pc);
                 $hasChanged = $hasChanged || count($live) !== count($this->liveIn[$pc]);
                 $this->liveIn[$pc] = $live;
             }

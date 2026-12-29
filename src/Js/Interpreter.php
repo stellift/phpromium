@@ -153,7 +153,7 @@ final class Interpreter
         $arguments = $frame->arguments;
         $newTarget = $frame->newTarget;
         $budget = Engine::LOOP_BUDGET;
-        $exception = null;
+        $exception = $frame->exception;
 
         $depth = ++$engine->depth;
         if ($depth > Engine::MAX_DEPTH || --$engine->callBudget < 0) {

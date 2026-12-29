@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Phpromium\Js\Jit\Deoptimizer;
 
+use Phpromium\Js\Frame;
 use Phpromium\Js\Jit\Codegen\DeoptimizeKind;
 use Phpromium\Js\Jit\Codegen\IsolateData;
 use Phpromium\Js\Jit\Codegen\JSDispatchTable;
@@ -46,8 +47,36 @@ final class Deoptimizer
         return $this->deoptInfos[$this->data->read(IsolateData::DEOPT_PC)];
     }
 
+    /** @return list<TranslatedFrame> frames that remain after an exception, starting with the one that handles it */
+    public function computeHandlingFrames(): array
+    {
+        [$infos, $descriptions] = $this->callerFrames();
+        foreach ($infos as $index => $info) {
+            if ($info->frame->handler !== Frame::NO_HANDLER) {
+                return array_merge(...array_map($this->translate(...), array_slice($infos, $index), array_slice($descriptions, $index)));
+            }
+        }
+
+        return [];
+    }
+
     /** @return non-empty-list<TranslatedFrame> */
     public function computeOutputFrames(ScriptFunction $outermost): array
+    {
+        $input = FrameDescription::innermost($this->data);
+        [$callerInfos, $callerFrames] = $this->callerFrames();
+        $frames = $this->kind() === DeoptimizeKind::Eager
+            ? $this->translate($this->eagerDeoptInfo(), $input)
+            : [$this->translateInterpreterEntry($callerInfos[0]->target ?? $outermost, $input)];
+        foreach ($callerInfos as $index => $info) {
+            array_push($frames, ...$this->translate($info, $callerFrames[$index]));
+        }
+
+        return $frames;
+    }
+
+    /** @return array{list<DeoptInfo>,list<FrameDescription>} native frames that wait for a call */
+    private function callerFrames(): array
     {
         $isEager = $this->kind() === DeoptimizeKind::Eager;
         $input = FrameDescription::innermost($this->data);
@@ -64,14 +93,8 @@ final class Deoptimizer
             $returnAddress = $frame->callerPc();
             $frame = $frame->caller();
         }
-        $frames = $isEager
-            ? $this->translate($this->eagerDeoptInfo(), $input)
-            : [$this->translateInterpreterEntry($callerInfos[0]->target ?? $outermost, $input)];
-        foreach ($callerInfos as $index => $info) {
-            array_push($frames, ...$this->translate($info, $callerFrames[$index]));
-        }
 
-        return $frames;
+        return [$callerInfos, $callerFrames];
     }
 
     /** @return non-empty-list<TranslatedFrame> */
@@ -96,7 +119,7 @@ final class Deoptimizer
         $scope = $live[$frame->scopeRegister] ?? $function->scope;
         unset($live[$frame->scopeRegister]);
 
-        return new TranslatedFrame($function, $frame->pc, $live + $this->initialRegisters($function), $frame->resultRegister, $description->argument(StackSlot::RECEIVER_INDEX), $scope);
+        return new TranslatedFrame($function, $frame->pc, $live + $this->initialRegisters($function), $frame->resultRegister, $description->argument(StackSlot::RECEIVER_INDEX), $scope, $frame->handler, $description->arguments());
     }
 
     private function translateInterpreterEntry(ScriptFunction $function, FrameDescription $frame): TranslatedFrame

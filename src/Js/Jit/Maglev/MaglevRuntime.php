@@ -23,7 +23,6 @@ use Phpromium\Js\Runtime\RuntimeFunctions;
 use Phpromium\Js\Runtime\Scope;
 use Phpromium\Js\Runtime\ScriptFunction;
 
-/** Methods that native code calls when it has no faster way to execute an instruction. */
 final class MaglevRuntime
 {
     private readonly RuntimeFunctions $runtime;
@@ -302,6 +301,11 @@ final class MaglevRuntime
     public function newArray(mixed ...$items): JsArray
     {
         return $this->engine->newArray($items);
+    }
+
+    public function argumentsObject(mixed ...$arguments): JsArray
+    {
+        return $this->runtime->argumentsObject($arguments);
     }
 
     public function instantiateTemplate(CodeObject $code, int $index): JsObject

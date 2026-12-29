@@ -42,7 +42,9 @@ final class MaglevCodeGenerator
         if ($this->graph->stackSlots > 0) {
             $this->masm->subq(Register::RSP, $this->graph->stackSlots * IsolateData::WORD);
         }
+        $this->masm->frameSize = $this->graph->stackSlots * IsolateData::WORD;
         if ($this->graph->usesHandles) {
+            $this->masm->movq(new Operand(Register::RBP, HandleScope::FRAME_ARGUMENT_COUNT), Register::RAX);
             foreach ([HandleScope::FRAME_TOP => IsolateData::HANDLE_TOP, HandleScope::FRAME_PRESSURE => IsolateData::HANDLE_PRESSURE] as $slot => $field) {
                 $this->masm->movq(Register::SCRATCH, IsolateData::field($field));
                 $this->masm->movq(new Operand(Register::RBP, $slot), Register::SCRATCH);

@@ -9,6 +9,7 @@ use Phpromium\Js\Bytecode\Op;
 use Phpromium\Js\Jit\Codegen\Builtin;
 use Phpromium\Js\Jit\Codegen\TaggedValue;
 use Phpromium\Js\Jit\Deoptimizer\LazyDeoptInfo;
+use Phpromium\Js\Jit\Maglev\Ir\Abort;
 use Phpromium\Js\Jit\Maglev\Ir\BranchIfRootConstant;
 use Phpromium\Js\Jit\Maglev\Ir\Call;
 use Phpromium\Js\Jit\Maglev\Ir\CallBuiltin;
@@ -16,12 +17,12 @@ use Phpromium\Js\Jit\Maglev\Ir\CallNode;
 use Phpromium\Js\Jit\Maglev\Ir\CallRuntime;
 use Phpromium\Js\Jit\Maglev\Ir\Constant;
 use Phpromium\Js\Jit\Maglev\Ir\ConvertReceiver;
+use Phpromium\Js\Jit\Maglev\Ir\CreateArguments;
 use Phpromium\Js\Jit\Maglev\Ir\LoadContextSlot;
 use Phpromium\Js\Jit\Maglev\Ir\LoadTaggedField;
 use Phpromium\Js\Jit\Maglev\Ir\LogicalNot;
 use Phpromium\Js\Jit\Maglev\Ir\RootConstant;
 use Phpromium\Js\Jit\Maglev\Ir\TaggedEqual;
-use Phpromium\Js\Jit\Maglev\Ir\ThrowNode;
 use Phpromium\Js\Jit\Maglev\Ir\ValueNode;
 use Phpromium\Js\Jit\Zend\ZendHeap;
 use Phpromium\Js\Runtime\Scope;
@@ -57,6 +58,10 @@ trait BuildsHeapOperations
             Op::LOAD_SCOPED => $this->set($a, $this->add(new LoadContextSlot($c, $this->scopeAt($b)))),
             Op::STORE_SCOPED => $this->builtin(Builtin::StoreScopeSlot, 'storeScopeSlot', NodeType::UNKNOWN, $this->scopeAt($a), $this->constant($b), $this->get($c)),
             Op::LOAD_THIS => $this->set($a, $this->receiver()),
+            Op::LOAD_ARGUMENTS => $this->visitArguments($a, 'argumentsObject', 0),
+            Op::LOAD_REST => $this->visitArguments($a, 'newArray', $b),
+            Op::SET_HANDLER => null,
+            Op::LOAD_EXCEPTION => throw new MaglevBailout('entry inside an exception handler'),
             Op::LOAD_HOME_OBJECT => $this->set($a, $this->loadSlot($this->function, ScriptFunction::class, 'homeObject')),
             Op::LOAD_CALLEE => $this->set($a, $this->function),
             Op::PUSH_SCOPE => $this->setScope($this->runtimeOf(NodeType::OBJECT, 'pushScope', $this->scopeAt(0), $this->constant($a))),
@@ -100,7 +105,7 @@ trait BuildsHeapOperations
             Op::GET_KEYS_ITERATOR => $this->set($a, $this->runtimeOf(NodeType::OBJECT, 'getKeysIterator', $this->get($b))),
             Op::ITERATOR_NEXT => $this->visitIteratorNext($a, $this->get($b), $c),
             Op::ITERATOR_CLOSE => $this->runtime('iteratorClose', $this->get($a)),
-            Op::THROW => $this->finishBlock(new ThrowNode(new LazyDeoptInfo($this->deoptFrame($this->pc + 1, [])), $this->tagged($this->get($a)))),
+            Op::THROW => $this->visitThrow($this->get($a)),
             Op::THROW_CONST_ASSIGN => $this->runtime('throwConstAssign'),
             Op::HAS_BINDING => $this->set($a, $this->runtimeOf(NodeType::BOOLEAN, 'hasBinding', $this->get($b), $this->constant($c))),
             Op::NEW_BIGINT => $this->set($a, $this->runtimeOf(NodeType::OBJECT, 'newBigInt', $this->constant($b))),
@@ -179,6 +184,20 @@ trait BuildsHeapOperations
         $this->pendingEdges[$exit][] = Edge::branch($this->block, $finished, true);
         $this->pendingEdges[$this->pc + 1][] = Edge::branch($this->block, $this->state, false);
         $this->finishBlock(new BranchIfRootConstant(TaggedValue::HOLE, $value));
+    }
+
+    private function visitThrow(ValueNode $value): void
+    {
+        $this->runtime('throwValue', $value);
+        $this->finishBlock(new Abort());
+    }
+
+    private function visitArguments(int $target, string $method, int $start): void
+    {
+        if ($this->info->osrOffset !== null) {
+            throw new MaglevBailout('arguments read after entering a loop');
+        }
+        $this->set($target, $this->addCall(null, static fn(LazyDeoptInfo $info) => new CreateArguments($method, $start, $info)));
     }
 
     private function receiver(): ValueNode
@@ -269,6 +288,7 @@ trait BuildsHeapOperations
         if ($written !== null) {
             unset($live[$written]);
         }
+        $live += $this->analysis->liveInHandler($this->pc);
 
         return new LazyDeoptInfo($this->deoptFrame($this->pc + 1, array_intersect_key($this->state->registers, $live), $target));
     }
