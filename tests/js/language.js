@@ -211,6 +211,44 @@ async function setup() {
     "gen closed",
     "2",
   ]);
+  await transcript('calls and registers', async p => {
+    function inner(x) { if (x > 2) throw new Error('deep ' + x); return x * 2; }
+    function middle(x) { let kept = 'kept'; try { kept = inner(x); } finally { kept += '!'; log.push(kept); } return kept; }
+    const log = [];
+    function outer(x) { let value = 'before'; try { value = middle(x); } catch (error) { return [value, error.message, x]; } return value; }
+    p(outer(1), outer(3), outer(2), log);
+    function depth(n) { return depth(n + 1); }
+    let caught = 0;
+    for (let i = 0; i < 2; i++) { try { depth(0); } catch (error) { caught += error instanceof RangeError ? 1 : 0; } }
+    p(caught, inner(1));
+    function defaults(a, b = a + 1, ...rest) { a = 'changed'; return [a, b, rest, arguments.length]; }
+    p(defaults(1), defaults(1, undefined, 3, 4), defaults(1, null));
+    function swap(a, b) { const t = a; a = b; b = t; return [a, b, t]; }
+    p(swap(1, 2), swap('x'));
+    function choose(kind) { let result; switch (kind) { case 'a': result = 'first'; break; case 'b': result = 'second'; case 'c': result = (result || '') + 'third'; break; default: result = kind; } return result; }
+    p(choose('a'), choose('b'), choose('c'), choose('d'));
+    function loopedCopies(n) { let previous = 0, current = 1; for (let i = 0; i < n; i++) { const next = previous + current; previous = current; current = next; } return [previous, current]; }
+    p(loopedCopies(10));
+    function names() { return new Error('m').stack.split('\n').slice(1, 3).map(line => line.trim().split(' ')[1]); }
+    function callsNames() { const result = names(); return result; }
+    p(callsNames());
+    function* steps() { let a = 1; const b = a; a = yield b; const c = a; a = yield c + b; return [a, b, c]; }
+    const it = steps(); p(it.next(), it.next(5), it.next('z'));
+    function postfix(x) { const old = x++; const next = ++x; return [old, x, next, x--, x]; }
+    p(postfix(1), postfix(9007199254740990));
+    try { (() => { p(early); const early = 1; })(); } catch (error) { p(error.name); }
+  }, [
+    "2! [\"before\",\"deep 3\",3] 4! [\"2!\",\"kept!\",\"4!\"]",
+    "2 2",
+    "[\"changed\",2,[],1] [\"changed\",2,[3,4],4] [\"changed\",null,[],2]",
+    "[2,1,1] [null,\"x\",\"x\"]",
+    "first secondthird third d",
+    "[55,89]",
+    "[\"names\",\"callsNames\"]",
+    "{\"value\":1,\"done\":false} {\"value\":6,\"done\":false} {\"value\":[\"z\",1,5],\"done\":true}",
+    "[1,3,3,3,2] [9007199254740990,9007199254740992,9007199254740992,9007199254740992,9007199254740991]",
+    "ReferenceError",
+  ]);
   await transcript('deferred parsing', async p => {
     let source = 'var total = 0;';
     for (let index = 0; index < 400; index++) source += `function f${index}(a, { b = ${index} } = {}) { const inner = () => { total += a + b; return x => x + total; }; return inner()(1); }\n`;
