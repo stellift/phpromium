@@ -113,13 +113,16 @@ final class Font
     /** @return list<WebFace> */
     private static function facesOf(string $family, FontRequest $request): array
     {
-        $faces = WebFontRegistry::select($family, $request->weight, $request->isItalic, $request->stretch);
+        $faces = WebFontRegistry::select($family, $request);
         if ($faces === []) {
             $installed = InstalledFonts::find($family, $request->weight, $request->isItalic);
 
             return $installed === null ? [] : [$installed];
         }
-        usort($faces, static fn(WebFace $first, WebFace $second) => $second->file->hasGlyph(self::SPACE) <=> $first->file->hasGlyph(self::SPACE));
+        if (count($faces) > 1) {
+            $order = array_map(static fn(WebFace $face) => [!$face->file->hasGlyph(self::SPACE), $request->distanceTo($face->file)], $faces);
+            array_multisort($order, array_keys($faces), $faces);
+        }
 
         return $faces;
     }

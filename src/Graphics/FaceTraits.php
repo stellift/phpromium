@@ -35,6 +35,16 @@ final class FaceTraits
         return new self($weight, $weight, $isItalic, self::NORMAL_STRETCH, self::NORMAL_STRETCH);
     }
 
+    public function hasWeightRange(): bool
+    {
+        return $this->minimumWeight < $this->maximumWeight;
+    }
+
+    public function hasStretchRange(): bool
+    {
+        return $this->minimumStretch < $this->maximumStretch;
+    }
+
     public function distance(int $weight, bool $isItalic, float $stretch = self::NORMAL_STRETCH): int
     {
         $distance = max(0, $this->minimumWeight - $weight, $weight - $this->maximumWeight);

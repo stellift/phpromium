@@ -20,6 +20,7 @@ final class FontRequest
     ];
     private const NORMAL_STRETCH = 100.0;
 
+    /** @param array<string,float> $settings axis values by tag */
     private function __construct(
         public readonly string $families,
         public readonly int $weight,
@@ -28,7 +29,7 @@ final class FontRequest
         public readonly float $size,
         public readonly bool $isOpticallySized,
         public readonly bool $isKerned,
-        private readonly string $settings,
+        public readonly array $settings,
     ) {}
 
     /** @param array<string,mixed> $style */
@@ -44,8 +45,16 @@ final class FontRequest
             (float) ($style['font-size'] ?? 0),
             ($style['font-optical-sizing'] ?? 'auto') !== 'none',
             ($style['font-kerning'] ?? 'auto') !== 'none',
-            $style['font-variation-settings'] ?? 'normal',
+            self::parseSettings($style['font-variation-settings'] ?? 'normal'),
         );
+    }
+
+    /** @return array<string,float> */
+    private static function parseSettings(string $value): array
+    {
+        preg_match_all(self::SETTING, $value, $matches);
+
+        return array_combine($matches[2], array_map(floatval(...), $matches[3]));
     }
 
     public static function parseStretch(string $value): float
@@ -65,12 +74,19 @@ final class FontRequest
         if ($this->isOpticallySized && $this->size > 0) {
             $values['opsz'] = $this->size;
         }
-        preg_match_all(self::SETTING, $this->settings, $matches, PREG_SET_ORDER);
-        foreach ($matches as $match) {
-            $values[$match[2]] = (float) $match[3];
+
+        return [...$values, ...$this->settings];
+    }
+
+    public function distanceTo(OpenTypeFile $file): float
+    {
+        $wanted = [...['wght' => (float) $this->weight, 'wdth' => $this->stretch, 'opsz' => $this->size], ...$this->settings];
+        $distance = 0.0;
+        foreach (array_intersect_key($file->designPosition(), $wanted) as $tag => $value) {
+            $distance += abs($value - $wanted[$tag]);
         }
 
-        return $values;
+        return $distance;
     }
 
     public function isBolderThan(FaceTraits $traits): bool

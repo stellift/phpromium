@@ -7,6 +7,7 @@ namespace Phpromium\Browser;
 use Phpromium\Css\FontFace;
 use Phpromium\Css\UnicodeRanges;
 use Phpromium\Dom\Node;
+use Phpromium\Graphics\FaceMatcher;
 use Phpromium\Graphics\FaceTraits;
 use Phpromium\Graphics\Font;
 use Phpromium\Graphics\FontRequest;
@@ -120,11 +121,11 @@ final class WebFontLoader
         $usages = $codepoints = [];
         self::collectUsage($document, $usages, $codepoints);
         $needed = [];
-        foreach ($usages as [$families, $weight, $slant, $stretch]) {
-            foreach (explode(',', $families) as $family) {
+        foreach ($usages as $request) {
+            foreach (explode(',', $request->families) as $family) {
                 $candidates = $byFamily[WebFontRegistry::normalize($family)] ?? [];
                 if ($candidates !== []) {
-                    $needed += self::closestFaces($candidates, Font::numericWeight($weight), $slant !== 'normal', FontRequest::parseStretch($stretch));
+                    $needed += self::closestFaces($candidates, $request);
                     break;
                 }
             }
@@ -137,11 +138,11 @@ final class WebFontLoader
      * @param list<FontFace> $faces
      * @return array<int,FontFace>
      */
-    private static function closestFaces(array $faces, int $weight, bool $isItalic, float $stretch): array
+    private static function closestFaces(array $faces, FontRequest $request): array
     {
-        $distances = array_map(static fn(FontFace $face) => FaceTraits::fromDescriptors($face->weight, $face->style, $face->stretch)->distance($weight, $isItalic, $stretch), $faces);
+        $traits = array_map(static fn(FontFace $face) => FaceTraits::fromDescriptors($face->weight, $face->style, $face->stretch), $faces);
         $closest = [];
-        foreach (array_keys($distances, min($distances), true) as $index) {
+        foreach (FaceMatcher::closest($traits, $request) as $index) {
             $closest[spl_object_id($faces[$index])] = $faces[$index];
         }
 
@@ -149,7 +150,7 @@ final class WebFontLoader
     }
 
     /**
-     * @param array<string,array{string,string,string,string}> $usages
+     * @param array<string,FontRequest> $usages
      * @param array<int,true> $codepoints
      */
     private static function collectUsage(Node $document, array &$usages, array &$codepoints): void
@@ -161,8 +162,8 @@ final class WebFontLoader
                 if ($families === '') {
                     continue;
                 }
-                $usage = [$families, $styled->style['font-weight'], $styled->style['font-style'], $styled->style['font-stretch'] ?? 'normal'];
-                $usages[implode('|', $usage)] = $usage;
+                $key = "$families|{$styled->style['font-weight']}|{$styled->style['font-style']}|" . ($styled->style['font-stretch'] ?? '') . '|' . ($styled->style['font-variation-settings'] ?? '');
+                $usages[$key] ??= FontRequest::fromStyle($styled->style);
                 $texts[] = $styled === $node && $node->tag === Node::TEXT ? $node->text : ($styled === $node ? '' : $styled->textContent());
             }
         }

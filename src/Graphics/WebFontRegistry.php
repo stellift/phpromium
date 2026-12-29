@@ -34,15 +34,15 @@ final class WebFontRegistry
     }
 
     /** @return list<WebFace> */
-    public static function select(string $family, int $weight, bool $isItalic, float $stretch): array
+    public static function select(string $family, FontRequest $request): array
     {
         $faces = self::$families[self::normalize($family)] ?? [];
         if ($faces === []) {
             return [];
         }
-        $best = min(array_map(static fn(WebFace $face) => $face->traits->distance($weight, $isItalic, $stretch), $faces));
+        $closest = FaceMatcher::closest(array_map(static fn(WebFace $face) => $face->traits, $faces), $request);
 
-        return array_values(array_filter($faces, static fn(WebFace $face) => $face->traits->distance($weight, $isItalic, $stretch) === $best));
+        return array_map(static fn(int $index) => $faces[$index], $closest);
     }
 
     public static function normalize(string $family): string

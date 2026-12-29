@@ -10,6 +10,7 @@ use Phpromium\Graphics\Shaping\Kerning;
 use Phpromium\Graphics\Shaping\LegacyKerning;
 use Phpromium\Graphics\Shaping\PairPositioning;
 use Phpromium\Graphics\Variation\AdvanceVariations;
+use Phpromium\Graphics\Variation\DesignPosition;
 use Phpromium\Graphics\Variation\GlyphVariations;
 use Phpromium\Graphics\Variation\ItemVariationStore;
 use Phpromium\Graphics\Variation\VariationAxes;
@@ -22,7 +23,7 @@ final class OpenTypeFile
     private const USES_TYPOGRAPHIC_METRICS = 0x80;
     private const DEFAULT_X_HEIGHT = 0.52;
     private const REQUIRED_TABLES = ['head', 'hhea', 'hmtx', 'cmap', 'maxp'];
-    private const OPTIONAL_TABLES = ['GPOS' => true, 'GDEF' => true, 'kern' => true, 'gvar' => true, 'HVAR' => true, 'GSUB' => true, 'COLR' => true, 'CPAL' => true];
+    private const OPTIONAL_TABLES = ['GPOS' => true, 'GDEF' => true, 'kern' => true, 'gvar' => true, 'HVAR' => true, 'GSUB' => true, 'STAT' => true, 'COLR' => true, 'CPAL' => true];
     private const VARIATION_STORE_VERSION = 0x00010003;
 
     public readonly int $unitsPerEm;
@@ -98,6 +99,12 @@ final class OpenTypeFile
             glyphCount: (new BinaryReader($tables['maxp']))->uint16At(4),
             hasLongOffsets: $hasLongOffsets,
         );
+    }
+
+    /** @return array<string,float> axis values that a static file was made for */
+    public function designPosition(): array
+    {
+        return $this->axes !== null || !isset($this->tables['STAT']) ? [] : DesignPosition::parse($this->tables['STAT']);
     }
 
     public function hasAxis(string $tag): bool
