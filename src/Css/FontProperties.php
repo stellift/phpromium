@@ -43,7 +43,7 @@ final class FontProperties
 
         return match (true) {
             self::isKeyword($size) => 'relative',
-            isset(self::RELATIVE_SIZES[$size]) || preg_match('/(?:em|ex|ch|%)(?![\w-])/', $size) === 1 => $parentBasis,
+            isset(self::RELATIVE_SIZES[$size]) || preg_match('/^[\d.+-]+(?:em|ex|ch|%)$/', $size) === 1 => $parentBasis,
             default => 'absolute',
         };
     }
