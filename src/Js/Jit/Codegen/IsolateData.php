@@ -65,7 +65,8 @@ final class IsolateData
     public const RANDOM_STATE_0 = 672;
     public const RANDOM_STATE_1 = 680;
     public const CONSTRUCT_METHOD = 688;
-    public const BUILTINS = 696;
+    public const ARRAY_PROTOTYPE = 696;
+    public const BUILTINS = 704;
     public const MAX_BUILTINS = 80;
     public const DISPATCH_TABLE = self::BUILTINS + self::MAX_BUILTINS * self::WORD;
     public const DISPATCH_TABLE_SIZE = 8192;

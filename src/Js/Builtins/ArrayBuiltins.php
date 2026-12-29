@@ -15,6 +15,7 @@ use Phpromium\Js\Runtime\JsNull;
 use Phpromium\Js\Runtime\JsObject;
 use Phpromium\Js\Runtime\JsSymbol;
 use Phpromium\Js\Runtime\JsTypedArray;
+use Phpromium\Js\Runtime\NativeFunction;
 use Phpromium\Js\Runtime\ProxyObject;
 use Phpromium\Js\Runtime\Strings;
 
@@ -112,6 +113,10 @@ final class ArrayBuiltins extends BuiltinSet
         $items = $isIterable ? $this->engine->iteration->toList($source) : $this->items($source);
         if (($arguments[1] ?? null) !== null) {
             $callback = $this->requireFunction($arguments[1]);
+            $mapItems = $this->engine->realm->mapItems;
+            if ($mapItems !== null && count($arguments) === 2 && NativeFunction::isWorthReplacing($callback, count($items))) {
+                return $this->fill($self, $mapItems->call($this->arrayOf($items), [$callback])->items);
+            }
             foreach ($items as $index => $item) {
                 $items[$index] = $callback->call($arguments[2] ?? null, [$item, $index]);
             }
@@ -305,7 +310,10 @@ final class ArrayBuiltins extends BuiltinSet
         $defined = array_values(array_filter($present, static fn(mixed $item) => $item !== null));
         if ($comparator !== null) {
             $compare = $this->requireFunction($comparator);
-            usort($defined, fn(mixed $left, mixed $right) => $this->number($compare->call(null, [$left, $right])) <=> 0);
+            usort($defined, function (mixed $left, mixed $right) use ($compare): int {
+                $order = $this->number($compare->call(null, [$left, $right]));
+                return $order > 0 ? 1 : ($order < 0 ? -1 : 0);
+            });
         } else {
             $keys = array_map($this->string(...), $defined);
             asort($keys, SORT_STRING);

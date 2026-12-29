@@ -27,6 +27,7 @@ final class ZendHeap
         [JsArray::class, 'items'], [JsArray::class, 'frozen'], [ScriptFunction::class, 'code'], [ScriptFunction::class, 'scope'], [ScriptFunction::class, 'homeObject'],
         [Scope::class, 'parent'], [Scope::class, 'slots'], [CodeObject::class, 'nativeEntry'],
         [CodeObject::class, 'nativeConstruct'], [JsObject::class, 'extensible'], [ScriptFunction::class, 'fieldInitializers'], [NativeFunction::class, 'fastEntry'],
+        [NativeFunction::class, 'replacement'],
         [Accessor::class, 'getter'], [ListIteratorRecord::class, 'index'], [ListIteratorRecord::class, 'values'], [ArrayIteratorRecord::class, 'index'], [ArrayIteratorRecord::class, 'array'],
     ];
     private const DECLARATIONS = <<<'C'

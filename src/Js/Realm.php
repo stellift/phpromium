@@ -28,6 +28,7 @@ use Phpromium\Js\Builtins\TextBuiltins;
 use Phpromium\Js\Builtins\TypedArrayBuiltins;
 use Phpromium\Js\Builtins\WeakBuiltins;
 use Phpromium\Js\Runtime\JsObject;
+use Phpromium\Js\Runtime\ScriptFunction;
 use Phpromium\Js\Syntax\FunctionLiteral;
 
 final class Realm
@@ -66,6 +67,7 @@ final class Realm
     /** @var array<string,JsObject> */
     public readonly array $errorPrototypes;
     public readonly JsObject $global;
+    public ?ScriptFunction $mapItems = null;
 
     public function __construct()
     {

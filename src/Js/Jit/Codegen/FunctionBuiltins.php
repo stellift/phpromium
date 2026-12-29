@@ -7,6 +7,7 @@ namespace Phpromium\Js\Jit\Codegen;
 use Closure;
 use Phpromium\Js\Jit\Zend\ZendLayout;
 use Phpromium\Js\Runtime\JsObject;
+use Phpromium\Js\Runtime\NativeFunction;
 
 final class FunctionBuiltins
 {
@@ -36,6 +37,8 @@ final class FunctionBuiltins
         $this->define('Math.imul', $this->generateImul(...));
         $this->define('Array.prototype.push', $this->generatePush(...));
         $this->define('Object.prototype.hasOwnProperty', $this->generateHasOwnProperty(...));
+        $this->define('callReplacement', fn() => $this->generateCallReplacement(1));
+        $this->define('callReplacementWithInitial', fn() => $this->generateCallReplacement(2));
         $this->define('Function.prototype.call', $this->generateCall(...));
     }
 
@@ -257,6 +260,42 @@ final class FunctionBuiltins
         $masm->ret();
         $masm->bind($fail);
         $masm->movl(Register::RAX, 1);
+        $masm->jmp($masm->callSlow);
+    }
+
+    private function generateCallReplacement(int $maxCount): void
+    {
+        $masm = $this->masm;
+        $fail = new Label();
+        $masm->testl(Register::RAX, Register::RAX);
+        $masm->j(Condition::Equal, $masm->callSlow);
+        $masm->cmpl(Register::RAX, $maxCount);
+        $masm->j(Condition::Above, $masm->callSlow);
+        $masm->movl(Register::R12, Register::RAX);
+        $masm->movq(Register::R14, new Operand(Register::RSP, self::SELF));
+        $masm->jumpIfNotTag(Register::R14, TaggedValue::OBJECT_TAG_SHORT, $masm->callSlow);
+        $masm->untag(Register::R14, Register::R14);
+        $masm->movq(Register::RSI, new Operand(Register::RSP, self::FIRST_ARGUMENT));
+        $masm->jumpIfNotTag(Register::RSI, TaggedValue::OBJECT_TAG_SHORT, $masm->callSlow);
+        $masm->untag(Register::RSI, Register::RSI);
+        $masm->movq(Register::R10, new Operand(Register::RSI, ZendLayout::OBJECT_CLASS));
+        $masm->cmpq(Register::R10, IsolateData::field(IsolateData::SCRIPT_FUNCTION_CLASS));
+        $masm->j(Condition::NotEqual, $masm->callSlow);
+        $masm->loadClassKind(Register::R15, Register::R14);
+        $masm->jumpUnlessKind(Register::R15, ClassTable::IS_ARRAY, $fail);
+        $masm->movq(Register::R10, $masm->slot(Register::R14, JsObject::class, 'prototype'));
+        $masm->cmpq(Register::R10, IsolateData::field(IsolateData::ARRAY_PROTOTYPE));
+        $masm->j(Condition::NotEqual, $fail);
+        $masm->movq(Register::RDI, new Operand(Register::RSP, IsolateData::WORD));
+        $masm->untag(Register::RDI, Register::RDI);
+        $masm->movq(Register::RCX, $masm->slot(Register::RDI, NativeFunction::class, 'replacement'));
+        $masm->movq(Register::R10, TaggedValue::OBJECT_TAG);
+        $masm->orq(Register::RCX, Register::R10);
+        $masm->movq(new Operand(Register::RSP, IsolateData::WORD), Register::RCX);
+        $masm->movl(Register::RAX, Register::R12);
+        $masm->jmp($masm->callFunction);
+        $masm->bind($fail);
+        $masm->movl(Register::RAX, Register::R12);
         $masm->jmp($masm->callSlow);
     }
 

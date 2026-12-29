@@ -6,6 +6,7 @@ namespace Phpromium\Js\Jit\Maglev;
 
 use FFI;
 use FFI\CData;
+use Phpromium\Js\Builtins\SelfHostedArrayFunctions;
 use Phpromium\Js\Engine;
 use Phpromium\Js\Jit\Codegen\Builtins;
 use Phpromium\Js\Jit\Codegen\ClassTable;
@@ -15,7 +16,6 @@ use Phpromium\Js\Jit\Codegen\IsolateData;
 use Phpromium\Js\Jit\Codegen\JSDispatchTable;
 use Phpromium\Js\Jit\Codegen\NativeMemory;
 use Phpromium\Js\Jit\Zend\ZendHeap;
-use Phpromium\Js\Realm;
 use Phpromium\Js\Runtime\ArrayIteratorRecord;
 use Phpromium\Js\Runtime\Hole;
 use Phpromium\Js\Runtime\JsBigInt;
@@ -133,18 +133,31 @@ final class Isolate
         return $memory->addressOf($block);
     }
 
-    private function attachFunctions(Realm $realm): void
+    private function attachFunctions(Engine $engine): void
     {
+        $realm = $engine->realm;
         $holders = [
             'String' => $realm->global->get('String'), 'String.prototype' => $realm->stringPrototype, 'Math' => $realm->global->get('Math'),
             'Array.prototype' => $realm->arrayPrototype, 'Object.prototype' => $realm->objectPrototype, 'Function.prototype' => $realm->functionPrototype,
         ];
         foreach ($this->functions as $path => $address) {
             $separator = strrpos($path, '.');
+            if ($separator === false) {
+                continue;
+            }
             $name = substr($path, $separator + 1);
             $function = $holders[substr($path, 0, $separator)]?->properties[$name] ?? null;
             if ($function instanceof NativeFunction && $function->displayName() === $name) {
                 $function->fastEntry = $address;
+            }
+        }
+        $library = SelfHostedArrayFunctions::load($engine);
+        $realm->mapItems = $library['mapItems'];
+        foreach ($library as $name => $replacement) {
+            $function = $realm->arrayPrototype->properties[$name] ?? null;
+            if ($function instanceof NativeFunction && $function->displayName() === $name) {
+                $function->replacement = $replacement;
+                $function->fastEntry = $this->functions[$replacement->code->literal->parameterCount > 1 ? 'callReplacementWithInitial' : 'callReplacement'];
             }
         }
     }
@@ -157,7 +170,8 @@ final class Isolate
         $this->data->write(IsolateData::OBJECT_BOILERPLATE, ZendHeap::shared()->addressOf($this->boilerplate));
         $this->data->write(IsolateData::OBJECT_PROTOTYPE, ZendHeap::shared()->addressOf($engine->realm->objectPrototype));
         $this->classes->learn($this->boilerplate);
-        $this->attachFunctions($engine->realm);
+        $this->data->write(IsolateData::ARRAY_PROTOTYPE, ZendHeap::shared()->addressOf($engine->realm->arrayPrototype));
+        $this->attachFunctions($engine);
         $this->data->write(IsolateData::RUNTIME_OBJECT, ZendHeap::shared()->addressOf($runtime));
         $this->data->write(IsolateData::STRING_PROTOTYPE, ZendHeap::shared()->addressOf($stringPrototype));
         for ($object = $stringPrototype; $object !== null; $object = $object->prototype) {
