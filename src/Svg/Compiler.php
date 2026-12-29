@@ -27,17 +27,16 @@ final class Compiler
     private int $remainingElements = self::MAX_ELEMENTS;
     private readonly References $references;
     private readonly PaintResolver $paints;
-    private readonly TextStyleResolver $textStyles;
+    private ?TextStyleResolver $textStyles = null;
     private readonly float $viewWidth;
     private readonly float $viewHeight;
 
-    private function __construct(Node $svg, private readonly float $width, private readonly float $height)
+    private function __construct(private readonly Node $svg, private readonly float $width, private readonly float $height)
     {
         $viewBox = ViewBox::of($svg);
         $this->viewWidth = $viewBox->width ?? $width;
         $this->viewHeight = $viewBox->height ?? $height;
         $this->references = new References($svg);
-        $this->textStyles = new TextStyleResolver($svg);
         $this->paints = new PaintResolver($this->references, $this->viewWidth, $this->viewHeight);
     }
 
@@ -158,6 +157,7 @@ final class Compiler
     /** @param array<string,string> $style */
     private function textBlock(Node $text, array $style): TextBlock
     {
+        $this->textStyles ??= new TextStyleResolver($this->svg);
         $collector = new CharacterCollector($this->textStyles, $this->references, $this->viewWidth, $this->viewHeight);
         $collector->collect($text, $this->textStyles->ofText($text, $style));
 
