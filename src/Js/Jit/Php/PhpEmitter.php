@@ -57,6 +57,7 @@ final class PhpEmitter
         Op::NEW_OBJECT => '{a} = $engine->newObject();',
         Op::NEW_ARRAY => '{a} = $engine->newArray(@b);',
         Op::ARRAY_PUSH => '{a}->items[] = {b};',
+        Op::INSTANTIATE_TEMPLATE => '{a} = $code->literals[#b]->instantiate($engine);',
         Op::APPEND_HOLE => '{a}->appendHoles(1);',
         Op::ARRAY_SPREAD => '$runtime->spreadInto({a}, {b});',
         Op::DEFINE_FIELD => '$runtime->defineField({a}, {b}, {c});',

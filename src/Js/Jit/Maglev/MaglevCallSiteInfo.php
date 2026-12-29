@@ -25,6 +25,9 @@ final class MaglevCallSiteInfo
 
     public function bytecodeSize(): int
     {
-        return count($this->target()->code->instructions);
+        $code = $this->target()->code;
+        $code->ensureBytecode();
+
+        return count($code->instructions);
     }
 }

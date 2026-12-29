@@ -22,6 +22,7 @@ final class MaglevInliner
 
     public static function canInlineCall(ScriptFunction $target, int $inliningDepth): bool
     {
+        $target->code->ensureBytecode();
         $size = count($target->code->instructions);
         $isSmall = $size <= self::MAX_INLINED_SIZE_SMALL;
 

@@ -13,7 +13,7 @@ use Phpromium\Js\Jit\Php\PhpTier;
 final class TierManager
 {
     private const HOT = 1000;
-    private const CALL_WEIGHT = 10;
+    private const CALL_WEIGHT = 4;
     private const MAX_DEOPTIMIZATIONS = 8;
     private const MAX_INSTRUCTIONS = 5000;
 
@@ -40,6 +40,7 @@ final class TierManager
 
     public function onDeoptimization(CodeObject $code, int $pc): void
     {
+        $code->ensureBytecode();
         $code->discardOptimizedCode();
         $code->optimizationDisabled = ++$code->deoptimizations >= self::MAX_DEOPTIMIZATIONS;
         if ($this->traceDeoptimizations) {
@@ -52,6 +53,7 @@ final class TierManager
         if ($code->compiled !== null) {
             return $code->compiled;
         }
+        $code->ensureBytecode();
         if (!$this->isEnabled || $code->optimizationDisabled || count($code->instructions) > self::MAX_INSTRUCTIONS) {
             return null;
         }
