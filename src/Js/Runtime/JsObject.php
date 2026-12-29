@@ -109,6 +109,18 @@ class JsObject
         return $isStorable;
     }
 
+    public function assignmentObstacle(string|int $key): ?string
+    {
+        $inherited = $this->findInherited($key);
+
+        return match (true) {
+            $inherited instanceof Accessor => $inherited->getter instanceof ScriptFunction ? 'Cannot set property %s of %s which has only a getter' : null,
+            $inherited instanceof ProxyObject, $this instanceof ProxyObject => "'set' on proxy: trap returned falsish for property '%s'",
+            $inherited && !$this->hasOwn($key) && !$this->extensible => 'Cannot add property %s, object is not extensible',
+            default => "Cannot assign to read only property '%s' of object '%s'",
+        };
+    }
+
     private function isReadOnly(string|int $key): bool
     {
         return (($this->flags[$key] ?? 0) & self::READ_ONLY) !== 0;

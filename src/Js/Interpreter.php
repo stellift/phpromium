@@ -281,13 +281,13 @@ final class Interpreter
                             $registers[$a] = $object instanceof JsObject ? $object->properties[$c] ?? $object->get($c) : $properties->getNamed($object, $c);
                             break;
                         case Op::SET_NAMED:
-                            $properties->setNamed($registers[$a], $b, $registers[$c]);
+                            $properties->setNamed($registers[$a], $b, $registers[$c], $d);
                             break;
                         case Op::GET_KEYED:
                             $registers[$a] = $properties->getKeyed($registers[$b], $registers[$c]);
                             break;
                         case Op::SET_KEYED:
-                            $properties->setKeyed($registers[$a], $registers[$b], $registers[$c]);
+                            $properties->setKeyed($registers[$a], $registers[$b], $registers[$c], $d);
                             break;
                         case Op::DELETE_KEYED:
                             $registers[$a] = $properties->delete($registers[$b], $registers[$c]);

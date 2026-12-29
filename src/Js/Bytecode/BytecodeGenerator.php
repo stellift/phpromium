@@ -370,7 +370,7 @@ final class BytecodeGenerator
         }
         $this->throughWith(
             $name,
-            fn(int $object) => $this->emit(Op::SET_NAMED, $object, $name, $source),
+            fn(int $object) => $this->emit(Op::SET_NAMED, $object, $name, $source, $this->function->isStrict),
             fn() => $this->assignResolved($name, $source, $isDeclaration),
         );
     }
@@ -1202,9 +1202,9 @@ final class BytecodeGenerator
     {
         match ($reference['type']) {
             'variable' => $this->assignVariable($reference['name'], $value, false),
-            'named' => $this->emit(Op::SET_NAMED, $reference['object'], $reference['key'], $value),
-            'keyed' => $this->emit(Op::SET_KEYED, $reference['object'], $reference['key'], $value),
-            'super' => $this->emit(Op::SET_KEYED, $this->loadImplicit(StaticScope::THIS), $reference['key'], $value),
+            'named' => $this->emit(Op::SET_NAMED, $reference['object'], $reference['key'], $value, $this->function->isStrict),
+            'keyed' => $this->emit(Op::SET_KEYED, $reference['object'], $reference['key'], $value, $this->function->isStrict),
+            'super' => $this->emit(Op::SET_KEYED, $this->loadImplicit(StaticScope::THIS), $reference['key'], $value, $this->function->isStrict),
         };
     }
 

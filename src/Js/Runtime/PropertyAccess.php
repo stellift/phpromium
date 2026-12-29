@@ -42,18 +42,20 @@ final class PropertyAccess
         return $this->getNamed($target, self::normalizeKey($this->engine->conversions->toPropertyKey($key)));
     }
 
-    public function setNamed(mixed $target, string|int $key, mixed $value): void
+    public function setNamed(mixed $target, string|int $key, mixed $value, ?bool $isStrict = false): void
     {
         if ($target instanceof JsObject) {
-            $target->set($key, $value);
+            if (!$target->set($key, $value) && $isStrict) {
+                $this->failAssignment($target, $key);
+            }
         } elseif ($target === null || $target === JsNull::Null) {
             $this->failNullish($target, 'set', $key);
         }
     }
 
-    public function setKeyed(mixed $target, mixed $key, mixed $value): void
+    public function setKeyed(mixed $target, mixed $key, mixed $value, ?bool $isStrict = false): void
     {
-        $this->setNamed($target, $this->engine->conversions->toPropertyKey($key), $value);
+        $this->setNamed($target, $this->engine->conversions->toPropertyKey($key), $value, $isStrict);
     }
 
     public function delete(mixed $target, mixed $key): bool
@@ -79,6 +81,14 @@ final class PropertyAccess
             $value instanceof JsObject => $value,
             default => $this->failNullish($value, 'read', $key),
         };
+    }
+
+    private function failAssignment(JsObject $target, string|int $key): void
+    {
+        $reason = $target->assignmentObstacle($key);
+        if ($reason !== null) {
+            $this->engine->throwError('TypeError', sprintf($reason, $key, $target instanceof JsArray ? '[object Array]' : "#<{$target->className()}>"));
+        }
     }
 
     private function failNullish(mixed $target, string $action, string|int $key): never
