@@ -55,7 +55,7 @@ final class BoxLayout
         $edges = $box->edges($constraints->containerWidth);
         $fragment = $this->createFragment($box, $constraints);
         $size = HeightRange::resolve($box, $constraints, $this->context->sizer, $fragment->width, $edges);
-        $space = $size->contentSpace($fragment, $constraints);
+        $space = $size->contentSpace($fragment, $constraints, $this->context->passesHeightThrough($box));
         $fragment->hasDefiniteHeight = $space->percentageHeight !== null;
         $content = max($this->formatContent($fragment, $space, $constraints), self::markerHeight($box));
         $natural = ($box->hasContainedHeight() ? 0.0 : $content) + $fragment->edges->vertical;
@@ -93,7 +93,7 @@ final class BoxLayout
         $fragment = $this->createFragment($box, $constraints);
         $size = HeightRange::resolve($box, $constraints, $this->context->sizer, $fragment->width, $fragment->edges);
 
-        return (new GridFormatter($this->context, $this, $fragment, $size->contentSpace($fragment, $constraints)))->measureRows();
+        return (new GridFormatter($this->context, $this, $fragment, $size->contentSpace($fragment, $constraints, $this->context->passesHeightThrough($box))))->measureRows();
     }
 
     public function measureColumnLines(Box $box, float $width): float
@@ -102,7 +102,7 @@ final class BoxLayout
         $fragment = $this->createFragment($box, $constraints);
         $size = HeightRange::resolve($box, $constraints, $this->context->sizer, $width, $fragment->edges);
 
-        return (new FlexFormatter($this->context, $this, $fragment, $size->contentSpace($fragment, $constraints)))->measureColumnLines();
+        return (new FlexFormatter($this->context, $this, $fragment, $size->contentSpace($fragment, $constraints, $this->context->passesHeightThrough($box))))->measureColumnLines();
     }
 
     private function formatContent(BoxFragment $fragment, ContentSpace $space, Constraints $constraints): float
@@ -117,7 +117,8 @@ final class BoxLayout
         $context->lineClamp = $outerClamp;
         $fragment->hasRelativeHeights = $context->isHeightQueried;
         $fragment->usesOwnHeight = $context->isHeightQueried || isset(self::HEIGHT_SENSITIVE[$box->display]);
-        $fragment->usesContainerHeight = $box->isAnonymous ? $context->isHeightQueried : $box->usesContainerHeight && $constraints->height === null;
+        $fragment->usesContainerHeight = ($context->isHeightQueried && $context->passesHeightThrough($box))
+            || (!$box->isAnonymous && $box->usesContainerHeight && $constraints->height === null);
         $context->isHeightQueried = $outerQuery;
 
         return $natural;

@@ -6,6 +6,7 @@ namespace Phpromium\Css;
 
 final class UserAgentStyles
 {
+    public const QUIRKS = 'table{white-space:normal;line-height:normal;font-weight:normal;font-size:medium;font-variant:normal;font-style:normal;text-align:left}input:not([type=image]),textarea{box-sizing:border-box}form{margin-bottom:1em}img[align=left]{margin-right:3px}img[align=right]{margin-left:3px}';
     public const SHEET = 'address,article,aside,blockquote,body,center,dd,details,div,dl,dt,fieldset,figcaption,figure,footer,form,h1,h2,h3,h4,h5,h6,header,hr,html,legend,main,menu,dir,nav,ol,p,pre,section,summary,ul,optgroup,search{display:block}
 head,script,style,title,meta,link,template,iframe,video,audio,canvas,datalist,area,param,option,source,object,dialog:not([open]),[popover]:not(:popover-open),[hidden],input[type=hidden]{display:none}
 li{display:list-item}table{display:table;box-sizing:border-box;border-spacing:2px;text-align:left}center>table,[align=center]>table{margin-left:auto;margin-right:auto}tr{display:table-row}td,th{display:table-cell;padding:1px}thead,tbody,tfoot{display:table-row-group}caption{display:table-caption;text-align:center}

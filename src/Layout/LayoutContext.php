@@ -22,7 +22,7 @@ final class LayoutContext
     public ?LineClamp $lineClamp = null;
 
     /** @param array<string,array> $images */
-    public function __construct(array $images, public readonly float $viewportWidth)
+    public function __construct(array $images, public readonly float $viewportWidth, public readonly bool $isQuirky = false)
     {
         $this->viewportHeight = Viewport::$height;
         $this->tree = new BoxTree();
@@ -30,5 +30,11 @@ final class LayoutContext
         $this->intrinsic = new IntrinsicSizer($this->replaced, $this->tree);
         $this->sizer = new BoxSizer($this->intrinsic);
         $this->floats = new FloatContext();
+    }
+
+    public function passesHeightThrough(Box $box): bool
+    {
+        return $box->isAnonymous || ($this->isQuirky && ($box->display === 'block' || $box->display === 'list-item')
+            && (!$box->isIsolated || $box->node->tag === 'html') && ($box->style['height'] ?? 'auto') === 'auto');
     }
 }

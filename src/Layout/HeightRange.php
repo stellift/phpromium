@@ -25,7 +25,7 @@ final class HeightRange
         return new self($definite === null ? null : max($minimum, min($maximum, $definite)), $fromRatio !== null, $minimum, $maximum);
     }
 
-    public function contentSpace(BoxFragment $fragment, Constraints $constraints): ContentSpace
+    public function contentSpace(BoxFragment $fragment, Constraints $constraints, bool $passesHeightThrough): ContentSpace
     {
         $edges = $fragment->edges;
         $height = $this->definite === null ? null : max(0.0, $this->definite - $edges->vertical);
@@ -37,11 +37,23 @@ final class HeightRange
             $this->maximum - $edges->vertical,
             match (true) {
                 $fragment->box->isAnonymous => $constraints->containerHeight,
+                $passesHeightThrough => self::heightInside($fragment, $constraints),
                 $constraints->hasIndefiniteHeight => null,
                 default => $height,
             },
             $constraints->subgrid,
         );
+    }
+
+    private static function heightInside(BoxFragment $fragment, Constraints $constraints): ?float
+    {
+        $box = $fragment->box;
+        if ($constraints->containerHeight === null || ($box->node->tag !== 'body' && $box->node->tag !== 'html')) {
+            return $constraints->containerHeight;
+        }
+        $margins = $box->margin('top', $constraints->containerWidth) + $box->margin('bottom', $constraints->containerWidth);
+
+        return max(0.0, $constraints->containerHeight - $margins - $fragment->edges->vertical);
     }
 
     public function apply(Box $box, float $natural): float

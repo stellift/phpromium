@@ -23,16 +23,16 @@ final class LineBuilder
     private float $descent = 0.0;
     private float $spaceExpansion = 0.0;
 
-    public function __construct(private readonly BoxFragment $container, private readonly float $containerWidth) {}
+    public function __construct(private readonly BoxFragment $container, private readonly float $containerWidth, private readonly bool $ignoresStruts = false) {}
 
     /** @param list<InlineItem> $items */
-    public function build(array $items, float $left, float $top, float $free, bool $isLast): float
+    public function build(array $items, float $left, float $top, float $free, bool $isLast, ?Box $break = null): float
     {
         $root = new InlineState($this->container->box, InlineMetrics::of($this->container->box), 0.0);
         $this->states = [$root];
         $this->lineRelative = [];
-        $this->ascent = $root->metrics->ascent;
-        $this->descent = $root->metrics->descent;
+        $this->ascent = $this->ignoresStruts ? -INF : $root->metrics->ascent;
+        $this->descent = $this->ignoresStruts ? -INF : $root->metrics->descent;
         $this->x = $left + $this->alignmentOffset($free);
         $this->spaceExpansion = $isLast ? 0.0 : $this->justifiedExpansion($items, $free);
         foreach ($this->openBoxes as $box) {
@@ -41,6 +41,9 @@ final class LineBuilder
         foreach ($items as $item) {
             $this->place($item);
         }
+        if ($this->ignoresStruts) {
+            $this->settleHeight($break);
+        }
         while (count($this->states) > 1) {
             $this->popState(false);
         }
@@ -48,6 +51,22 @@ final class LineBuilder
         $this->attach($root->children, $top, $height);
 
         return $height;
+    }
+
+    private function settleHeight(?Box $break): void
+    {
+        if ($break !== null && $this->ascent === -INF) {
+            $this->extend(InlineMetrics::of($break), end($this->states)->shift);
+        }
+        if ($this->ascent === -INF) {
+            $this->ascent = $this->descent = 0.0;
+        }
+    }
+
+    private function extend(InlineMetrics $metrics, float $shift): void
+    {
+        $this->ascent = max($this->ascent, $metrics->ascent - $shift);
+        $this->descent = max($this->descent, $metrics->descent + $shift);
     }
 
     /** @param list<InlineItem> $items */
@@ -132,8 +151,10 @@ final class LineBuilder
         $metrics = InlineMetrics::of($box);
         $shift = VerticalAlignment::inlineShift($box, $metrics, $parent);
         $this->states[] = new InlineState($box, $metrics, $shift, $this->x, $isStart);
-        $this->ascent = max($this->ascent, $metrics->ascent - $shift);
-        $this->descent = max($this->descent, $metrics->descent + $shift);
+        $edges = $box->edges(0);
+        if (!$this->ignoresStruts || $edges->horizontal + $edges->vertical > 0) {
+            $this->extend($metrics, $shift);
+        }
     }
 
     private function popState(bool $isEnd): void
@@ -158,6 +179,9 @@ final class LineBuilder
                 $text = new TextFragment($item->box, $width, $metrics->contentAscent + $metrics->contentDescent, $item->text, $metrics->font, $metrics->contentAscent);
                 $state->addChild($text->moveTo($this->x, $state->shift - $metrics->contentAscent));
                 $state->lastText = $text;
+                if ($this->ignoresStruts) {
+                    $this->extend($state->metrics, $state->shift);
+                }
             }
         } else {
             $state->lastText = null;

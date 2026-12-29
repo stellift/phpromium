@@ -24,7 +24,7 @@ final class InlineFormatter extends Formatter
     public function format(): float
     {
         $this->breaker = new LineBreaker();
-        $this->builder = new LineBuilder($this->fragment, $this->space->width);
+        $this->builder = new LineBuilder($this->fragment, $this->space->width, $this->context->isQuirky && $this->box->display !== 'list-item');
         $this->styleSource = $this->box->owner !== null && !$this->box->isItem ? $this->box->owner : $this->box;
         $this->strut = InlineMetrics::of($this->box)->lineHeight;
         $this->indent = $this->styleSource->length('text-indent', $this->space->width) ?? 0.0;
@@ -236,7 +236,7 @@ final class InlineFormatter extends Formatter
         }
     }
 
-    private function finishLine(bool $isLast, bool $hasMore): void
+    private function finishLine(bool $isLast, bool $hasMore, ?Box $break = null): void
     {
         $this->breaker->endLine();
         $clamp = $this->context->lineClamp;
@@ -248,7 +248,7 @@ final class InlineFormatter extends Formatter
             $width = array_sum(array_column($items, 'width'));
         }
         $top = $this->top + $this->y;
-        $this->y += $this->builder->build($items, $this->left, $top, $this->available() - $width, $isLast);
+        $this->y += $this->builder->build($items, $this->left, $top, $this->available() - $width, $isLast, $break);
         if ($this->context->isInColumns) {
             $this->fragment->lines[] = [$top, $this->top + $this->y];
         }
@@ -273,7 +273,7 @@ final class InlineFormatter extends Formatter
         }
         $this->breaker->endLine();
         $this->breaker->commitSegment();
-        $this->finishLine(isLast: true, hasMore: true);
+        $this->finishLine(isLast: true, hasMore: true, break: $item->box);
         $cleared = $this->context->floats->clear($item->box, $this->pageY());
         $this->y += $cleared - $this->pageY();
         $this->updateRange();

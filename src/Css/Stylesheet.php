@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Phpromium\Css;
 
 use Closure;
+use Phpromium\Dom\DocumentMode;
 use Phpromium\Dom\Node;
 
 final class Stylesheet
@@ -12,7 +13,8 @@ final class Stylesheet
     public const INITIAL = InheritedProperties::INITIAL;
     private const MAX_RECORDS = 50000;
 
-    private static ?RuleSet $userAgentRules = null;
+    /** @var array<int,RuleSet> by whether the document is in quirks mode */
+    private static array $userAgentRules = [];
 
     /** @var list<FontFace> */
     public private(set) array $fontFaces = [];
@@ -80,8 +82,7 @@ final class Stylesheet
             StyleRecord::$created = 0;
             $this->root = $this->computer->createRoot();
         }
-        self::$userAgentRules ??= new RuleSet([SheetParser::parse(UserAgentStyles::SHEET)]);
-        $styler = new TreeStyler($this->computer, self::$userAgentRules, $this->shadowRulesOf(...), $this->baseUrl, $this->containers);
+        $styler = new TreeStyler($this->computer, self::userAgentRules(DocumentMode::isQuirky($root)), $this->shadowRulesOf(...), $this->baseUrl, $this->containers);
         $this->containers->forgetAnswers();
         Viewport::$rootFontSize = $this->rootFontSize;
         $fontSize = $styler->measureRoot($root, $this->root, $this->rules);
@@ -90,6 +91,14 @@ final class Stylesheet
             $this->root = $this->computer->createRoot();
         }
         $styler->apply($root, $this->root, $this->rules, $this->path);
+    }
+
+    private static function userAgentRules(bool $isQuirky): RuleSet
+    {
+        return self::$userAgentRules[(int) $isQuirky] ??= new RuleSet(array_map(
+            static fn(string $source) => SheetParser::parse($source),
+            $isQuirky ? [UserAgentStyles::SHEET, UserAgentStyles::QUIRKS] : [UserAgentStyles::SHEET],
+        ));
     }
 
     /** @param Closure(Node): ?array{float,float} $measure */

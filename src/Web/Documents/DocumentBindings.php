@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Phpromium\Web\Documents;
 
+use Phpromium\Dom\DocumentMode;
 use Phpromium\Dom\Node;
 use Phpromium\Js\Runtime\JsNull;
 use Phpromium\Js\Runtime\JsObject;
@@ -97,7 +98,7 @@ final class DocumentBindings extends Bindings
         foreach (['hidden' => false, 'webkitHidden' => false, 'visibilityState' => 'visible', 'characterSet' => 'UTF-8', 'charset' => 'UTF-8', 'inputEncoding' => 'UTF-8', 'contentType' => 'text/html', 'designMode' => 'off', 'dir' => '', 'fullscreenElement' => JsNull::Null, 'fullscreenEnabled' => false, 'pictureInPictureEnabled' => false, 'pictureInPictureElement' => JsNull::Null, 'pointerLockElement' => JsNull::Null, 'prerendering' => false, 'wasDiscarded' => false] as $name => $value) {
             $this->getter($prototype, $name, static fn() => $value, static fn() => null);
         }
-        $this->getter($prototype, 'compatMode', static fn(JsNode $self) => array_any($self->node->children, static fn(Node $node) => $node->tag === Node::DOCTYPE) ? 'CSS1Compat' : 'BackCompat');
+        $this->getter($prototype, 'compatMode', static fn(JsNode $self) => array_any($self->node->children, DocumentMode::isQuirky(...)) ? 'BackCompat' : 'CSS1Compat');
         $this->getter($prototype, 'defaultView', static fn(JsNode $self) => $isMain($self) ? $global : JsNull::Null);
         $this->getter($prototype, 'location', static fn(JsNode $self) => $isMain($self) ? $global->get('location') : JsNull::Null, static fn(JsNode $self, mixed $value) => $global->set('location', $value));
         $this->getter($prototype, 'cookie', fn() => $page->client->cookies->visibleTo($page->url), fn(JsNode $self, mixed $value) => $page->client->cookies->storeFromScript($page->url, $this->string($value)));

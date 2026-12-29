@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Phpromium\Layout;
 
+use Phpromium\Dom\DocumentMode;
 use Phpromium\Dom\Node;
 use Phpromium\Layout\Display\DisplayItem;
 use Phpromium\Layout\Fragment\BoxFragment;
@@ -39,7 +40,7 @@ final class LayoutEngine
 
     private function layout(Node $root): Box
     {
-        $context = new LayoutContext($this->images, $this->width);
+        $context = new LayoutContext($this->images, $this->width, DocumentMode::isQuirky($root));
         $boxes = new BoxLayout($context);
         $box = BoxTree::root($root);
         $fragment = $boxes->layout($box, new Constraints($this->width, $context->viewportHeight));
