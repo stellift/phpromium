@@ -67,7 +67,8 @@ final class LayoutEngine
         $left = $top = INF;
         $right = $bottom = -INF;
         $mapper = new EffectMapper($scroll);
-        foreach ($this->fragmentsUnder($element) as $fragment) {
+        $hasBox = ($element->style['display'] ?? '') !== 'contents';
+        foreach ($hasBox ? $this->fragmentsUnder($element) : [] as $fragment) {
             foreach (self::corners($fragment) as [$x, $y]) {
                 for ($chain = $fragment->effects; $chain !== null; $chain = $chain->parent) {
                     [$x, $y] = $mapper->toPage($chain->push, $x, $y);
