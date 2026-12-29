@@ -8,12 +8,14 @@ use Phpromium\Browser\Browser;
 use Phpromium\Browser\PageLoader;
 use Phpromium\Js\Shell;
 use Phpromium\Net\Url;
+use Phpromium\Platform\TimingDisplay;
+use Phpromium\Platform\X11Window;
 use RuntimeException;
 
 final class Cli
 {
     private const USAGE = <<<'TEXT'
-        usage: phpromium [--size WxH] [--no-js] [--screenshot output.png] [url|file]
+        usage: phpromium [--size WxH] [--no-js] [--screenshot output.png | --timing] [url|file]
                phpromium --js file.js [--no-opt] [--no-native] [--trace-opt] [--trace-deopt] [--print-bytecode]
 
         TEXT;
@@ -26,6 +28,7 @@ final class Cli
     private ?string $script = null;
     private ?string $location = null;
     private bool $isScripting = true;
+    private bool $isTiming = false;
     /** @var list<string> */
     private array $engineOptions = [];
 
@@ -63,6 +66,7 @@ final class Cli
             match ($argument) {
                 '--screenshot' => $this->screenshot = array_shift($arguments),
                 '--size' => sscanf((string) array_shift($arguments), '%dx%d', $this->width, $this->height),
+                '--timing' => $this->isTiming = true,
                 '--no-js' => $this->isScripting = false,
                 '--js' => $this->script = array_shift($arguments),
                 '--no-opt', '--no-native', '--trace-opt', '--trace-deopt', '--print-bytecode' => $this->engineOptions[] = $argument,
@@ -78,8 +82,14 @@ final class Cli
         if ($this->script !== null) {
             return is_file($this->script) ? Shell::run($this->script, $this->engineOptions) : throw new RuntimeException("File not found: {$this->script}");
         }
-        $browser = new Browser(max(self::MIN_WIDTH, (int) $this->width), max(self::MIN_HEIGHT, (int) $this->height), $this->isScripting);
-        $this->screenshot === null ? $browser->run($this->url()) : $browser->screenshot($this->url(), $this->screenshot);
+        $width = max(self::MIN_WIDTH, (int) $this->width);
+        $height = max(self::MIN_HEIGHT, (int) $this->height);
+        $browser = new Browser($width, $height, $this->isScripting);
+        if ($this->screenshot !== null) {
+            $browser->screenshot($this->url(), $this->screenshot);
+        } else {
+            $browser->run($this->url(), $this->isTiming ? new TimingDisplay($width, $height) : new X11Window($width, $height));
+        }
 
         return 0;
     }
@@ -88,7 +98,7 @@ final class Cli
     {
         return match (true) {
             $this->location === null => PageLoader::HOME_URL,
-            is_file($this->location) => 'file://' . realpath($this->location),
+            !str_contains($this->location, '://') && is_file($this->location) => 'file://' . realpath($this->location),
             default => Url::fromUserInput($this->location),
         };
     }
