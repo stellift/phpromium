@@ -37,8 +37,8 @@ final class HttpClient
     public function finish(Transfer $transfer): void
     {
         while (!$transfer->isDone()) {
-            $this->poll(self::POLL_INTERVAL);
             $this->onWait === null || ($this->onWait)();
+            $this->poll(self::POLL_INTERVAL);
         }
     }
 
