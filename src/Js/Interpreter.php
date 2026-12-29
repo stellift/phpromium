@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Phpromium\Js;
 
 use Phpromium\Js\Bytecode\Feedback;
-use Phpromium\Js\Bytecode\Op;
 use Phpromium\Js\Runtime\Conversions;
 use Phpromium\Js\Runtime\GeneratorReturn;
 use Phpromium\Js\Runtime\Hole;
@@ -17,6 +16,114 @@ use Phpromium\Js\Runtime\Scope;
 
 final class Interpreter
 {
+    private const LOAD_CONST = 0;
+    private const MOVE = 1;
+    private const LOAD_GLOBAL = 2;
+    private const STORE_GLOBAL = 3;
+    private const TYPEOF_GLOBAL = 4;
+    private const LOAD_SCOPED = 5;
+    private const STORE_SCOPED = 6;
+    private const CHECK_INITIALIZED = 7;
+    private const LOAD_THIS = 8;
+    private const LOAD_ARGUMENTS = 9;
+    private const LOAD_REST = 10;
+    private const LOAD_NEW_TARGET = 11;
+    private const LOAD_HOME_OBJECT = 12;
+    private const LOAD_CALLEE = 13;
+    private const LOAD_EXCEPTION = 14;
+    private const PUSH_SCOPE = 15;
+    private const POP_SCOPE = 16;
+    private const CLONE_SCOPE = 17;
+    private const SAVE_SCOPE = 18;
+    private const RESTORE_SCOPE = 19;
+    private const ADD = 20;
+    private const SUB = 21;
+    private const MUL = 22;
+    private const DIV = 23;
+    private const MOD = 24;
+    private const EXP = 25;
+    private const BIT_AND = 26;
+    private const BIT_OR = 27;
+    private const BIT_XOR = 28;
+    private const SHIFT_LEFT = 29;
+    private const SHIFT_RIGHT = 30;
+    private const SHIFT_RIGHT_UNSIGNED = 31;
+    private const EQUAL = 32;
+    private const NOT_EQUAL = 33;
+    private const STRICT_EQUAL = 34;
+    private const STRICT_NOT_EQUAL = 35;
+    private const LESS = 36;
+    private const LESS_EQUAL = 37;
+    private const GREATER = 38;
+    private const GREATER_EQUAL = 39;
+    private const INSTANCE_OF = 40;
+    private const IN = 41;
+    private const INCREMENT = 42;
+    private const DECREMENT = 43;
+    private const NEGATE = 44;
+    private const TO_NUMBER = 45;
+    private const NOT = 46;
+    private const BIT_NOT = 47;
+    private const TYPEOF = 48;
+    private const JUMP = 49;
+    private const JUMP_IF_TRUE = 50;
+    private const JUMP_IF_FALSE = 51;
+    private const JUMP_IF_NULLISH = 52;
+    private const JUMP_IF_DEFINED = 53;
+    private const JUMP_LOOP = 54;
+    private const GET_NAMED = 55;
+    private const SET_NAMED = 56;
+    private const GET_KEYED = 57;
+    private const SET_KEYED = 58;
+    private const DELETE_KEYED = 59;
+    private const GET_SUPER = 60;
+    private const REQUIRE_OBJECT = 61;
+    private const CALL = 62;
+    private const CALL_SPREAD = 63;
+    private const CONSTRUCT = 64;
+    private const CONSTRUCT_SPREAD = 65;
+    private const SUPER_CALL = 66;
+    private const CONSTRUCT_RESULT = 67;
+    private const NEW_OBJECT = 68;
+    private const NEW_ARRAY = 69;
+    private const ARRAY_PUSH = 70;
+    private const ARRAY_SPREAD = 71;
+    private const DEFINE_FIELD = 72;
+    private const DEFINE_METHOD = 73;
+    private const DEFINE_GETTER = 74;
+    private const DEFINE_SETTER = 75;
+    private const COPY_PROPERTIES = 76;
+    private const NEW_REGEXP = 77;
+    private const NEW_FUNCTION = 78;
+    private const NEW_CLASS = 79;
+    private const TEMPLATE_OBJECT = 80;
+    private const CONCAT = 81;
+    private const GET_ITERATOR = 82;
+    private const GET_KEYS_ITERATOR = 83;
+    private const ITERATOR_NEXT = 84;
+    private const ITERATOR_CLOSE = 85;
+    private const RETURN = 86;
+    private const THROW = 87;
+    private const THROW_CONST_ASSIGN = 88;
+    private const SET_HANDLER = 89;
+    private const YIELD = 90;
+    private const YIELD_DELEGATE = 91;
+    private const AWAIT = 92;
+    private const DECLARE_GLOBAL = 93;
+    private const HAS_BINDING = 95;
+    private const NEW_BIGINT = 96;
+    private const TO_OBJECT = 97;
+    private const ASYNC_YIELD = 98;
+    private const ASYNC_YIELD_DELEGATE = 99;
+    private const GET_ASYNC_ITERATOR = 100;
+    private const ASYNC_ITERATOR_NEXT = 101;
+    private const UNPACK_ITERATOR_RESULT = 102;
+    private const ASYNC_ITERATOR_CLOSE = 103;
+    private const RETHROW_RETURN = 104;
+    private const NEW_LITERAL = 105;
+    private const APPEND_HOLE = 106;
+    private const INSTANTIATE_TEMPLATE = 107;
+
     public function __construct(private readonly Engine $engine) {}
 
     public function run(Frame $frame): mixed
@@ -51,222 +158,222 @@ final class Interpreter
                 while (true) {
                     [$op, $a, $b, $c, $d] = $instructions[$pc];
                     switch ($op) {
-                        case Op::LOAD_CONST:
+                        case self::LOAD_CONST:
                             $registers[$a] = $b;
                             break;
-                        case Op::MOVE:
+                        case self::MOVE:
                             $registers[$a] = $registers[$b];
                             break;
-                        case Op::LOAD_GLOBAL:
+                        case self::LOAD_GLOBAL:
                             $registers[$a] = $global->properties[$b] ?? $runtime->loadGlobal($b);
                             break;
-                        case Op::STORE_GLOBAL:
+                        case self::STORE_GLOBAL:
                             $runtime->storeGlobal($a, $registers[$b], $c);
                             break;
-                        case Op::DECLARE_GLOBAL:
+                        case self::DECLARE_GLOBAL:
                             $runtime->declareGlobal($a);
                             break;
-                        case Op::TYPEOF_GLOBAL:
+                        case self::TYPEOF_GLOBAL:
                             $registers[$a] = $runtime->typeofGlobal($b);
                             break;
-                        case Op::LOAD_SCOPED:
+                        case self::LOAD_SCOPED:
                             for ($target = $scope; $b > 0; $b--) {
                                 $target = $target->parent;
                             }
                             $registers[$a] = $target->slots[$c];
                             break;
-                        case Op::STORE_SCOPED:
+                        case self::STORE_SCOPED:
                             for ($target = $scope; $a > 0; $a--) {
                                 $target = $target->parent;
                             }
                             $target->slots[$b] = $registers[$c];
                             break;
-                        case Op::CHECK_INITIALIZED:
+                        case self::CHECK_INITIALIZED:
                             if ($registers[$a] === Hole::Uninitialized) {
                                 $runtime->throwUninitialized($b);
                             }
                             break;
-                        case Op::LOAD_THIS:
+                        case self::LOAD_THIS:
                             $registers[$a] = $runtime->loadThis($callee, $frame->self);
                             break;
-                        case Op::LOAD_ARGUMENTS:
+                        case self::LOAD_ARGUMENTS:
                             $registers[$a] = $runtime->argumentsObject($frame->arguments);
                             break;
-                        case Op::LOAD_REST:
+                        case self::LOAD_REST:
                             $registers[$a] = $engine->newArray(array_slice($frame->arguments, $b));
                             break;
-                        case Op::LOAD_NEW_TARGET:
+                        case self::LOAD_NEW_TARGET:
                             $registers[$a] = $frame->newTarget;
                             break;
-                        case Op::LOAD_HOME_OBJECT:
+                        case self::LOAD_HOME_OBJECT:
                             $registers[$a] = $callee->homeObject;
                             break;
-                        case Op::LOAD_CALLEE:
+                        case self::LOAD_CALLEE:
                             $registers[$a] = $callee;
                             break;
-                        case Op::LOAD_EXCEPTION:
+                        case self::LOAD_EXCEPTION:
                             $registers[$a] = $exception;
                             break;
 
-                        case Op::PUSH_SCOPE:
+                        case self::PUSH_SCOPE:
                             $scope = new Scope($scope, $a);
                             break;
-                        case Op::POP_SCOPE:
+                        case self::POP_SCOPE:
                             for (; $a > 0; $a--) {
                                 $scope = $scope->parent;
                             }
                             break;
-                        case Op::CLONE_SCOPE:
+                        case self::CLONE_SCOPE:
                             $scope = $scope->copy();
                             break;
-                        case Op::SAVE_SCOPE:
+                        case self::SAVE_SCOPE:
                             $registers[$a] = $scope;
                             break;
-                        case Op::RESTORE_SCOPE:
+                        case self::RESTORE_SCOPE:
                             $scope = $registers[$a];
                             break;
 
-                        case Op::ADD:
+                        case self::ADD:
                             $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
                             $registers[$a] = $operators->add($registers[$b], $registers[$c]);
                             break;
-                        case Op::SUB:
+                        case self::SUB:
                             $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
                             $registers[$a] = $operators->subtract($registers[$b], $registers[$c]);
                             break;
-                        case Op::MUL:
+                        case self::MUL:
                             $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
                             $registers[$a] = $operators->multiply($registers[$b], $registers[$c]);
                             break;
-                        case Op::DIV:
+                        case self::DIV:
                             $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
                             $registers[$a] = $operators->divide($registers[$b], $registers[$c]);
                             break;
-                        case Op::MOD:
+                        case self::MOD:
                             $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
                             $registers[$a] = $operators->modulo($registers[$b], $registers[$c]);
                             break;
-                        case Op::EXP:
+                        case self::EXP:
                             $registers[$a] = $operators->power($registers[$b], $registers[$c]);
                             break;
-                        case Op::BIT_AND:
+                        case self::BIT_AND:
                             $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
                             $registers[$a] = $operators->bitAnd($registers[$b], $registers[$c]);
                             break;
-                        case Op::BIT_OR:
+                        case self::BIT_OR:
                             $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
                             $registers[$a] = $operators->bitOr($registers[$b], $registers[$c]);
                             break;
-                        case Op::BIT_XOR:
+                        case self::BIT_XOR:
                             $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
                             $registers[$a] = $operators->bitXor($registers[$b], $registers[$c]);
                             break;
-                        case Op::SHIFT_LEFT:
+                        case self::SHIFT_LEFT:
                             $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
                             $registers[$a] = $operators->shiftLeft($registers[$b], $registers[$c]);
                             break;
-                        case Op::SHIFT_RIGHT:
+                        case self::SHIFT_RIGHT:
                             $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
                             $registers[$a] = $operators->shiftRight($registers[$b], $registers[$c]);
                             break;
-                        case Op::SHIFT_RIGHT_UNSIGNED:
+                        case self::SHIFT_RIGHT_UNSIGNED:
                             $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
                             $registers[$a] = $operators->shiftRightUnsigned($registers[$b], $registers[$c]);
                             break;
 
-                        case Op::EQUAL:
+                        case self::EQUAL:
                             $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
                             $registers[$a] = $operators->looseEquals($registers[$b], $registers[$c]);
                             break;
-                        case Op::NOT_EQUAL:
+                        case self::NOT_EQUAL:
                             $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
                             $registers[$a] = !$operators->looseEquals($registers[$b], $registers[$c]);
                             break;
-                        case Op::STRICT_EQUAL:
+                        case self::STRICT_EQUAL:
                             $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
                             $registers[$a] = $operators->strictEquals($registers[$b], $registers[$c]);
                             break;
-                        case Op::STRICT_NOT_EQUAL:
+                        case self::STRICT_NOT_EQUAL:
                             $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
                             $registers[$a] = !$operators->strictEquals($registers[$b], $registers[$c]);
                             break;
-                        case Op::LESS:
+                        case self::LESS:
                             $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
                             $registers[$a] = $operators->less($registers[$b], $registers[$c]);
                             break;
-                        case Op::LESS_EQUAL:
+                        case self::LESS_EQUAL:
                             $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
                             $registers[$a] = $operators->lessOrEqual($registers[$b], $registers[$c]);
                             break;
-                        case Op::GREATER:
+                        case self::GREATER:
                             $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
                             $registers[$a] = $operators->less($registers[$c], $registers[$b]);
                             break;
-                        case Op::GREATER_EQUAL:
+                        case self::GREATER_EQUAL:
                             $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
                             $registers[$a] = $operators->lessOrEqual($registers[$c], $registers[$b]);
                             break;
-                        case Op::INSTANCE_OF:
+                        case self::INSTANCE_OF:
                             $registers[$a] = $operators->instanceOf($registers[$b], $registers[$c]);
                             break;
-                        case Op::IN:
+                        case self::IN:
                             $registers[$a] = $operators->in($registers[$b], $registers[$c]);
                             break;
 
-                        case Op::INCREMENT:
+                        case self::INCREMENT:
                             $code->feedback[$pc] |= Feedback::of($registers[$b]);
                             $registers[$a] = $operators->increment($registers[$b]);
                             break;
-                        case Op::DECREMENT:
+                        case self::DECREMENT:
                             $code->feedback[$pc] |= Feedback::of($registers[$b]);
                             $registers[$a] = $operators->decrement($registers[$b]);
                             break;
-                        case Op::NEGATE:
+                        case self::NEGATE:
                             $code->feedback[$pc] |= Feedback::of($registers[$b]);
                             $registers[$a] = $operators->negate($registers[$b]);
                             break;
-                        case Op::TO_NUMBER:
+                        case self::TO_NUMBER:
                             $registers[$a] = $conversions->toNumeric($registers[$b]);
                             break;
-                        case Op::NOT:
+                        case self::NOT:
                             $registers[$a] = !Conversions::truthy($registers[$b]);
                             break;
-                        case Op::BIT_NOT:
+                        case self::BIT_NOT:
                             $code->feedback[$pc] |= Feedback::of($registers[$b]);
                             $registers[$a] = $operators->bitNot($registers[$b]);
                             break;
-                        case Op::TYPEOF:
+                        case self::TYPEOF:
                             $registers[$a] = $operators->typeOf($registers[$b]);
                             break;
 
-                        case Op::JUMP:
+                        case self::JUMP:
                             $pc = $a;
                             continue 2;
-                        case Op::JUMP_IF_TRUE:
+                        case self::JUMP_IF_TRUE:
                             if (Conversions::truthy($registers[$a])) {
                                 $pc = $b;
                                 continue 2;
                             }
                             break;
-                        case Op::JUMP_IF_FALSE:
+                        case self::JUMP_IF_FALSE:
                             if (!Conversions::truthy($registers[$a])) {
                                 $pc = $b;
                                 continue 2;
                             }
                             break;
-                        case Op::JUMP_IF_NULLISH:
+                        case self::JUMP_IF_NULLISH:
                             if ($registers[$a] === null || $registers[$a] === JsNull::Null) {
                                 $pc = $b;
                                 continue 2;
                             }
                             break;
-                        case Op::JUMP_IF_DEFINED:
+                        case self::JUMP_IF_DEFINED:
                             if ($registers[$a] !== null) {
                                 $pc = $b;
                                 continue 2;
                             }
                             break;
-                        case Op::JUMP_LOOP:
+                        case self::JUMP_LOOP:
                             $pc = $a;
                             $optimized = $canOptimize ? $engine->tiers->onLoop($code) : null;
                             if ($optimized !== null) {
@@ -277,117 +384,117 @@ final class Interpreter
                             }
                             continue 2;
 
-                        case Op::GET_NAMED:
+                        case self::GET_NAMED:
                             $object = $registers[$b];
                             $registers[$a] = $object instanceof JsObject ? $object->properties[$c] ?? $object->get($c) : $properties->getNamed($object, $c);
                             break;
-                        case Op::SET_NAMED:
+                        case self::SET_NAMED:
                             $properties->setNamed($registers[$a], $b, $registers[$c], $d);
                             break;
-                        case Op::GET_KEYED:
+                        case self::GET_KEYED:
                             $registers[$a] = $properties->getKeyed($registers[$b], $registers[$c]);
                             break;
-                        case Op::SET_KEYED:
+                        case self::SET_KEYED:
                             $properties->setKeyed($registers[$a], $registers[$b], $registers[$c], $d);
                             break;
-                        case Op::DELETE_KEYED:
+                        case self::DELETE_KEYED:
                             $registers[$a] = $properties->delete($registers[$b], $registers[$c]);
                             break;
-                        case Op::GET_SUPER:
+                        case self::GET_SUPER:
                             $registers[$a] = $runtime->getSuper($registers[$b], $registers[$c], $registers[$d]);
                             break;
-                        case Op::REQUIRE_OBJECT:
+                        case self::REQUIRE_OBJECT:
                             $runtime->requireObject($registers[$a]);
                             break;
 
-                        case Op::CALL:
+                        case self::CALL:
                             $arguments = [];
                             foreach ($d as $register) {
                                 $arguments[] = $registers[$register];
                             }
                             $registers[$a] = $engine->call($registers[$b], $registers[$c], $arguments, $code->calleeNames[$pc]);
                             break;
-                        case Op::CALL_SPREAD:
+                        case self::CALL_SPREAD:
                             $registers[$a] = $engine->call($registers[$b], $registers[$c], $registers[$d]->items, $code->calleeNames[$pc]);
                             break;
-                        case Op::CONSTRUCT:
+                        case self::CONSTRUCT:
                             $arguments = [];
                             foreach ($c as $register) {
                                 $arguments[] = $registers[$register];
                             }
                             $registers[$a] = $engine->construct($registers[$b], $arguments, $code->calleeNames[$pc]);
                             break;
-                        case Op::CONSTRUCT_SPREAD:
+                        case self::CONSTRUCT_SPREAD:
                             $registers[$a] = $engine->construct($registers[$b], $registers[$c]->items, $code->calleeNames[$pc]);
                             break;
-                        case Op::SUPER_CALL:
+                        case self::SUPER_CALL:
                             $registers[$a] = $runtime->superCall($registers[$b], $registers[$c], $registers[$d]);
                             break;
-                        case Op::CONSTRUCT_RESULT:
+                        case self::CONSTRUCT_RESULT:
                             $registers[$a] = $runtime->constructResult($registers[$b], $registers[$c]);
                             break;
 
-                        case Op::NEW_OBJECT:
+                        case self::NEW_OBJECT:
                             $registers[$a] = $engine->newObject();
                             break;
-                        case Op::INSTANTIATE_TEMPLATE:
+                        case self::INSTANTIATE_TEMPLATE:
                             $registers[$a] = $code->literals[$b]->instantiate($engine);
                             break;
-                        case Op::NEW_LITERAL:
+                        case self::NEW_LITERAL:
                             $fields = [];
                             foreach ($b as $index => $key) {
                                 $fields[$key] = $registers[$c[$index]];
                             }
                             $registers[$a] = $engine->newObject($fields);
                             break;
-                        case Op::NEW_ARRAY:
+                        case self::NEW_ARRAY:
                             $items = [];
                             foreach ($b as $register) {
                                 $items[] = $registers[$register];
                             }
                             $registers[$a] = $engine->newArray($items);
                             break;
-                        case Op::ARRAY_PUSH:
+                        case self::ARRAY_PUSH:
                             $registers[$a]->items[] = $registers[$b];
                             break;
-                        case Op::APPEND_HOLE:
+                        case self::APPEND_HOLE:
                             $registers[$a]->appendHoles(1);
                             break;
-                        case Op::ARRAY_SPREAD:
+                        case self::ARRAY_SPREAD:
                             $runtime->spreadInto($registers[$a], $registers[$b]);
                             break;
-                        case Op::DEFINE_FIELD:
+                        case self::DEFINE_FIELD:
                             $runtime->defineField($registers[$a], $registers[$b], $registers[$c]);
                             break;
-                        case Op::DEFINE_METHOD:
+                        case self::DEFINE_METHOD:
                             $runtime->defineMethod($registers[$a], $registers[$b], $registers[$c]);
                             break;
-                        case Op::DEFINE_GETTER:
+                        case self::DEFINE_GETTER:
                             $runtime->defineGetter($registers[$a], $registers[$b], $registers[$c], $d);
                             break;
-                        case Op::DEFINE_SETTER:
+                        case self::DEFINE_SETTER:
                             $runtime->defineSetter($registers[$a], $registers[$b], $registers[$c], $d);
                             break;
-                        case Op::COPY_PROPERTIES:
+                        case self::COPY_PROPERTIES:
                             $excluded = [];
                             foreach ($c as $register) {
                                 $excluded[] = $registers[$register];
                             }
                             $runtime->copyProperties($registers[$a], $registers[$b], $excluded);
                             break;
-                        case Op::NEW_REGEXP:
+                        case self::NEW_REGEXP:
                             $registers[$a] = $runtime->newRegExp($b, $c);
                             break;
-                        case Op::NEW_FUNCTION:
+                        case self::NEW_FUNCTION:
                             $registers[$a] = $runtime->newFunction($code->children[$b], $scope, $c === null ? null : $registers[$c]);
                             break;
-                        case Op::NEW_CLASS:
+                        case self::NEW_CLASS:
                             $registers[$a] = $runtime->newClass($code, $b, $scope, $c !== null, $c === null ? null : $registers[$c], $d);
                             break;
-                        case Op::TEMPLATE_OBJECT:
+                        case self::TEMPLATE_OBJECT:
                             $registers[$a] = $runtime->templateObject($code, $b);
                             break;
-                        case Op::CONCAT:
+                        case self::CONCAT:
                             $parts = [];
                             foreach ($b as $register) {
                                 $parts[] = $registers[$register];
@@ -395,13 +502,13 @@ final class Interpreter
                             $registers[$a] = $runtime->concat($parts);
                             break;
 
-                        case Op::GET_ITERATOR:
+                        case self::GET_ITERATOR:
                             $registers[$a] = $engine->iteration->open($registers[$b]);
                             break;
-                        case Op::GET_KEYS_ITERATOR:
+                        case self::GET_KEYS_ITERATOR:
                             $registers[$a] = $engine->iteration->keys($registers[$b]);
                             break;
-                        case Op::ITERATOR_NEXT:
+                        case self::ITERATOR_NEXT:
                             $hasNext = $registers[$b]->advance();
                             $registers[$a] = $registers[$b]->value;
                             if (!$hasNext) {
@@ -409,64 +516,64 @@ final class Interpreter
                                 continue 2;
                             }
                             break;
-                        case Op::ITERATOR_CLOSE:
+                        case self::ITERATOR_CLOSE:
                             $registers[$a]->close();
                             break;
 
-                        case Op::RETURN:
+                        case self::RETURN:
                             $engine->depth = $depth - 1;
                             return $registers[$a];
-                        case Op::THROW:
+                        case self::THROW:
                             throw $registers[$a] instanceof GeneratorReturn ? $registers[$a] : new JsThrow($registers[$a]);
-                        case Op::THROW_CONST_ASSIGN:
+                        case self::THROW_CONST_ASSIGN:
                             $runtime->throwConstAssign();
                             break;
-                        case Op::SET_HANDLER:
+                        case self::SET_HANDLER:
                             $handler = $a;
                             break;
-                        case Op::ASYNC_YIELD:
+                        case self::ASYNC_YIELD:
                             $registers[$a] = $runtime->asyncYield($registers[$b]);
                             break;
-                        case Op::ASYNC_YIELD_DELEGATE:
+                        case self::ASYNC_YIELD_DELEGATE:
                             $registers[$a] = $runtime->asyncYieldDelegate($registers[$b]);
                             break;
-                        case Op::GET_ASYNC_ITERATOR:
+                        case self::GET_ASYNC_ITERATOR:
                             $registers[$a] = $engine->iteration->openAsync($registers[$b]);
                             break;
-                        case Op::ASYNC_ITERATOR_NEXT:
+                        case self::ASYNC_ITERATOR_NEXT:
                             $registers[$a] = $registers[$b]->advance();
                             break;
-                        case Op::UNPACK_ITERATOR_RESULT:
+                        case self::UNPACK_ITERATOR_RESULT:
                             if ($engine->iteration->isDone($registers[$b])) {
                                 $pc = $c;
                                 continue 2;
                             }
                             $registers[$a] = $registers[$b]->get('value');
                             break;
-                        case Op::ASYNC_ITERATOR_CLOSE:
+                        case self::ASYNC_ITERATOR_CLOSE:
                             $registers[$a] = $registers[$b]->close();
                             break;
-                        case Op::RETHROW_RETURN:
+                        case self::RETHROW_RETURN:
                             if ($registers[$a] instanceof GeneratorReturn) {
                                 throw $registers[$a];
                             }
                             break;
-                        case Op::NEW_BIGINT:
+                        case self::NEW_BIGINT:
                             $registers[$a] = JsBigInt::parse($b);
                             break;
-                        case Op::TO_OBJECT:
+                        case self::TO_OBJECT:
                             $registers[$a] = $conversions->toObject($registers[$b]);
                             break;
-                        case Op::HAS_BINDING:
+                        case self::HAS_BINDING:
                             $registers[$a] = $runtime->hasBinding($registers[$b], $c);
                             break;
-                        case Op::YIELD:
+                        case self::YIELD:
                             $registers[$a] = $runtime->yieldValue($registers[$b]);
                             break;
-                        case Op::YIELD_DELEGATE:
+                        case self::YIELD_DELEGATE:
                             $registers[$a] = $runtime->yieldDelegate($registers[$b]);
                             break;
-                        case Op::AWAIT:
+                        case self::AWAIT:
                             $registers[$a] = $runtime->await($registers[$b]);
                             break;
                     }
