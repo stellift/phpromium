@@ -197,6 +197,51 @@ foreach ([
 ] as $name => $change) {
     $check("a new $name changes the layout", !$keepsLayout($change));
 }
+$page = new Phpromium\Browser\Page(new Phpromium\Net\HttpClient(), 'https://example.com/', <<<'HTML'
+    <style>
+    li:first-child { color: red } li:last-child { color: blue } li:nth-child(2) { margin-top: 5px } li:only-child { padding: 1px }
+    .open li { font-size: 20px } [data-mode=wide] b { width: 9px } [data-mode] > ul { margin-left: 3px } li + .next { color: lime } li ~ .late { color: teal }
+    .card:hover b { color: gold } b:focus { color: pink } .card:focus-within { padding: 7px } ul:has(.mark) { border-top: 1px solid } i:empty { height: 4px }
+    li::before { content: counter(item) } li { counter-increment: item } b::after { content: attr(title) "!" } input:disabled { opacity: .5 } fieldset b { color: navy }
+    @media (prefers-color-scheme: dark) { .card b { background-color: black } } p { width: 50% } p b:not(.open b) { color: silver }
+    </style>
+    <div id=card class=card><ul id=list><li id=one>1</li><li id=two>2</li><li id=three>3</li></ul><p id=text><b id=bold title=t>b</b><i id=icon></i></p></div>
+    <fieldset id=set><input id=field placeholder=x><b id=other>o</b></fieldset>
+    HTML, 1280, false);
+$part = static fn(string $id) => $page->document->findDescendant(static fn($node) => $node->attribute('id') === $id);
+$describe = static fn(?Phpromium\Dom\Node $node) => $node === null ? null : [$node->style, $node->placeholderStyle, $node->text, $node->before === null ? null : [$node->before->style, $node->before->children[0]->text], $node->after === null ? null : [$node->after->style, $node->after->children[0]->text]];
+$styles = static fn(): array => array_map($describe, $page->document->composedDescendants());
+$bold = $part('bold');
+foreach ([
+    'nothing' => static fn() => null,
+    'class of an ancestor' => static fn() => $part('card')->setAttribute('class', 'card open'),
+    'attribute of an ancestor' => static fn() => $part('card')->setAttribute('data-mode', 'wide'),
+    'attribute value' => static fn() => $part('card')->setAttribute('data-mode', 'narrow'),
+    'new last child' => static fn() => $part('list')->append(new Phpromium\Dom\Node('li', ['id' => 'four', 'class' => 'next late mark'])),
+    'removed first child' => static fn() => $part('one')->detach(),
+    'class of a sibling' => static fn() => $part('two')->setAttribute('class', 'late'),
+    'hover' => static fn() => Phpromium\Css\InteractionState::hover($bold),
+    'focus' => static fn() => $page->focus($bold),
+    'hover elsewhere' => static fn() => Phpromium\Css\InteractionState::hover($part('field')),
+    'child of an empty element' => static fn() => $part('icon')->append(Phpromium\Dom\Node::text('x')),
+    'generated text' => static fn() => $bold->setAttribute('title', 'other'),
+    'moved element' => static fn() => $part('set')->append($bold),
+    'inline style' => static fn() => $part('set')->setAttribute('style', 'font-size:30px'),
+    'disabled ancestor' => static fn() => $part('set')->setAttribute('disabled', ''),
+    'color scheme' => static fn() => ColorScheme::set(ColorScheme::current() === ColorScheme::DARK ? ColorScheme::LIGHT : ColorScheme::DARK),
+] as $name => $change) {
+    $page->refresh();
+    $change();
+    $name === 'color scheme' ? $page->applyColorScheme() : $page->refresh();
+    $reused = $styles();
+    foreach ($page->document->composedDescendants() as $element) {
+        $element->styled = $element->lineage = null;
+    }
+    $page->refresh();
+    $check("reused styles follow a change of $name", $reused == $styles());
+}
+Phpromium\Css\InteractionState::hover(null);
+$page->focus(null);
 $press(ord('q'), 4);
 $check('ctrl+q', $read('isRunning') === false);
 exit($failures === 0 ? 0 : 1);
