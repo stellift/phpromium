@@ -212,7 +212,8 @@ foreach ([
 }
 foreach ([
     ['(display:grid)', true], ['not (display:grid)', false], ['(display:grid) and (not (display:inline-grid))', false], ['(display:nope)', false], ['(nope:1px)', false], ['selector(:has(a))', true],
-    ['selector(:bogus)', false], ['(-webkit-line-clamp:1)', true], ['(color:oklch(0 0 0)) or (nope:1)', true], ['(--x:1)', true], ['(aspect-ratio:1/1)', true],
+    ['selector(:bogus)', false], ['(-webkit-line-clamp:1)', true], ['(color:oklch(0 0 0)) or (nope:1)', true], ['(--x:1)', true], ['(aspect-ratio:1/1)', true], ['not ((-webkit-mask-image:none) or (mask-image:none))', false],
+    ['(backdrop-filter:blur(1px)) and (filter:none) and (-webkit-clip-path:none)', true], ['(mix-blend-mode:multiply)', false],
 ] as [$query, $expected]) {
     $check("supports $query", SupportsQuery::matches($query), $expected);
 }

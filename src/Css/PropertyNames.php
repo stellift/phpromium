@@ -70,6 +70,9 @@ final class PropertyNames
         '-webkit-padding-after' => 'padding-bottom',
     ];
     private const SUPPORTED = [
+        '-webkit-box-orient' => true,
+        '-webkit-line-clamp' => true,
+        '-webkit-text-fill-color' => true,
         'accent-color' => true,
         'align-content' => true,
         'align-items' => true,
@@ -86,6 +89,7 @@ final class PropertyNames
         'animation-timing-function' => true,
         'appearance' => true,
         'aspect-ratio' => true,
+        'backdrop-filter' => true,
         'background' => true,
         'background-attachment' => true,
         'background-clip' => true,
@@ -127,9 +131,14 @@ final class PropertyNames
         'bottom' => true,
         'box-shadow' => true,
         'box-sizing' => true,
+        'break-after' => true,
+        'break-before' => true,
+        'break-inside' => true,
         'caption-side' => true,
+        'caret-color' => true,
         'clear' => true,
         'clip' => true,
+        'clip-path' => true,
         'color' => true,
         'color-scheme' => true,
         'column-count' => true,
@@ -142,9 +151,6 @@ final class PropertyNames
         'column-span' => true,
         'column-width' => true,
         'columns' => true,
-        'break-after' => true,
-        'break-before' => true,
-        'break-inside' => true,
         'contain' => true,
         'container' => true,
         'container-name' => true,
@@ -157,6 +163,8 @@ final class PropertyNames
         'direction' => true,
         'display' => true,
         'fill' => true,
+        'fill-rule' => true,
+        'filter' => true,
         'flex' => true,
         'flex-basis' => true,
         'flex-direction' => true,
@@ -214,6 +222,13 @@ final class PropertyNames
         'margin-left' => true,
         'margin-right' => true,
         'margin-top' => true,
+        'mask' => true,
+        'mask-clip' => true,
+        'mask-image' => true,
+        'mask-origin' => true,
+        'mask-position' => true,
+        'mask-repeat' => true,
+        'mask-size' => true,
         'max-height' => true,
         'max-width' => true,
         'min-height' => true,
@@ -222,6 +237,7 @@ final class PropertyNames
         'object-position' => true,
         'opacity' => true,
         'order' => true,
+        'orphans' => true,
         'outline' => true,
         'outline-color' => true,
         'outline-offset' => true,
@@ -243,6 +259,7 @@ final class PropertyNames
         'place-self' => true,
         'pointer-events' => true,
         'position' => true,
+        'quotes' => true,
         'right' => true,
         'rotate' => true,
         'row-gap' => true,
@@ -252,6 +269,11 @@ final class PropertyNames
         'scrollbar-gutter' => true,
         'scrollbar-width' => true,
         'stroke' => true,
+        'stroke-dasharray' => true,
+        'stroke-dashoffset' => true,
+        'stroke-linecap' => true,
+        'stroke-linejoin' => true,
+        'stroke-miterlimit' => true,
         'stroke-width' => true,
         'tab-size' => true,
         'table-layout' => true,
@@ -276,14 +298,12 @@ final class PropertyNames
         'vertical-align' => true,
         'visibility' => true,
         'white-space' => true,
+        'widows' => true,
         'width' => true,
         'will-change' => true,
         'word-break' => true,
         'word-spacing' => true,
         'z-index' => true,
-        '-webkit-box-orient' => true,
-        '-webkit-line-clamp' => true,
-        '-webkit-text-fill-color' => true,
     ];
 
     /** @var array<string,?string> */
@@ -312,7 +332,7 @@ final class PropertyNames
         }
         if (str_starts_with($name, '-webkit-')) {
             $standard = substr($name, strlen('-webkit-'));
-            return self::isSupported($standard) || str_starts_with($standard, 'mask') || $standard === 'filter' || $standard === 'clip-path' ? $standard : null;
+            return self::isSupported($standard) || str_starts_with($standard, 'mask') ? $standard : null;
         }
 
         return preg_match('/^[a-z][a-z-]*$/', $name) ? $name : null;
