@@ -146,6 +146,7 @@ final class Interpreter
         $pc = $frame->pc;
         $handler = $frame->handler;
         $canOptimize = $frame->canOptimize;
+        $budget = Engine::LOOP_BUDGET;
         $exception = null;
 
         $depth = ++$engine->depth;
@@ -375,6 +376,9 @@ final class Interpreter
                             break;
                         case self::JUMP_LOOP:
                             $pc = $a;
+                            if (--$budget < 0) {
+                                $budget = $engine->checkInterrupts();
+                            }
                             $optimized = $canOptimize ? $engine->tiers->onLoop($code) : null;
                             if ($optimized !== null) {
                                 $snapshot = new Frame($callee, $frame->self, $frame->arguments, $frame->newTarget, $registers, $scope, $pc, $handler);
