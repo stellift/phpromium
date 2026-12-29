@@ -21,8 +21,13 @@ final class Conversions
             is_string($value) => $value !== '',
             is_int($value) => $value !== 0,
             is_float($value) => $value != 0 && !is_nan($value),
-            default => $value !== null && $value !== JsNull::Null,
+            default => $value !== null && $value !== JsNull::Null && !($value instanceof JsBigInt && $value->isZero()),
         };
+    }
+
+    public static function toUint32(int|float $value): int
+    {
+        return self::toInt32($value) & 0xFFFFFFFF;
     }
 
     public static function toInt32(int|float $value): int
@@ -53,7 +58,32 @@ final class Conversions
             $value === null => NAN,
             $value === JsNull::Null => 0,
             $value instanceof JsSymbol => $this->engine->throwError('TypeError', 'Cannot convert a Symbol value to a number'),
+            $value instanceof JsBigInt => $this->engine->throwError('TypeError', 'Cannot convert a BigInt value to a number'),
             default => $this->toNumber($this->toPrimitive($value, 'number')),
+        };
+    }
+
+    public function toNumeric(mixed $value): int|float|JsBigInt
+    {
+        if (is_int($value) || is_float($value)) {
+            return $value;
+        }
+        $primitive = $this->toPrimitive($value, 'number');
+
+        return $primitive instanceof JsBigInt ? $primitive : $this->toNumber($primitive);
+    }
+
+    public function toBigInt(mixed $value): JsBigInt
+    {
+        $primitive = $this->toPrimitive($value, 'number');
+        if (is_string($primitive)) {
+            return JsBigInt::parse($primitive) ?? $this->engine->throwError('SyntaxError', "Cannot convert $primitive to a BigInt");
+        }
+
+        return match (true) {
+            $primitive instanceof JsBigInt => $primitive,
+            is_bool($primitive) => JsBigInt::fromInteger((int) $primitive),
+            default => $this->engine->throwError('TypeError', 'Cannot convert ' . Inspector::summary($primitive) . ' to a BigInt'),
         };
     }
 
@@ -100,6 +130,7 @@ final class Conversions
             $value === null => 'undefined',
             $value === JsNull::Null => 'null',
             $value instanceof JsSymbol => $this->engine->throwError('TypeError', 'Cannot convert a Symbol value to a string'),
+            $value instanceof JsBigInt => $value->toString(),
             default => $this->toString($this->toPrimitive($value, 'string')),
         };
     }
@@ -180,8 +211,6 @@ final class Conversions
             $this->engine->throwError('TypeError', 'Cannot convert undefined or null to object');
         }
 
-        return $value instanceof JsSymbol
-            ? $this->engine->newObject([], $this->engine->realm->symbolPrototype)
-            : new JsPrimitiveWrapper($this->engine->properties->prototypeOf($value), $value);
+        return new JsPrimitiveWrapper($this->engine->properties->prototypeOf($value), $value);
     }
 }

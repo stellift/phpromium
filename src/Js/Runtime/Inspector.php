@@ -37,6 +37,7 @@ final class Inspector
             is_bool($value) => $value ? 'true' : 'false',
             is_float($value) => Conversions::floatToString($value),
             $value instanceof JsSymbol => $value->describe(),
+            $value instanceof JsBigInt => "{$value->toString()}n",
             is_int($value) => (string) $value,
             default => '<uninitialized>',
         };
@@ -47,13 +48,17 @@ final class Inspector
         if ($object instanceof JsError) {
             return self::formatError($object);
         }
+        if ($object instanceof JsProxy) {
+            return self::formatObject($object->target(), $depth);
+        }
         if ($object instanceof JsFunction || $depth > self::MAX_DEPTH) {
             return $object instanceof JsArray ? '[Array]' : self::summary($object);
         }
 
         return match (true) {
-            $object instanceof JsArray => self::wrap('[', self::formatItems($object->items, $depth), ']'),
-            $object instanceof JsCollection => "{$object->className()}(" . count($object->entries) . ') ' . self::wrap('{', self::formatEntries($object, $depth), '}'),
+            $object instanceof JsArray => self::wrap('[', self::formatItems($object->elements(), $depth), ']'),
+            $object instanceof JsTypedArray => "{$object->className()}({$object->length}) " . self::wrap('[', self::formatItems($object->toList(), $depth), ']'),
+            $object instanceof JsCollection => "{$object->className()}(" . $object->count() . ') ' . self::wrap('{', self::formatEntries($object, $depth), '}'),
             $object instanceof JsPromise => "Promise { {$object->describe()} }",
             $object instanceof JsRegExp => $object->source(),
             $object instanceof JsDate => is_nan($object->time) ? 'Invalid Date' : gmdate('Y-m-d\TH:i:s', (int) floor($object->time / 1000)) . sprintf('.%03dZ', $object->time % 1000),
@@ -72,10 +77,22 @@ final class Inspector
     /** @return list<string> */
     private static function formatItems(array $items, int $depth): array
     {
-        $formatted = array_map(static fn(mixed $item) => self::format($item, $depth + 1), array_slice($items, 0, self::MAX_ITEMS));
-        $hidden = count($items) - self::MAX_ITEMS;
+        $formatted = [];
+        $length = count($items);
+        for ($index = 0; $index < $length && count($formatted) < self::MAX_ITEMS; $index++) {
+            $start = $index;
+            while ($index < $length && $items[$index] === Hole::Absent) {
+                $index++;
+            }
+            if ($index > $start) {
+                $formatted[] = '<' . ($index - $start) . ' empty item' . ($index - $start > 1 ? 's>' : '>');
+                $index--;
+            } else {
+                $formatted[] = self::format($items[$index], $depth + 1);
+            }
+        }
 
-        return $hidden > 0 ? [...$formatted, "... mais $hidden"] : $formatted;
+        return $index < $length ? [...$formatted, '... more ' . ($length - $index)] : $formatted;
     }
 
     /** @return list<string> */

@@ -29,6 +29,35 @@ final class Iteration
         return $this->wrap($method->call($iterable, []));
     }
 
+    public function openAsync(mixed $iterable): AsyncIteratorRecord
+    {
+        $method = $iterable instanceof JsObject ? $iterable->get(JsSymbol::ASYNC_ITERATOR) : null;
+        $isSync = !$method instanceof JsFunction;
+        if ($isSync) {
+            $method = $this->engine->properties->getKeyed($iterable, JsSymbol::ITERATOR);
+        }
+        $iterator = $method instanceof JsFunction ? $method->call($iterable, []) : null;
+        if (!$iterator instanceof JsObject) {
+            $this->engine->throwError('TypeError', Inspector::summary($iterable) . ' is not async iterable');
+        }
+
+        return new AsyncIteratorRecord($this->engine, $iterator, $isSync);
+    }
+
+    public function result(mixed $value, bool $isDone): JsObject
+    {
+        return $this->engine->newObject(['value' => $value, 'done' => $isDone]);
+    }
+
+    public function isDone(mixed $result): bool
+    {
+        if (!$result instanceof JsObject) {
+            $this->engine->throwError('TypeError', 'Iterator result ' . Inspector::summary($result) . ' is not an object');
+        }
+
+        return Conversions::truthy($result->get('done'));
+    }
+
     private function wrap(mixed $iterator): IteratorRecord
     {
         return match (true) {
@@ -45,7 +74,7 @@ final class Iteration
             return new ListIteratorRecord(array_map('strval', array_keys(Strings::characters($object))));
         }
         $keys = [];
-        for ($current = $object instanceof JsObject ? $object : null; $current !== null; $current = $current->prototype) {
+        for ($current = $object instanceof JsObject ? $object : null; $current !== null; $current = $current->getPrototype()) {
             foreach ($current->enumerableKeys() as $key) {
                 $keys[$key] = (string) $key;
             }
@@ -58,7 +87,7 @@ final class Iteration
     public function toList(mixed $iterable): array
     {
         if ($iterable instanceof JsArray) {
-            return $iterable->items;
+            return $iterable->values();
         }
         $record = $this->open($iterable);
         $values = [];

@@ -6,7 +6,7 @@ namespace Phpromium\Js\Runtime;
 
 final class JsPrimitiveWrapper extends JsObject
 {
-    public function __construct(?JsObject $prototype, public readonly string|int|float|bool $value)
+    public function __construct(?JsObject $prototype, public readonly string|int|float|bool|JsSymbol|JsBigInt $value)
     {
         parent::__construct($prototype);
         if (is_string($value)) {
@@ -16,7 +16,13 @@ final class JsPrimitiveWrapper extends JsObject
 
     public function className(): string
     {
-        return is_string($this->value) ? 'String' : (is_bool($this->value) ? 'Boolean' : 'Number');
+        return match (true) {
+            is_string($this->value) => 'String',
+            is_bool($this->value) => 'Boolean',
+            $this->value instanceof JsSymbol => 'Symbol',
+            $this->value instanceof JsBigInt => 'BigInt',
+            default => 'Number',
+        };
     }
 
     public function get(string|int $key, mixed $receiver = null): mixed

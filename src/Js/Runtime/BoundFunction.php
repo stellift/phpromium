@@ -8,7 +8,7 @@ final class BoundFunction extends JsFunction
 {
     /** @param list<mixed> $boundArguments */
     public function __construct(
-        private readonly JsFunction $target,
+        public readonly JsFunction $target,
         private readonly mixed $boundSelf,
         private readonly array $boundArguments,
     ) {

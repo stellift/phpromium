@@ -11,6 +11,14 @@ final class JsSymbol
     public const HAS_INSTANCE = "\0@@hasInstance";
     public const TO_PRIMITIVE = "\0@@toPrimitive";
     public const TO_STRING_TAG = "\0@@toStringTag";
+    public const UNSCOPABLES = "\0@@unscopables";
+    public const SPECIES = "\0@@species";
+    public const IS_CONCAT_SPREADABLE = "\0@@isConcatSpreadable";
+    public const MATCH = "\0@@match";
+    public const MATCH_ALL = "\0@@matchAll";
+    public const REPLACE = "\0@@replace";
+    public const SEARCH = "\0@@search";
+    public const SPLIT = "\0@@split";
 
     /** @var array<string,JsSymbol> */
     private static array $byKey = [];
@@ -39,6 +47,11 @@ final class JsSymbol
     public static function fromKey(string $key): ?self
     {
         return self::$byKey[$key] ?? null;
+    }
+
+    public function registeredName(): ?string
+    {
+        return str_starts_with($this->key, "\0@for:") ? $this->description : null;
     }
 
     public function describe(): string

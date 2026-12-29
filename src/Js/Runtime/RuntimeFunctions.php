@@ -46,6 +46,16 @@ final class RuntimeFunctions
         return $this->engine->operators->typeOf($this->global->get($name));
     }
 
+    public function hasBinding(JsObject $object, string $name): bool
+    {
+        if (!$object->has($name)) {
+            return false;
+        }
+        $hidden = $object->get(JsSymbol::UNSCOPABLES);
+
+        return !$hidden instanceof JsObject || !Conversions::truthy($hidden->get($name));
+    }
+
     public function throwUninitialized(string $name): never
     {
         $this->engine->throwError('ReferenceError', "Cannot access '$name' before initialization");
@@ -78,12 +88,13 @@ final class RuntimeFunctions
 
     public function getSuper(JsObject $home, mixed $key, mixed $self): mixed
     {
-        return $home->prototype?->get($this->engine->conversions->toPropertyKey($key), $self);
+        return $home->getPrototype()?->get($this->engine->conversions->toPropertyKey($key), $self);
     }
 
     public function defineField(JsObject $object, mixed $key, mixed $value): void
     {
-        $object->define($this->engine->conversions->toPropertyKey($key), $value);
+        $name = is_string($key) ? $key : $this->engine->conversions->toPropertyKey($key);
+        $object->define($name, $value, is_string($name) && str_starts_with($name, "\0#") ? JsObject::HIDDEN : 0);
     }
 
     public function defineMethod(JsObject $object, mixed $key, mixed $value): void
@@ -110,8 +121,13 @@ final class RuntimeFunctions
         if (!$source instanceof JsObject) {
             return;
         }
-        $excluded = array_flip(array_map($this->engine->conversions->toPropertyKey(...), $excludedKeys));
-        foreach ($source->enumerableKeys() as $key) {
+        $excluded = $excludedKeys === [] ? [] : array_flip(array_map($this->engine->conversions->toPropertyKey(...), $excludedKeys));
+        if ($source::class === JsObject::class && $source->flags === [] && $source->accessors === [] && $target->flags === [] && $target->accessors === []) {
+            $copied = $excluded === [] ? $source->properties : array_diff_key($source->properties, $excluded);
+            $target->properties = $target->properties === [] ? $copied : array_replace($target->properties, $copied);
+            return;
+        }
+        foreach ($source->copyableKeys() as $key) {
             if (!isset($excluded[$key])) {
                 $target->define($key, $source->get($key));
             }
@@ -125,7 +141,12 @@ final class RuntimeFunctions
 
     public function newRegExp(string $pattern, string $flags): JsRegExp
     {
-        $regexp = new JsRegExp($this->engine->realm->regExpPrototype, $pattern, $flags);
+        $sorted = str_split($flags);
+        sort($sorted);
+        if (preg_match('/^(?:([dgimsuvy])(?!.*\1))*$/D', $flags) !== 1) {
+            $this->engine->throwError('SyntaxError', "Invalid flags supplied to RegExp constructor '$flags'");
+        }
+        $regexp = new JsRegExp($this->engine->realm->regExpPrototype, $pattern, implode('', $sorted));
         if (!$regexp->isValid()) {
             $this->engine->throwError('SyntaxError', "Invalid regular expression: /$pattern/");
         }
@@ -133,14 +154,22 @@ final class RuntimeFunctions
         return $regexp;
     }
 
+    public function templateObject(CodeObject $code, int $index): JsArray
+    {
+        return $code->templateObjects[$index] ??= $this->createTemplate(...$code->templates[$index]);
+    }
+
     /**
-     * @param list<string> $cooked
+     * @param list<?string> $cooked
      * @param list<string> $raw
      */
-    public function templateObject(array $cooked, array $raw): JsArray
+    private function createTemplate(array $cooked, array $raw): JsArray
     {
         $strings = $this->engine->newArray($cooked);
-        $strings->define('raw', $this->engine->newArray($raw), JsObject::HIDDEN);
+        $rawStrings = $this->engine->newArray($raw);
+        $rawStrings->freeze();
+        $strings->define('raw', $rawStrings, JsObject::HIDDEN);
+        $strings->freeze();
 
         return $strings;
     }
@@ -204,9 +233,8 @@ final class RuntimeFunctions
             $this->engine->throwError('TypeError', 'Super constructor is not a constructor');
         }
         $self = $parent->construct($arguments->items, $newTarget);
-        $this->engine->initializeFields($class, $self);
 
-        return $self;
+        return $class->initialize($self);
     }
 
     public function constructResult(mixed $returned, mixed $self): JsObject
@@ -229,11 +257,33 @@ final class RuntimeFunctions
     public function yieldDelegate(mixed $iterable): mixed
     {
         $record = $this->engine->iteration->open($iterable);
-        while ($record->advance()) {
-            $this->yieldValue($record->value);
+        [$mode, $value] = [JsGenerator::NEXT, null];
+        while ($record->resume($mode, $value)) {
+            [$mode, $value] = Fiber::suspend($record->value);
         }
 
-        return $record->returnValue;
+        return $mode === JsGenerator::RETURN ? throw new GeneratorReturn($record->returnValue) : $record->returnValue;
+    }
+
+    public function asyncYield(mixed $value): mixed
+    {
+        [$mode, $received] = Fiber::suspend(new AsyncYield($value));
+
+        return $this->receive([$mode, $mode === JsGenerator::RETURN ? $this->await($received) : $received]);
+    }
+
+    public function asyncYieldDelegate(mixed $iterable): mixed
+    {
+        $record = $this->engine->iteration->openAsync($iterable);
+        [$mode, $value] = [JsGenerator::NEXT, null];
+        while (true) {
+            $result = $this->await($record->resume($mode, $value));
+            if ($this->engine->iteration->isDone($result)) {
+                $value = $result->get('value');
+                return $mode === JsGenerator::RETURN ? throw new GeneratorReturn($value) : $value;
+            }
+            [$mode, $value] = Fiber::suspend(new AsyncYield($result->get('value')));
+        }
     }
 
     public function await(mixed $value): mixed

@@ -25,21 +25,25 @@ final class NativeFunction extends JsFunction
 
     public function call(mixed $self, array $arguments): mixed
     {
-        return $this->run($self, $arguments, null);
+        try {
+            return ($this->body)($self, $arguments, null);
+        } catch (TypeError $error) {
+            $this->failInvocation($error);
+        }
     }
 
     public function construct(array $arguments, JsObject $newTarget): JsObject
     {
-        return $this->run(null, $arguments, $newTarget);
+        try {
+            return ($this->body)(null, $arguments, $newTarget);
+        } catch (TypeError $error) {
+            $this->failInvocation($error);
+        }
     }
 
-    private function run(mixed $self, array $arguments, ?JsObject $newTarget): mixed
+    private function failInvocation(TypeError $error): never
     {
-        try {
-            return ($this->body)($self, $arguments, $newTarget);
-        } catch (TypeError $error) {
-            $this->engine->throwError('TypeError', "Illegal invocation of {$this->name}: {$error->getMessage()}");
-        }
+        $this->engine->throwError('TypeError', "Illegal invocation of {$this->name}: {$error->getMessage()}");
     }
 
     public function isConstructor(): bool

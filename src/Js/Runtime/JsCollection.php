@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace Phpromium\Js\Runtime;
 
+use Generator;
+
 final class JsCollection extends JsObject
 {
-    /** @var array<string,array{mixed,mixed}> */
-    public array $entries = [];
+    /** @var array<string,array{mixed,mixed,int}> */
+    private array $entries = [];
+    private int $serial = 0;
 
     public function __construct(?JsObject $prototype, private readonly string $className)
     {
@@ -19,9 +22,20 @@ final class JsCollection extends JsObject
         return $this->className;
     }
 
+    public function count(): int
+    {
+        return count($this->entries);
+    }
+
+    public function clear(): void
+    {
+        $this->entries = [];
+    }
+
     public function put(mixed $key, mixed $value): void
     {
-        $this->entries[self::identity($key)] = [$key, $value];
+        $identity = self::identity($key);
+        $this->entries[$identity] = [$key === -0.0 ? 0 : $key, $value, $this->entries[$identity][2] ?? ++$this->serial];
     }
 
     public function contains(mixed $key): bool
@@ -43,6 +57,22 @@ final class JsCollection extends JsObject
         return $existed;
     }
 
+    /** @return Generator<int,array{mixed,mixed}> */
+    public function visit(): Generator
+    {
+        $last = 0;
+        do {
+            $previous = $last;
+            foreach ($this->entries as $identity => [, , $serial]) {
+                $entry = $this->entries[$identity] ?? null;
+                if ($serial > $last && $entry !== null && $entry[2] === $serial) {
+                    $last = $serial;
+                    yield [$entry[0], $entry[1]];
+                }
+            }
+        } while ($last !== $previous && $this->serial > $last);
+    }
+
     private static function identity(mixed $key): string
     {
         return match (true) {
@@ -52,6 +82,7 @@ final class JsCollection extends JsObject
             is_float($key) => $key === floor($key) && abs($key) < 2 ** 53 ? 'n' . (int) $key : "f$key",
             is_bool($key) => $key ? 'true' : 'false',
             $key === null => 'undefined',
+            $key instanceof JsBigInt => "b{$key->toString()}",
             default => 'o' . spl_object_id($key),
         };
     }

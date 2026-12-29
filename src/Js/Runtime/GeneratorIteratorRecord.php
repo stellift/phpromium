@@ -10,11 +10,16 @@ final class GeneratorIteratorRecord extends IteratorRecord
 
     public function advance(): bool
     {
-        [$value, $done] = $this->generator->resume(JsGenerator::NEXT, null);
-        $this->value = $done ? null : $value;
-        $this->returnValue = $done ? $value : null;
+        return $this->resume(JsGenerator::NEXT, null);
+    }
 
-        return !$done;
+    public function resume(string $mode, mixed $value): bool
+    {
+        [$value, $isDone] = $this->generator->resume($mode, $value);
+        $this->value = $isDone ? null : $value;
+        $this->returnValue = $isDone ? $value : null;
+
+        return !$isDone;
     }
 
     public function close(): void

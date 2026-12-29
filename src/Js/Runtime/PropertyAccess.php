@@ -32,6 +32,9 @@ final class PropertyAccess
         if (is_int($key) && $target instanceof JsArray) {
             return $target->items[$key] ?? $target->get($key);
         }
+        if ($target instanceof JsTypedArray && is_int($key)) {
+            return $target->get($key);
+        }
         if ($target === null || $target === JsNull::Null) {
             $this->failNullish($target, 'read', $this->engine->conversions->toPropertyKey($key));
         }
@@ -72,6 +75,7 @@ final class PropertyAccess
             is_int($value), is_float($value) => $realm->numberPrototype,
             is_bool($value) => $realm->booleanPrototype,
             $value instanceof JsSymbol => $realm->symbolPrototype,
+            $value instanceof JsBigInt => $realm->bigIntPrototype,
             $value instanceof JsObject => $value,
             default => $this->failNullish($value, 'read', $key),
         };

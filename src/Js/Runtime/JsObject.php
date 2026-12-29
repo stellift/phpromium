@@ -10,6 +10,9 @@ class JsObject
     public const READ_ONLY = 2;
     public const LOCKED = 4;
 
+    /** @var array<string|int,true> */
+    private static array $guardedKeys = ['name' => true, 'length' => true];
+
     /** @var array<string|int,mixed> */
     public array $properties = [];
     /** @var array<string|int,Accessor> */
@@ -27,14 +30,21 @@ class JsObject
 
     public function get(string|int $key, mixed $receiver = null): mixed
     {
-        if (array_key_exists($key, $this->properties)) {
-            return $this->properties[$key];
-        }
-        if (isset($this->accessors[$key])) {
-            return $this->accessors[$key]->getter?->call($receiver ?? $this, []);
-        }
+        $object = $this;
+        do {
+            if (isset($object->properties[$key])) {
+                return $object->properties[$key];
+            }
+            if (isset($object->accessors[$key])) {
+                return $object->accessors[$key]->getter?->call($receiver ?? $this, []);
+            }
+            if (array_key_exists($key, $object->properties)) {
+                return null;
+            }
+            $object = $object->prototype;
+        } while ($object !== null && $object::class === self::class);
 
-        return $this->prototype?->get($key, $receiver ?? $this);
+        return $object?->get($key, $receiver ?? $this);
     }
 
     public function set(string|int $key, mixed $value): bool
@@ -46,16 +56,40 @@ class JsObject
             $this->properties[$key] = $value;
             return true;
         }
-        $accessor = $this->findAccessor($key);
-        if ($accessor !== null) {
-            $accessor->setter?->call($this, [$value]);
-            return $accessor->setter !== null;
+        $inherited = isset(self::$guardedKeys[$key]) ? $this->findInherited($key) : true;
+        if ($inherited instanceof Accessor) {
+            $inherited->setter?->call($this, [$value]);
+            return $inherited->setter !== null;
         }
-        if ($this->extensible) {
+        if ($inherited && $this->extensible) {
             $this->properties[$key] = $value;
         }
 
-        return $this->extensible;
+        return $inherited && $this->extensible;
+    }
+
+    public function setFor(string|int $key, mixed $value, JsObject $receiver): bool
+    {
+        if ($receiver === $this) {
+            return $this->set($key, $value);
+        }
+        $inherited = $this->findInherited($key);
+        if ($inherited instanceof Accessor) {
+            $inherited->setter?->call($receiver, [$value]);
+            return $inherited->setter !== null;
+        }
+        if (!$inherited) {
+            return false;
+        }
+        if (!$receiver instanceof ProxyObject) {
+            return $receiver->set($key, $value);
+        }
+        if ($receiver->target() === $this) {
+            return $receiver->storeOwn($key, $value);
+        }
+        $receiver->define($key, $value);
+
+        return true;
     }
 
     private function isReadOnly(string|int $key): bool
@@ -63,18 +97,52 @@ class JsObject
         return (($this->flags[$key] ?? 0) & self::READ_ONLY) !== 0;
     }
 
-    private function findAccessor(string|int $key): ?Accessor
+    private function findInherited(string|int $key): Accessor|bool
     {
         for ($object = $this; $object !== null; $object = $object->prototype) {
             if (isset($object->accessors[$key])) {
                 return $object->accessors[$key];
             }
             if (array_key_exists($key, $object->properties)) {
-                return null;
+                return !$object->isReadOnly($key);
             }
         }
 
-        return null;
+        return true;
+    }
+
+    public function getPrototype(): ?JsObject
+    {
+        return $this->prototype;
+    }
+
+    public function setPrototype(?JsObject $prototype): bool
+    {
+        if ($prototype === $this->prototype) {
+            return true;
+        }
+        for ($object = $prototype; $object !== null; $object = $object->prototype) {
+            if ($object === $this) {
+                return false;
+            }
+        }
+        if ($this->extensible) {
+            $this->prototype = $prototype;
+        }
+
+        return $this->extensible;
+    }
+
+    public function isExtensible(): bool
+    {
+        return $this->extensible;
+    }
+
+    public function preventExtensions(): bool
+    {
+        $this->extensible = false;
+
+        return true;
     }
 
     public function hasOwn(string|int $key): bool
@@ -108,6 +176,7 @@ class JsObject
     {
         $existing = $this->accessors[$key] ?? null;
         unset($this->properties[$key]);
+        self::$guardedKeys[$key] = true;
         $this->accessors[$key] = new Accessor($getter ?? $existing?->getter, $setter ?? $existing?->setter);
         $this->setFlags($key, $flags);
     }
@@ -118,6 +187,9 @@ class JsObject
             unset($this->flags[$key]);
         } else {
             $this->flags[$key] = $flags;
+            if (($flags & self::READ_ONLY) !== 0) {
+                self::$guardedKeys[$key] = true;
+            }
         }
     }
 
@@ -148,11 +220,38 @@ class JsObject
         return $keys;
     }
 
+    /** @return list<string> */
+    public function copyableKeys(): array
+    {
+        $keys = $this->enumerableKeys();
+        foreach ($this->properties + $this->accessors as $key => $value) {
+            if (is_string($key) && str_starts_with($key, "\0@") && (($this->flags[$key] ?? 0) & self::HIDDEN) === 0) {
+                $keys[] = $key;
+            }
+        }
+
+        return $keys;
+    }
+
+    public function seal(): void
+    {
+        $this->extensible = false;
+        foreach ($this->ownKeys() as $key) {
+            $this->flags[$key] = ($this->flags[$key] ?? 0) | self::LOCKED;
+        }
+    }
+
+    public function isSealed(): bool
+    {
+        return !$this->extensible && array_all(array_keys($this->properties + $this->accessors), fn(string|int $key) => (($this->flags[$key] ?? 0) & self::LOCKED) !== 0);
+    }
+
     public function freeze(): void
     {
         $this->extensible = false;
         foreach ($this->ownKeys() as $key) {
             $this->flags[$key] = ($this->flags[$key] ?? 0) | self::READ_ONLY | self::LOCKED;
+            self::$guardedKeys[$key] = true;
         }
     }
 

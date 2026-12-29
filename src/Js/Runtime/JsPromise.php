@@ -80,7 +80,7 @@ final class JsPromise extends JsObject
 
     public function then(mixed $onFulfilled, mixed $onRejected): self
     {
-        $next = new self($this->engine);
+        $next = new self($this->engine, $this->prototype);
         $this->subscribe(
             $this->reaction($next, $onFulfilled, $next->resolve(...)),
             $this->reaction($next, $onRejected, $next->reject(...)),

@@ -20,17 +20,40 @@ final class ScriptFunction extends JsFunction
         public readonly ?Scope $scope,
         public readonly ?JsObject $homeObject = null,
     ) {
-        parent::__construct($engine->realm->functionPrototype);
+        $literal = $code->literal;
+        $this->prototype = $literal->isAsync || $literal->isGenerator ? $engine->realm->functionPrototypeOf($literal) : $engine->realm->functionPrototype;
     }
 
     public function call(mixed $self, array $arguments): mixed
     {
-        return $this->engine->invoke($this, $self, $arguments);
+        $entry = $this->code->directEntry;
+
+        return $entry === null ? $this->engine->invoke($this, $self, $arguments) : $entry($this->engine, $this, $self, $arguments, null, null);
     }
 
     public function construct(array $arguments, JsObject $newTarget): JsObject
     {
-        return $this->engine->constructScript($this, $arguments, $newTarget);
+        $engine = $this->engine;
+        $literal = $this->code->literal;
+        if ($literal->kind === FunctionLiteral::DERIVED_CONSTRUCTOR) {
+            return $literal->isImplicitConstructor && $this->prototype instanceof JsFunction
+                ? $this->initialize($this->prototype->construct($arguments, $newTarget))
+                : $engine->execute($this, null, $arguments, $newTarget);
+        }
+        $self = $this->initialize(new JsObject($engine->prototypeFor($newTarget, $engine->realm->objectPrototype)));
+        $compiled = $this->code->compiled;
+        $result = $compiled === null ? $engine->execute($this, $self, $arguments, $newTarget) : $compiled($engine, $this, $self, $arguments, $newTarget, null);
+
+        return $result instanceof JsObject ? $result : $self;
+    }
+
+    public function initialize(JsObject $self): JsObject
+    {
+        foreach ($this->fieldInitializers as $initializer) {
+            $this->engine->execute($initializer, $self, []);
+        }
+
+        return $self;
     }
 
     public function isConstructor(): bool
@@ -80,7 +103,7 @@ final class ScriptFunction extends JsFunction
         parent::define('name', $literal->name, self::HIDDEN | self::READ_ONLY);
         parent::define('length', $literal->arity(), self::HIDDEN | self::READ_ONLY);
         if ($literal->isGenerator) {
-            parent::define('prototype', $this->engine->newObject([], $this->engine->realm->generatorPrototype), self::HIDDEN);
+            parent::define('prototype', $this->engine->newObject([], $literal->isAsync ? $this->engine->realm->asyncGeneratorPrototype : $this->engine->realm->generatorPrototype), self::HIDDEN);
         } elseif ($literal->isConstructor()) {
             $this->createPrototype($literal);
         }
