@@ -1,0 +1,66 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Phpromium\Layout\Inline;
+
+use Phpromium\Layout\IntrinsicSizer;
+
+final class InlineIntrinsicSizer
+{
+    /**
+     * @param list<InlineItem> $items
+     * @return array{float,float}
+     */
+    public static function measure(array $items, IntrinsicSizer $intrinsic): array
+    {
+        $minimum = $maximum = $segment = $line = $space = 0.0;
+        $hasContent = false;
+        foreach ($items as $item) {
+            switch ($item->kind) {
+                case InlineKind::Word:
+                case InlineKind::PreservedSpace:
+                    $minimum = max($minimum, $segment);
+                    $segment = ($item->breaksBefore ? 0.0 : $segment) + $item->width;
+                    $line += $space + $item->width;
+                    $space = 0.0;
+                    $hasContent = true;
+                    break;
+                case InlineKind::Open:
+                case InlineKind::Close:
+                    $segment += $item->width;
+                    $line += $item->width;
+                    break;
+                case InlineKind::Space:
+                    if ($item->wraps) {
+                        $minimum = max($minimum, $segment);
+                        $segment = 0.0;
+                    } elseif ($hasContent && $space === 0.0) {
+                        $segment += $item->width;
+                    }
+                    $space = $hasContent ? $item->width : 0.0;
+                    break;
+                case InlineKind::Atomic:
+                case InlineKind::Floating:
+                    [$boxMinimum, $boxMaximum] = $intrinsic->outerSizes($item->box);
+                    $minimum = max($minimum, $segment, $boxMinimum);
+                    $segment = $item->wraps ? 0.0 : $segment + $boxMinimum;
+                    $line += $space + $boxMaximum;
+                    $space = 0.0;
+                    $hasContent = $hasContent || $item->kind === InlineKind::Atomic;
+                    break;
+                case InlineKind::LineBreak:
+                    $minimum = max($minimum, $segment);
+                    $maximum = max($maximum, $line);
+                    $segment = $line = $space = 0.0;
+                    $hasContent = false;
+                    break;
+                case InlineKind::Absolute:
+                    break;
+            }
+        }
+        $minimum = max($minimum, $segment);
+
+        return [$minimum, max($maximum, $line, $minimum)];
+    }
+}

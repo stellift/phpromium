@@ -8,10 +8,11 @@ enum InlineKind
 {
     case Word;
     case Space;
+    case PreservedSpace;
     case LineBreak;
-    case Indent;
-    case Anchor;
-    case Box;
+    case Open;
+    case Close;
+    case Atomic;
     case Floating;
     case Absolute;
 }

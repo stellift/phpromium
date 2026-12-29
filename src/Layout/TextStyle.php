@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace Phpromium\Layout;
 
-use Phpromium\Css\Color;
 use Phpromium\Css\Length;
 use Phpromium\Graphics\Font;
+use Phpromium\Paint\Style\StyleColor;
 
 final class TextStyle
 {
@@ -50,6 +50,6 @@ final class TextStyle
      */
     public static function color(array $style): array
     {
-        return Color::parse($style['color']) ?? self::FALLBACK_COLOR;
+        return StyleColor::parse($style['-webkit-text-fill-color'] ?? 'currentcolor', $style['color']) ?? self::FALLBACK_COLOR;
     }
 }
