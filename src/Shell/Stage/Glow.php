@@ -10,6 +10,9 @@ final class Glow
     private const SPREAD = 1500;
     private const LEVEL_STEP = 3;
     private const QUIET_LEVEL = 34;
+    private const SOFT_STEPS = 16;
+    private const SOFT_WIDTH = 2;
+    private const SOFT_RISE = 3;
 
     public readonly int $reach;
     /** @var list<array{float,int}> */
@@ -47,29 +50,51 @@ final class Glow
         if (count($light) === 1 && $light[0][1] === 0) {
             return $pieces;
         }
-        [$left, $top, $right, $bottom] = $this->quiet;
-        $isQuiet = $line >= $top && $line < $bottom;
-        $stops = $isQuiet ? [$left, $right, PHP_INT_MAX] : [PHP_INT_MAX];
+        $limits = $this->limits($line);
         $merged = [];
-        $ground = $shine = $first = $second = $stop = 0;
-        $firstCount = count($pieces);
-        $secondCount = count($light);
-        while ($first < $firstCount || $second < $secondCount || $stops[$stop] < $columns) {
+        $ground = $shine = $first = $second = $third = 0;
+        $limit = PHP_INT_MAX;
+        [$firstCount, $secondCount, $thirdCount] = [count($pieces), count($light), count($limits)];
+        while ($first < $firstCount || $second < $secondCount || $third < $thirdCount) {
             $nextFirst = $first < $firstCount ? $pieces[$first][0] : PHP_INT_MAX;
             $nextSecond = $second < $secondCount ? $light[$second][0] : PHP_INT_MAX;
-            $column = min($nextFirst, $nextSecond, $stops[$stop]);
+            $nextThird = $third < $thirdCount ? $limits[$third][0] : PHP_INT_MAX;
+            $column = min($nextFirst, $nextSecond, $nextThird);
             if ($nextFirst === $column) {
                 $ground = $pieces[$first++][1];
             }
             if ($nextSecond === $column) {
                 $shine = $light[$second++][1];
             }
-            if ($stops[$stop] === $column) {
-                $stop++;
+            if ($nextThird === $column) {
+                $limit = $limits[$third++][1];
             }
-            $merged[] = [$column, $isQuiet && $stop === 1 ? max($ground, min(self::QUIET_LEVEL, $ground + $shine)) : $ground + $shine];
+            if ($column >= $columns) {
+                break;
+            }
+            $merged[] = [$column, max($ground, min($limit, $ground + $shine))];
         }
 
         return $merged;
+    }
+
+    /** @return list<array{int,int}> first column and highest level of each piece around the quiet area */
+    private function limits(int $line): array
+    {
+        [$left, $top, $right, $bottom] = $this->quiet;
+        $before = $after = [];
+        $previous = PHP_INT_MAX;
+        for ($step = self::SOFT_STEPS; $step >= 0; $step--) {
+            $margin = $step * self::SOFT_WIDTH;
+            if ($line < $top - $margin || $line >= $bottom + $margin) {
+                break;
+            }
+            $level = self::QUIET_LEVEL + $step * self::SOFT_RISE;
+            $before[] = [max(0, $left - $margin), $level];
+            $after[] = [$right + $margin, $previous];
+            $previous = $level;
+        }
+
+        return [...$before, ...array_reverse($after)];
     }
 }

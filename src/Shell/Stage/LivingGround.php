@@ -17,7 +17,7 @@ final class LivingGround
     private const RISING = 0.05;
     private const LEANING = 0.06;
     private const NEGLIGIBLE = 0.01;
-    private const QUIET_MARGIN = 6;
+    private const QUIET_MARGIN = 3;
 
     private Horizon $horizon;
     /** @var list<string> */
