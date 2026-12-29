@@ -6,6 +6,7 @@ namespace Phpromium\Layout;
 
 use Phpromium\Dom\FormControl;
 use Phpromium\Dom\Node;
+use Phpromium\Dom\TextCaret;
 use Phpromium\Graphics\Font;
 use Phpromium\Layout\Display\DisplayList;
 use Phpromium\Layout\Display\ImageItem;
@@ -113,17 +114,21 @@ final class ReplacedRenderer
         $size = $node->style['font-size'];
         $isMultiline = $node->tag === 'textarea';
         $firstBaseline = $isMultiline ? $box->contentY + $size : $box->y + $height / 2 + $size * 0.35;
-        $caretX = $box->contentX;
-        $baseline = $firstBaseline;
+        $edges = [];
         foreach ($isMultiline ? explode("\n", $text) : [str_replace("\n", ' ', $text)] as $index => $line) {
             $line = self::visibleTail($line, $font, $size, $box->contentWidth);
             $width = $font->width($line, $size);
             $x = $box->contentX + ($node->style['text-align'] === 'center' ? max(0, ($box->contentWidth - $width) / 2) : 0);
             $baseline = $firstBaseline + $index * $size * ReplacedSizer::CONTROL_LINE_HEIGHT;
-            $caretX = $x + ($isEmpty ? 0 : $width);
+            $edges[] = [$x + ($isEmpty ? 0 : $width), $baseline];
             $this->display->add(new TextItem($x, $box->y, $width, $height, $node, $line, $font, $size, $color, $baseline));
         }
         if ($node->attribute(self::FOCUS_ATTRIBUTE) !== null) {
+            [$before, $after] = TextCaret::split($node);
+            $after = $isMultiline ? explode("\n", $after)[0] : $after;
+            $after = FormControl::type($node) === 'password' ? str_repeat('*', count(Font::chars($after))) : $after;
+            [$edge, $baseline] = $edges[$isMultiline ? min(substr_count($before, "\n"), count($edges) - 1) : 0];
+            $caretX = max($box->contentX, $edge - ($after === '' ? 0 : $font->width($after, $size)));
             $this->display->add(new RectangleItem($caretX, $baseline - $size * 0.85, 1, $size * 1.1, self::CARET_COLOR, $node));
         }
     }
