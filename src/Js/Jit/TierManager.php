@@ -29,6 +29,9 @@ final class TierManager
 
     public function onCall(CodeObject $code): ?Closure
     {
+        if ($code->optimizationDisabled) {
+            return null;
+        }
         $code->hotness += self::CALL_WEIGHT;
 
         return $code->hotness > self::HOT ? $this->optimize($code) : null;
@@ -36,7 +39,7 @@ final class TierManager
 
     public function onLoop(CodeObject $code): ?Closure
     {
-        return ++$code->hotness > self::HOT ? $this->optimize($code) : null;
+        return !$code->optimizationDisabled && ++$code->hotness > self::HOT ? $this->optimize($code) : null;
     }
 
     public function onDeoptimization(CodeObject $code, int $pc): void

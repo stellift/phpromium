@@ -14,6 +14,7 @@ use Phpromium\Js\Jit\Codegen\TaggedValue;
 use Phpromium\Js\Jit\Deoptimizer\Deoptimizer;
 use Phpromium\Js\Jit\Deoptimizer\DeoptimizeReason;
 use Phpromium\Js\Jit\Deoptimizer\TranslatedFrame;
+use Phpromium\Js\Jit\InterpreterTier;
 use Phpromium\Js\Jit\Tier;
 use Phpromium\Js\Runtime\ScriptFunction;
 use RuntimeException;
@@ -97,10 +98,20 @@ final class MaglevTier implements Tier
         $state = $this->stateOf($code);
         $state->fallback ??= $this->fallbackTier->compile($code);
         if ($state->isDisabled && $code->compiled !== null) {
-            $code->install($state->fallback);
+            $this->replace($code, $state->fallback);
         }
 
         return $state->fallback;
+    }
+
+    private function replace(CodeObject $code, Closure $fallback): void
+    {
+        if ($this->fallbackTier instanceof InterpreterTier) {
+            $code->discardOptimizedCode();
+            $code->optimizationDisabled = true;
+        } else {
+            $code->install($fallback);
+        }
     }
 
     private function prepare(Engine $engine, ScriptFunction $function, array $arguments, ?Frame $frame): ?NativeCode
