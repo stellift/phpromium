@@ -1,0 +1,8 @@
+#!/usr/bin/env -S php -d opcache.enable_cli=1 -d opcache.jit=1235 -d opcache.jit_buffer_size=64M -d ffi.enable=1 -d memory_limit=1G
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/src/autoload.php';
+
+exit(Phpromium\Cli::main(array_slice($argv, 1)));
