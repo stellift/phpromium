@@ -51,8 +51,10 @@ final class RegisterOptimizer
         $optimizer = new self($code);
         $optimizer->chooseConstants();
         $optimizer->propagate();
-        $optimizer->computeLiveness();
-        $optimizer->removeDeadWrites();
+        if ($optimizer->hasPureWrites()) {
+            $optimizer->computeLiveness();
+            $optimizer->removeDeadWrites();
+        }
         $optimizer->compact();
     }
 
@@ -170,6 +172,17 @@ final class RegisterOptimizer
         }
     }
 
+    private function hasPureWrites(): bool
+    {
+        foreach ($this->instructions as $pc => $instruction) {
+            if (isset(self::PURE[$instruction[0]]) && !isset($this->removed[$pc])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private function isInitialized(int $register): bool
     {
         $first = $this->code->registerCount - count($this->code->constants);
@@ -212,6 +225,7 @@ final class RegisterOptimizer
     private function summarize(int $start, int $end): array
     {
         $used = $defined = [];
+        $firstConstant = $this->code->registerCount - count($this->code->constants);
         for ($pc = $start; $pc < $end; $pc++) {
             if (isset($this->removed[$pc])) {
                 continue;
@@ -219,7 +233,7 @@ final class RegisterOptimizer
             $instruction = $this->instructions[$pc];
             foreach ($this->reads[$instruction[0]] as $operand) {
                 foreach ((array) $instruction[$operand] as $register) {
-                    if (!isset($defined[$register])) {
+                    if ($register < $firstConstant && !isset($defined[$register])) {
                         $used[$register] = true;
                     }
                 }
