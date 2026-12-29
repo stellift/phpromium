@@ -32,6 +32,7 @@ final class FaviconLoader
         $this->cancel();
         $reference = self::reference($page);
         if ($reference === null) {
+            $tab->favicon = null;
             return;
         }
         $this->address = Url::resolve($page->baseUrl, $reference);

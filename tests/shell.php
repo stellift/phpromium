@@ -594,4 +594,7 @@ $isRestyled = $call('restyleLate') && !$read('needsRestyle') && $page->expectedS
 $shell->pressKey(new Key(ord('D'), 5));
 $call('obeyShell');
 $check('only slow pages change after the circle', $isLate && $isRestyled && !$read('needsRestyle') && $shell->isRevealing);
+$shell->tabs->active->favicon = ['w' => 1, 'h' => 1, 'rows' => ["\0\0\0\0"], 'alpha' => false, 'key' => 'old'];
+new Phpromium\Shell\Icons\FaviconLoader()->request($shell->tabs->active, $page);
+$check('the start page drops the icon of the site before', $shell->tabs->active->favicon === null);
 exit($failures === 0 ? 0 : 1);
