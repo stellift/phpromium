@@ -212,7 +212,7 @@ final class Browser
 
     private function processEvents(float $wait): bool
     {
-        $isDirty = $isResized = false;
+        $isDirty = false;
         $motion = null;
         for ($event = $this->events->next($wait); $event !== null && $this->isRunning; $event = $this->events->next(0)) {
             if ($event[0] !== 'move' && $motion !== null) {
@@ -224,7 +224,6 @@ final class Browser
                 continue;
             }
             match ($event[0]) {
-                'resize' => $isResized = true,
                 'key' => $this->pressKey(new Key($event[1], $event[2])),
                 'press' => $this->press($event[1], $event[2], $event[3]),
                 'release' => $this->release($event[1], $event[2], $event[3]),
@@ -235,7 +234,6 @@ final class Browser
             $isDirty = $isDirty || (!$this->isShellBusy && in_array($event[0], ['key', 'press', 'paste'], true));
         }
         $motion === null || $this->movePointer(...$motion);
-        $isResized && $this->shell->resize(max(200, $this->window->width), max(120, $this->window->height));
 
         return $isDirty;
     }
@@ -290,9 +288,15 @@ final class Browser
             CommandKind::Open => $this->navigate(new Request($command->url)),
             CommandKind::Travel => $this->travel($command->steps),
             CommandKind::Reload => $this->reload(),
+            CommandKind::Stop => $this->stop(),
             CommandKind::Restyle => $this->restyle(),
             CommandKind::Quit => $this->quit(),
         };
+    }
+
+    private function stop(): void
+    {
+        $this->page === null ? $this->navigate(new Request(PageLoader::HOME_URL)) : $this->shell->stopLoading($this->tab, $this->page->url);
     }
 
     private function restyle(): void
@@ -356,9 +360,14 @@ final class Browser
         $scroll = $tab->scroll;
         $this->navigate(new Request($tab->url), $tab->history->length() === 0);
         if ($this->tab === $tab && $this->page !== null && $scroll > 0) {
-            $this->restoredScroll = $scroll;
-            $this->scrollTo($scroll);
+            $this->restoreScroll($scroll);
         }
+    }
+
+    private function restoreScroll(float $scroll): void
+    {
+        $this->restoredScroll = $scroll;
+        $this->scrollTo($scroll);
     }
 
     private function stayResponsive(): void
@@ -495,7 +504,11 @@ final class Browser
 
     private function reload(): void
     {
+        [$previous, $scroll] = [$this->page, $this->scroll];
         $this->navigate(new Request($this->page->url ?? $this->tab->url), false);
+        if ($previous !== null && $this->page !== $previous && $scroll > 0) {
+            $this->restoreScroll($scroll);
+        }
     }
 
     private function travel(int $steps): void
