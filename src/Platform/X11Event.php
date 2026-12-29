@@ -20,6 +20,7 @@ enum X11Event: int
     case UnmapNotify = 18;
     case MapNotify = 19;
     case ConfigureNotify = 22;
+    case PropertyNotify = 28;
     case SelectionRequest = 30;
     case SelectionNotify = 31;
     case ClientMessage = 33;

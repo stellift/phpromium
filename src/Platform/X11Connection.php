@@ -15,6 +15,8 @@ final class X11Connection
     private const SETUP_ACCEPTED = 1;
     private const PACKET_SIZE = 32;
     private const READ_SIZE = 65536;
+    private const MAX_NUMBERS = 1024;
+    private const BITS_PER_NUMBER = 32;
 
     public readonly X11Setup $setup;
     /** @var resource */
@@ -22,6 +24,9 @@ final class X11Connection
     private string $buffer = '';
     /** @var list<string> */
     private array $pendingEvents = [];
+    private int $resourceCount = 0;
+    /** @var array<string,int> */
+    private array $atoms = [];
 
     public function __construct()
     {
@@ -63,8 +68,18 @@ final class X11Connection
 
     public function request(X11Request $request, int $detail, string $payload): void
     {
+        $this->requestExtension($request->value, $detail, $payload);
+    }
+
+    public function requestExtension(int $opcode, int $detail, string $payload): void
+    {
         $payload = self::pad($payload);
-        $this->send(pack('CCv', $request->value, $detail, 1 + (strlen($payload) >> 2)) . $payload);
+        $this->send(pack('CCv', $opcode, $detail, 1 + (strlen($payload) >> 2)) . $payload);
+    }
+
+    public function newId(): int
+    {
+        return $this->setup->resourceBase + $this->resourceCount++;
     }
 
     public function awaitReply(): string
@@ -84,9 +99,41 @@ final class X11Connection
 
     public function internAtom(string $name): int
     {
-        $this->request(X11Request::InternAtom, 0, pack('vx2', strlen($name)) . $name);
+        $this->requestAtom($name);
 
+        return $this->receiveAtom();
+    }
+
+    private function requestAtom(string $name): void
+    {
+        $this->request(X11Request::InternAtom, 0, pack('vx2', strlen($name)) . $name);
+    }
+
+    private function receiveAtom(): int
+    {
         return unpack('V', $this->awaitReply(), 8)[1];
+    }
+
+    public function atom(X11Atom $atom): int
+    {
+        if ($this->atoms === []) {
+            array_map(fn(X11Atom $atom) => $this->requestAtom($atom->value), X11Atom::cases());
+            foreach (X11Atom::cases() as $case) {
+                $this->atoms[$case->value] = $this->receiveAtom();
+            }
+        }
+
+        return $this->atoms[$atom->value];
+    }
+
+    /** @return list<int> */
+    public function readNumbers(int $window, int $property, int $type): array
+    {
+        $this->request(X11Request::GetProperty, 0, pack('V5', $window, $property, $type, 0, self::MAX_NUMBERS));
+        $reply = $this->awaitReply();
+        $count = ord($reply[1]) === self::BITS_PER_NUMBER ? unpack('V', $reply, 16)[1] : 0;
+
+        return $count === 0 ? [] : array_values(unpack("V$count", $reply, self::PACKET_SIZE));
     }
 
     public function changeProperty(int $window, int $property, int $type, int $bitsPerItem, string $data): void
