@@ -6,13 +6,14 @@ namespace Phpromium\Css;
 
 final class Splitter
 {
-    private const WHITESPACE = " \t\r\n\f";
+    private const SPECIAL = "(\"'\\[{";
+    private const PROTECTED = '\\\\.|"(?:[^"\\\\]|\\\\.)*+"|\'(?:[^\'\\\\]|\\\\.)*+\'|(?<nested>[(\[{](?:[^()\[\]{}"\'\\\\]++|\\\\.|"(?:[^"\\\\]|\\\\.)*+"|\'(?:[^\'\\\\]|\\\\.)*+\'|(?&nested))*+[)\]}]?)|[()\[\]{}"\'\\\\]';
 
     /** @return list<string> */
     public static function split(string $source, string $separator): array
     {
-        if (str_contains($source, '(')) {
-            return self::splitOutsideParentheses($source, $separator);
+        if (strpbrk($source, self::SPECIAL) !== false) {
+            return self::splitOutsideNesting($source, $separator);
         }
 
         return $separator === ' '
@@ -21,26 +22,14 @@ final class Splitter
     }
 
     /** @return list<string> */
-    private static function splitOutsideParentheses(string $source, string $separator): array
+    private static function splitOutsideNesting(string $source, string $separator): array
     {
-        $separators = $separator === ' ' ? self::WHITESPACE : $separator;
-        $items = [];
-        $depth = 0;
-        $start = 0;
-        $length = strlen($source);
-        for ($offset = 0; $offset < $length; $offset++) {
-            $character = $source[$offset];
-            if ($character === '(') {
-                $depth++;
-            } elseif ($character === ')') {
-                $depth--;
-            } elseif ($depth <= 0 && str_contains($separators, $character)) {
-                $items[] = trim(substr($source, $start, $offset - $start));
-                $start = $offset + 1;
-            }
+        $excluded = $separator === ' ' ? '\s' : preg_quote($separator, '/');
+        $pattern = '/(?:[^' . $excluded . '()\[\]{}"\'\\\\]++|' . self::PROTECTED . ')+/s';
+        if (!preg_match_all($pattern, $source, $matches)) {
+            return trim($source) === '' ? [] : [trim($source)];
         }
-        $items[] = trim(substr($source, $start));
 
-        return array_values(array_filter($items, static fn(string $item) => $item !== ''));
+        return array_values(array_filter(array_map(trim(...), $matches[0]), static fn(string $item) => $item !== ''));
     }
 }
