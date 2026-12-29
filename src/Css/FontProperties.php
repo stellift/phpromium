@@ -8,7 +8,8 @@ final class FontProperties
 {
     private const SHORTHAND = '~(?:^|\s)((?:[\d.]+(?:[a-z]+|%)|(?:calc|min|max|clamp|var)\((?:[^()]|\([^()]*\))*\)|(?:xx?-|xxx-)?(?:small|large)|medium|smaller|larger))(?:\s*/\s*([\d.]+[a-z%]*|normal|calc\([^)]*\)))?\s+(.+)$~is';
     private const ABSOLUTE_SIZES = ['xx-small' => 9.0, 'x-small' => 10.0, 'small' => 13.0, 'medium' => 16.0, 'large' => 18.0, 'x-large' => 24.0, 'xx-large' => 32.0, 'xxx-large' => 48.0];
-    private const RELATIVE_SIZES = ['smaller' => .83, 'larger' => 1.2];
+    private const RELATIVE_SIZES = ['smaller' => 1 / 1.2, 'larger' => 1.2];
+    private const FIXED_PITCH_SCALE = 13 / 16;
     private const MAX_SIZE = 300.0;
     private const MIN_BOLD = 600;
     private const GENERIC_FAMILIES = [
@@ -16,6 +17,36 @@ final class FontProperties
         'sans' => '/sans|arial|helvetica|verdana|system-ui|segoe|roboto|inter|tahoma/',
         'serif' => '/serif|times|georgia/',
     ];
+
+    public static function adaptSize(float $size, string $previousFamilies, string $families): float
+    {
+        return match ((int) self::isFixedPitch($families) <=> (int) self::isFixedPitch($previousFamilies)) {
+            1 => $size * self::FIXED_PITCH_SCALE,
+            -1 => $size / self::FIXED_PITCH_SCALE,
+            0 => $size,
+        };
+    }
+
+    private static function isFixedPitch(string $families): bool
+    {
+        return strtolower(trim($families)) === 'monospace';
+    }
+
+    public static function isKeyword(string $size): bool
+    {
+        return isset(self::ABSOLUTE_SIZES[strtolower($size)]);
+    }
+
+    public static function sizeBasis(string $size, string $parentBasis): string
+    {
+        $size = strtolower($size);
+
+        return match (true) {
+            self::isKeyword($size) => 'relative',
+            isset(self::RELATIVE_SIZES[$size]) || preg_match('/(?:em|ex|ch|%)(?![\w-])/', $size) === 1 => $parentBasis,
+            default => 'absolute',
+        };
+    }
 
     /** @return array<string,string> */
     public static function expandShorthand(string $value): array

@@ -9,6 +9,7 @@ final class InheritedProperties
     public const INITIAL = [
         'color' => '#000',
         'font-size' => 16.0,
+        'font-size-basis' => 'relative',
         'font-weight' => '400',
         'font-style' => 'normal',
         'font-family' => 'serif',

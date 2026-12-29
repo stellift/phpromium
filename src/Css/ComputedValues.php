@@ -23,6 +23,11 @@ final class ComputedValues
         $style['display'] ??= 'inline';
         if (isset($declared['font-size'])) {
             $style['font-size'] = FontProperties::computeSize($declared['font-size'], $parentStyle['font-size']) ?? $parentStyle['font-size'];
+            $style['font-size-basis'] = FontProperties::sizeBasis($declared['font-size'], $parentStyle['font-size-basis']);
+        }
+        $previousFamilies = FontProperties::isKeyword($declared['font-size'] ?? '') ? '' : $parentStyle['font-families'];
+        if ($style['font-families'] !== $previousFamilies && $style['font-size-basis'] === 'relative') {
+            $style['font-size'] = FontProperties::adaptSize($style['font-size'], $previousFamilies, $style['font-families']);
         }
         if (isset($declared['font-weight'])) {
             $style['font-weight'] = FontProperties::computeWeight(strtolower($declared['font-weight']), $parentStyle['font-weight']);
