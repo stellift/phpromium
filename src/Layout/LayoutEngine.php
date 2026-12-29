@@ -6,6 +6,11 @@ namespace Phpromium\Layout;
 
 use Phpromium\Dom\Node;
 use Phpromium\Layout\Display\DisplayItem;
+use Phpromium\Layout\Fragment\BoxFragment;
+use Phpromium\Layout\Painting\DisplayListBuilder;
+use Phpromium\Layout\Painting\EffectChain;
+use Phpromium\Layout\Painting\EffectMapper;
+use Phpromium\Layout\Painting\FragmentIndex;
 
 final class LayoutEngine
 {
@@ -14,18 +19,134 @@ final class LayoutEngine
     public float $height = 0;
     /** @var array<string,float> */
     public array $anchors = [];
+    private ?BoxFragment $root = null;
+    private FragmentIndex $index;
 
     /** @param array<string,array> $images */
     public function __construct(private readonly array $images, private readonly float $width) {}
 
     public function run(Node $root): void
     {
-        $context = new LayoutContext($this->images, $this->width);
-        $this->height = (new BoxLayout($context))->place($root, 0, 0, $this->width)->height;
-        $this->items = $context->display->items;
-        $this->anchors = $context->anchors;
-        foreach ($this->items as $item) {
-            $this->height = max($this->height, $item->y + $item->height);
+        $collectsGarbage = gc_enabled();
+        gc_disable();
+        $this->layout($root);
+        $this->buildDisplayList();
+        if ($collectsGarbage) {
+            gc_enable();
         }
+    }
+
+    private function layout(Node $root): void
+    {
+        $context = new LayoutContext($this->images, $this->width);
+        $boxes = new BoxLayout($context);
+        $box = BoxTree::root($root);
+        $fragment = $boxes->layout($box, new Constraints($this->width, $context->viewportHeight));
+        $this->root = $fragment->moveTo($box->margin('left', $this->width), $box->margin('top', $this->width));
+        (new OutOfFlowLayout($context, $boxes))->run($this->root);
+        $this->height = $this->root->y + max($this->root->height + $box->margin('bottom', $this->width), $this->root->overflowBottom);
+    }
+
+    private function buildDisplayList(): void
+    {
+        $this->root->pageX = $this->root->x;
+        $this->root->pageY = $this->root->y;
+        $builder = new DisplayListBuilder($this->images);
+        $builder->build($this->root);
+        $this->items = $builder->display->items;
+        $this->index = $builder->index;
+        $this->anchors = $builder->index->anchors;
+    }
+
+    /** @return array{float,float,float,float} */
+    public function bounds(Node $element, float $scroll = 0.0): array
+    {
+        $left = $top = INF;
+        $right = $bottom = -INF;
+        $mapper = new EffectMapper($scroll);
+        foreach ($this->fragmentsUnder($element) as $fragment) {
+            foreach (self::corners($fragment) as [$x, $y]) {
+                for ($chain = $fragment->effects; $chain !== null; $chain = $chain->parent) {
+                    [$x, $y] = $mapper->toPage($chain->push, $x, $y);
+                }
+                $left = min($left, $x);
+                $top = min($top, $y);
+                $right = max($right, $x);
+                $bottom = max($bottom, $y);
+            }
+        }
+
+        return $left === INF ? [0.0, 0.0, 0.0, 0.0] : [$left, $top, $right - $left, $bottom - $top];
+    }
+
+    /** @return list<BoxFragment> */
+    private function fragmentsUnder(Node $element): array
+    {
+        $own = $this->index->of($element);
+
+        return $own !== [] || $element->tag === Node::TEXT || ($element->style['display'] ?? 'none') === 'none'
+            ? $own
+            : array_merge(...array_map($this->fragmentsUnder(...), $element->renderedChildren()));
+    }
+
+    /** @return list<array{float,float}> */
+    private static function corners(BoxFragment $fragment): array
+    {
+        $right = $fragment->pageX + $fragment->width;
+        $bottom = $fragment->pageY + $fragment->height;
+        $isTransformed = array_any(EffectChain::pushes($fragment->effects), static fn($push) => $push->transform !== null);
+
+        return $isTransformed
+            ? [[$fragment->pageX, $fragment->pageY], [$right, $fragment->pageY], [$fragment->pageX, $bottom], [$right, $bottom]]
+            : [[$fragment->pageX, $fragment->pageY], [$right, $bottom]];
+    }
+
+    /** @return ?array{float,float} */
+    public function scrollSize(Node $element): ?array
+    {
+        $fragment = $this->index->of($element)[0] ?? null;
+
+        return $fragment === null ? null : [$fragment->scrollableWidth(), $fragment->scrollableHeight()];
+    }
+
+    /** @return ?array{float,float} */
+    public function clientSize(Node $element): ?array
+    {
+        $fragment = $this->index->of($element)[0] ?? null;
+
+        return $fragment === null ? null : [$fragment->visibleWidth(), $fragment->visibleHeight()];
+    }
+
+    public function scrollTo(Node $element, float $x, float $y): bool
+    {
+        $fragment = $this->index->of($element)[0] ?? null;
+        if ($fragment === null || !$fragment->box->isScrollContainer()) {
+            return false;
+        }
+        $x = max(0.0, min($x, $fragment->scrollableWidth() - $fragment->visibleWidth()));
+        $y = max(0.0, min($y, $fragment->scrollableHeight() - $fragment->visibleHeight()));
+        if (abs($x - $element->scrollX) < 1 && abs($y - $element->scrollY) < 1) {
+            return false;
+        }
+        $element->scrollX = $x;
+        $element->scrollY = $y;
+        $this->buildDisplayList();
+
+        return true;
+    }
+
+    public function scrollInnermost(Node $target, float $dx, float $dy): ?Node
+    {
+        for ($node = $target; $node !== null; $node = $node->renderedParent()) {
+            $box = ($this->index->of($node)[0] ?? null)?->box;
+            if ($box === null || $box->overflow($dx === 0.0 ? 'y' : 'x') === 'hidden') {
+                continue;
+            }
+            if ($this->scrollTo($node, $node->scrollX + $dx, $node->scrollY + $dy)) {
+                return $node;
+            }
+        }
+
+        return null;
     }
 }

@@ -4,35 +4,30 @@ declare(strict_types=1);
 
 namespace Phpromium\Layout;
 
-use Phpromium\Dom\Node;
-use Phpromium\Layout\Display\DisplayList;
+use Phpromium\Css\Viewport;
+use Phpromium\Layout\Inline\LineClamp;
 
 final class LayoutContext
 {
-    public readonly DisplayList $display;
-    public readonly ReplacedSizer $replaced;
+    public readonly BoxTree $tree;
+    public readonly ReplacedBoxSizer $replaced;
     public readonly IntrinsicSizer $intrinsic;
-    public readonly ContainingBlock $viewport;
-    public ContainingBlock $containingBlock;
+    public readonly BoxSizer $sizer;
+    public readonly float $viewportHeight;
     public FloatContext $floats;
-    /** @var array<string,float> */
-    public array $anchors = [];
+    public float $originX = 0.0;
+    public float $originY = 0.0;
+    public bool $isHeightQueried = false;
+    public ?LineClamp $lineClamp = null;
 
     /** @param array<string,array> $images */
-    public function __construct(public readonly array $images, float $viewportWidth)
+    public function __construct(array $images, public readonly float $viewportWidth)
     {
-        $this->display = new DisplayList();
-        $this->replaced = new ReplacedSizer($images);
-        $this->intrinsic = new IntrinsicSizer($this->replaced);
-        $this->viewport = $this->containingBlock = new ContainingBlock(0, 0, $viewportWidth);
+        $this->viewportHeight = Viewport::$height;
+        $this->tree = new BoxTree();
+        $this->replaced = new ReplacedBoxSizer(new ReplacedSizer($images));
+        $this->intrinsic = new IntrinsicSizer($this->replaced, $this->tree);
+        $this->sizer = new BoxSizer($this->intrinsic);
         $this->floats = new FloatContext();
-    }
-
-    public function recordAnchor(Node $node, float $y): void
-    {
-        $id = $node->attribute('id');
-        if ($id !== null) {
-            $this->anchors[$id] = $y;
-        }
     }
 }
