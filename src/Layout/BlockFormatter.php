@@ -63,7 +63,7 @@ final class BlockFormatter extends Formatter
         }
         $this->fragment->noteBaselines(
             $fragment->firstBaseline === null ? null : $fragment->y + $fragment->firstBaseline,
-            $fragment->lastBaseline === null ? null : $fragment->y + $fragment->lastBaseline,
+            $fragment->lastBaseline === null ? null : $fragment->y + ($child->isScrollContainer() ? $fragment->height : $fragment->lastBaseline),
         );
         $this->y = $y + $fragment->height;
         $this->margin = $fragment->marginAfter;
@@ -81,14 +81,41 @@ final class BlockFormatter extends Formatter
         [$originX, $originY] = [$context->originX, $context->originY];
         $context->originX += $x + $child->margin('left', $this->space->width);
         $context->originY += $this->top + $y;
-        $forced = $available < $this->space->width && !$child->isReplaced && !isset($child->style['width']) && $child->display !== 'table'
-            ? $available - $child->margin('left', $this->space->width) - $child->margin('right', $this->space->width)
-            : null;
-        $fragment = $this->boxes->layout($child, new Constraints($this->space->width, $this->space->percentageHeight, $forced));
+        $fragment = $this->boxes->layout($child, new Constraints($this->space->width, $this->space->percentageHeight, $this->widthBesideFloats($child, $available)));
         [$context->originX, $context->originY] = [$originX, $originY];
         $fragment->marginAfter = clone $fragment->marginAfter;
 
         return $fragment;
+    }
+
+    private function widthBesideFloats(Box $child, float $available): ?float
+    {
+        if ($available >= $this->space->width || $child->isReplaced || self::hasOwnWidth($child)) {
+            return null;
+        }
+        $free = max(0.0, $available - $child->margin('left', $this->space->width) - $child->margin('right', $this->space->width));
+
+        return $child->display === 'table' ? $this->context->sizer->fitContent($child, $free) : $free;
+    }
+
+    private static function hasOwnWidth(Box $box): bool
+    {
+        return ($box->style['width'] ?? 'auto') !== 'auto';
+    }
+
+    private function widthNeededBesideFloats(Box $child): float
+    {
+        $width = $this->space->width;
+        if ($child->isReplaced || ($child->display === 'table' && !self::hasOwnWidth($child))) {
+            return min($width, $this->context->intrinsic->outerSizes($child)[0]);
+        }
+        if (self::hasOwnWidth($child)) {
+            $margins = $child->margin('left', $width) + $child->margin('right', $width);
+
+            return min($width, $margins + $this->context->sizer->width($child, new Constraints($width), $child->edges($width)));
+        }
+
+        return $child->length('min-width', $width) ?? 0.0;
     }
 
     private function horizontalOffset(Box $child, BoxFragment $fragment, float $available): float
@@ -114,7 +141,7 @@ final class BlockFormatter extends Formatter
         $originX = $this->context->originX;
         $originY = $this->context->originY + $this->top;
         $width = $this->space->width;
-        $needed = min($width, $this->context->intrinsic->outerSizes($child)[0]);
+        $needed = $this->widthNeededBesideFloats($child);
         [$left, $right] = $floats->freeRange($y + $originY, 1, $originX + $this->x, $width);
         while ($right - $left < $needed && ($next = $floats->nextBottom($y + $originY)) !== null) {
             $y = $next - $originY;
