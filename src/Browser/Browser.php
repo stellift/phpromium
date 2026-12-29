@@ -158,7 +158,7 @@ final class Browser
                 $this->isRunning && $this->reload();
                 continue;
             }
-            $hasInput = $hasInput || $this->hasNewPage;
+            $hasInput = $this->followViewport() || $hasInput || $this->hasNewPage;
             $this->hasNewPage = false;
             $hasPendingImages = $this->page->loadArrivedImages($this->scroll, self::IMAGE_TIME);
             $hasNewImages = $this->page->takeNewResources() || $hasNewImages;
@@ -219,7 +219,7 @@ final class Browser
         $motion === null || $this->movePointer(...$motion);
         $isResized && $this->shell->resize(max(200, $this->window->width), max(120, $this->window->height));
 
-        return $this->followViewport() || $isDirty;
+        return $isDirty;
     }
 
     private function followViewport(): bool
