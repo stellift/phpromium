@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Phpromium\Js;
 
 use Phpromium\Js\Bytecode\CodeObject;
+use Phpromium\Js\Jit\TierManager;
 use Phpromium\Js\Runtime\Inspector;
 use Phpromium\Js\Runtime\JsThrow;
 use Phpromium\Js\Runtime\ScriptAborted;
@@ -26,7 +27,7 @@ final class Shell
             fwrite($level === 'error' || $level === 'warn' ? STDERR : STDOUT, "$message\n");
         }, self::TIME_LIMIT);
         $engine->tiers->isEnabled = !in_array('--no-opt', $options, true);
-        $engine->tiers->isNativeEnabled = !in_array('--no-native', $options, true);
+        TierManager::$isNativeEnabled = !in_array('--no-native', $options, true);
         $engine->tiers->traceOptimizations = in_array('--trace-opt', $options, true);
         $engine->tiers->traceDeoptimizations = in_array('--trace-deopt', $options, true);
         $engine->parsesLazily = in_array('--lazy', $options, true) ? true : null;

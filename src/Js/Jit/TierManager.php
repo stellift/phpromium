@@ -21,7 +21,7 @@ final class TierManager
     public bool $traceOptimizations = false;
     public bool $traceDeoptimizations = false;
 
-    public bool $isNativeEnabled = true;
+    public static bool $isNativeEnabled = true;
     public static bool $isPhpEnabled = false;
 
     /** @var ?list<Tier> */
@@ -81,7 +81,7 @@ final class TierManager
     private function createTiers(): array
     {
         $phpTiers = self::$isPhpEnabled ? [new PhpTier()] : [];
-        if (!$this->isNativeEnabled || !MaglevTier::isSupported()) {
+        if (!self::$isNativeEnabled || !MaglevTier::isSupported()) {
             return $phpTiers;
         }
         $maglevTier = new MaglevTier($phpTiers[0] ?? new InterpreterTier());

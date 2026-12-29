@@ -28,7 +28,7 @@ use RuntimeException;
 final class Cli
 {
     private const USAGE = <<<'TEXT'
-        usage: phpromium [--size WxH] [--no-js] [--php-tier] [--no-animations] [--system-frame] [--theme light|dark|auto] [url|file]
+        usage: phpromium [--size WxH] [--no-js] [--no-native] [--php-tier] [--no-animations] [--system-frame] [--theme light|dark|auto] [url|file]
                phpromium [--size WxH] [--no-js] [--screenshot output.png | --window-screenshot output.png | --timing] [url|file]
                phpromium --js file.js [--no-opt] [--no-native] [--php-tier] [--trace-opt] [--trace-deopt] [--print-bytecode]
 
@@ -93,12 +93,19 @@ final class Cli
                 '--no-js' => $this->isScripting = false,
                 '--php-tier' => TierManager::$isPhpEnabled = true,
                 '--js' => $this->script = array_shift($arguments),
-                '--no-opt', '--no-native', '--trace-opt', '--trace-deopt', '--print-bytecode' => $this->engineOptions[] = $argument,
+                '--no-native' => $this->disableNativeCode(),
+                '--no-opt', '--trace-opt', '--trace-deopt', '--print-bytecode' => $this->engineOptions[] = $argument,
                 default => $this->location = $argument,
             };
         }
 
         return $this;
+    }
+
+    private function disableNativeCode(): void
+    {
+        TierManager::$isNativeEnabled = false;
+        $this->engineOptions[] = '--no-native';
     }
 
     private function run(): int
