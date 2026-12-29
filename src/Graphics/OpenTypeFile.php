@@ -51,7 +51,7 @@ final class OpenTypeFile
     /** @var array<string,string> */
     private readonly array $tables;
 
-    public function __construct(string $data)
+    public function __construct(string $data, float $scale = 1.0)
     {
         $tables = FontTables::read($data);
         foreach (self::REQUIRED_TABLES as $tag) {
@@ -59,10 +59,10 @@ final class OpenTypeFile
                 throw new RuntimeException("Font without the $tag table");
             }
         }
-        $this->identity = hash('xxh128', $tables['head'] . $tables['maxp'] . $tables['hmtx'] . strlen($data));
+        $this->identity = hash('xxh128', $tables['head'] . $tables['maxp'] . $tables['hmtx'] . strlen($data) . ",$scale");
         $head = new BinaryReader($tables['head']);
         $horizontalHeader = new BinaryReader($tables['hhea']);
-        $this->unitsPerEm = max(1, $head->uint16At(18));
+        $this->unitsPerEm = max(1, (int) round($head->uint16At(18) / $scale));
         $windowsMetrics = new BinaryReader($tables['OS/2'] ?? '');
         [$vertical, $offset] = $windowsMetrics->uint16At(62) & self::USES_TYPOGRAPHIC_METRICS ? [$windowsMetrics, 68] : [$horizontalHeader, 4];
         $this->ascent = $vertical->int16At($offset) / $this->unitsPerEm;

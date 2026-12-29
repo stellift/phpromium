@@ -98,7 +98,7 @@ final class WebFontLoader
             if (!$transfer->hasSucceeded()) {
                 throw $transfer->error ?? new NetworkException("HTTP {$transfer->response->status} at {$transfer->response->url}");
             }
-            WebFontRegistry::add($face->family, new WebFace(new OpenTypeFile($transfer->response->body), FaceTraits::fromDescriptors($face->weight, $face->style, $face->stretch)));
+            WebFontRegistry::add($face->family, new WebFace(new OpenTypeFile($transfer->response->body, $face->sizeAdjustment), FaceTraits::fromDescriptors($face->weight, $face->style, $face->stretch)));
 
             return true;
         } catch (RuntimeException $error) {

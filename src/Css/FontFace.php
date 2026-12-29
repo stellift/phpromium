@@ -16,6 +16,7 @@ final readonly class FontFace
         public string $stretch,
         public string $unicodeRange,
         public array $sources,
+        public float $sizeAdjustment,
     ) {}
 
     public static function parse(string $body, string $baseUrl): ?self
@@ -35,7 +36,13 @@ final readonly class FontFace
             $descriptors['font-stretch'] ?? 'normal',
             $descriptors['unicode-range'] ?? '',
             $sources,
+            self::parseAdjustment($descriptors['size-adjust'] ?? ''),
         );
+    }
+
+    private static function parseAdjustment(string $value): float
+    {
+        return preg_match('/^(\d*\.?\d+)%$/', $value, $match) === 1 && (float) $match[1] > 0 ? (float) $match[1] / 100 : 1.0;
     }
 
     /** @return list<array{url:string,format:string}> */

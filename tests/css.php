@@ -248,8 +248,8 @@ $check('::part', [array_map(static fn($node) => $node->style['order'] ?? null, a
 $quoted = '.a{background-image:url("data:image/svg+xml;utf8,<svg width=\\"2\\"></svg>")}';
 $check('escapes in url()', Phpromium\Paint\Style\BackgroundLayer::fromStyle(['color' => '#000', 'background-image' => $style($quoted, 'background-image')], 'background')[0]->url, 'data:image/svg+xml;utf8,<svg width="2"></svg>');
 
-$faces = SheetParser::parse('@font-face{font-family:"My Font";src:local("X"),url(f.woff2) format("woff2"),url("f.ttf");font-weight:100 900;font-style:italic}', 'https://example.com/css/a.css')->fontFaces;
-$check('@font-face', [$faces[0]->family, $faces[0]->weight, $faces[0]->style, $faces[0]->sources], ['My Font', '100 900', 'italic', [
+$faces = SheetParser::parse('@font-face{font-family:"My Font";src:local("X"),url(f.woff2) format("woff2"),url("f.ttf");font-weight:100 900;font-style:italic;size-adjust:95%}', 'https://example.com/css/a.css')->fontFaces;
+$check('@font-face', [$faces[0]->family, $faces[0]->weight, $faces[0]->style, $faces[0]->sizeAdjustment, $faces[0]->sources], ['My Font', '100 900', 'italic', 0.95, [
     ['url' => 'https://example.com/css/f.woff2', 'format' => 'woff2'], ['url' => 'https://example.com/css/f.ttf', 'format' => ''],
 ]]);
 

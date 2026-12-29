@@ -336,6 +336,8 @@ WebFontRegistry::add('Wide', new WebFace(new OpenTypeFile($fontData('bold.otf'))
 $widths = static fn(string $name, string $text): float => array_sum(array_map((new OpenTypeFile($fontData($name)))->advance(...), Font::chars($text)));
 $wide = Font::pick(['font-family' => 'sans', 'font-families' => 'Missing, "wide"', 'font-weight' => '700', 'font-style' => 'normal', 'font-kerning' => 'none']);
 $check('web font is picked', $wide !== Font::get('sans', true) && $wide->width('Subscribe', 100) === $widths('bold.otf', 'Subscribe') * 100);
+$adjusted = new OpenTypeFile($fontData('variable.ttf'), 0.5);
+$check('size-adjust scales the font', [$adjusted->advance(65), $adjusted->ascent] === [0.2, (new OpenTypeFile($fontData('variable.ttf')))->ascent / 2]);
 $check('unicode range', UnicodeRanges::includeAny('U+0000-00FF, U+4??', [0x410 => true]) && !UnicodeRanges::includeAny('U+0-FF', [0x410 => true]));
 
 $isClose = static fn(float $actual, float $expected, float $tolerance = 0.01): bool => abs($actual - $expected) <= $tolerance;
