@@ -8,6 +8,7 @@ use Phpromium\Dom\FormControl;
 use Phpromium\Dom\Node;
 use Phpromium\Dom\TextCaret;
 use Phpromium\Graphics\Font;
+use Phpromium\Layout\Controls\ControlRenderer;
 use Phpromium\Layout\Controls\ControlText;
 use Phpromium\Layout\Display\DisplayList;
 use Phpromium\Layout\Display\ImageItem;
@@ -42,6 +43,7 @@ final class ReplacedRenderer
             $node->tag === 'img' => $this->renderImage($node, $box, $height),
             $node->tag === 'svg' => $this->renderSvg($node, $box, $height),
             FormControl::isTickable($node) => $this->renderTick($node, $box),
+            ControlRenderer::canRender($node, $node->attribute(self::FOCUS_ATTRIBUTE) !== null) => (new ControlRenderer($this->display))->render($node, $box, $height),
             default => $this->renderTextControl($node, $box, $height),
         };
     }
