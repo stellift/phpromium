@@ -27,7 +27,11 @@ $center = static function (string $selector) use ($read): array {
 
     return [(int) ($x + $width / 2), (int) ($y + $height / 2 + 42 - $read('scroll'))];
 };
-$click = static fn(string $selector) => $call('click', 1, ...$center($selector));
+$click = static function (string $selector) use ($call, $center): void {
+    $position = $center($selector);
+    $call('press', 1, ...$position);
+    $call('release', 1, ...$position);
+};
 $node = static fn(string $id) => array_find($read('page')->document->descendants(), static fn($node) => $node->attribute('id') === $id);
 
 $call('navigate', new Request('about:phpromium'));
@@ -35,7 +39,24 @@ $click('input[name=q]');
 $type('php');
 $press(0xe7);
 $press(0xff08);
-$check('digitar em campo', $read('focused')?->attribute('value') === 'php');
+$check('digitar em campo', $read('page')->focused?->attribute('value') === 'php');
+$value = static fn(): string => $read('page')->focused->attribute('value');
+foreach ([0xff51, 0xff51] as $symbol) {
+    $press($symbol);
+}
+$type('x');
+$press(0xffff);
+$press(0xff50);
+$type('a');
+$press(0xff57);
+$type('z');
+$check('arrows, home, end and delete move the caret', $value() === 'apxpz');
+[$x, $y] = $center('input[name=q]');
+$left = array_find($read('page')->layout->items, static fn($item) => $item instanceof Phpromium\Layout\Display\TextItem && $item->node === $read('page')->focused);
+$call('press', 1, (int) $left->x + 1, $y);
+$call('release', 1, (int) $left->x + 1, $y);
+$type('0');
+$check('a click places the caret', $value() === '0apxpz');
 $click('a[href="https://example.com"]');
 $check('clique em link', str_starts_with($read('page')->url, 'https://example.com'));
 $press(0xff51, 8);
@@ -65,14 +86,13 @@ $check('preventDefault segura o formulário', $node('state')->textContent() === 
 $click('#push');
 $check('pushState muda o endereço', str_ends_with($read('page')->url, 'interaction.html#rota'));
 $click('#go');
-$call('followScriptNavigation');
 $check('location navega', $read('page')->url === 'about:phpromium');
 
 $call('navigate', new Request('file://' . __DIR__ . '/web/scroller.html'));
-$call('click', 5, 50, 60);
+$call('press', 5, 50, 60);
 $check('wheel scrolls the inner scroller', $node('inner')->scrollY === 70.0 && $read('scroll') === 0.0);
-$call('click', 5, 50, 60);
-$call('click', 5, 50, 60);
+$call('press', 5, 50, 60);
+$call('press', 5, 50, 60);
 $check('wheel continues in the page', $node('inner')->scrollY === 100.0 && $read('scroll') === 70.0);
 
 foreach ([['http://a/b/c', '../d', 'http://a/d'], ['http://a/b/c', '?x', 'http://a/b/c?x'], ['http://a', 'x', 'http://a/x'], ['https://a/b/', '//c/d', 'https://c/d'], ['http://a/b/c', '.', 'http://a/b/']] as [$base, $reference, $expected]) {

@@ -18,7 +18,6 @@ use Phpromium\Layout\HitTester;
 use Phpromium\Layout\ImageSource;
 use Phpromium\Layout\LayoutEngine;
 use Phpromium\Net\HttpClient;
-use Phpromium\Net\ParallelFetcher;
 use Phpromium\Net\Request;
 use Phpromium\Paint\BoxDecorationPainter;
 use Phpromium\Svg\Document;
@@ -195,8 +194,31 @@ $server = proc_open([PHP_BINARY, '-n', '-S', "127.0.0.1:$port", $router], [1 => 
 for ($attempt = 0; $attempt < 100 && !@fsockopen('127.0.0.1', $port); $attempt++) {
     usleep(20000);
 }
+$shadowed = Parser::parseDocument('<section><img src="/slotted.gif"></section>', false);
+$shadow = new Node(Node::FRAGMENT);
+$shadow->append(new Node('i'));
+$shadow->append(new Node('slot'));
+$inner = $shadow->append(new Node('img'));
+$inner->setAttribute('src', '/inner.gif');
+$host = $shadowed->find('section');
+$host->shadowRoot = $shadow;
+$shadow->host = $host;
+$icon = $shadow->children[0];
+$icon->style = ['display' => 'block', 'color' => '#000000', 'background-image' => 'url(/background.gif)'];
+$loader = new ImageLoader(new ResourceLoader($client, "http://127.0.0.1:$port/"));
+$drain = static function () use (&$loader, $shadowed, $port): void {
+    for ($layout = new LayoutEngine([], 100), $limit = microtime(true) + 5; $loader->advance($shadowed, $layout, "http://127.0.0.1:$port/", 0) && microtime(true) < $limit;);
+};
+$drain();
+$loaded = array_keys($loader->images);
+sort($loaded);
+$check('images inside shadow trees', $loaded === ['/background.gif', '/inner.gif', '/slotted.gif'], json_encode($loaded));
+$inner->setAttribute('src', '/later.gif');
+$drain();
+$check('source changed later', isset($loader->images['/later.gif']));
+
 $document = Parser::parseFragment(implode('', array_map(static fn(int $index) => "<img src=\"/$index.gif\">", range(1, 8))));
-$loader = new ImageLoader(new ResourceLoader($client, "http://127.0.0.1:$port/"), new ParallelFetcher($client));
+$loader = new ImageLoader(new ResourceLoader($client, "http://127.0.0.1:$port/"));
 $start = microtime(true);
 while ($loader->advance($document, $layout ??= new LayoutEngine([], 100), "http://127.0.0.1:$port/", 0) && microtime(true) - $start < 10);
 $elapsed = microtime(true) - $start;
