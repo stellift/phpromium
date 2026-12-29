@@ -52,4 +52,25 @@ for (let i = 0; i < 3000; i++) relayDefaults(i); check('missing argument', relay
 function garbage(n) { let last; for (let i = 0; i < n; i++) last = { index: i, previous: last && last.index, text: 'x' + i }; return last; }
 check('values survive releases', JSON.stringify(garbage(300000)), '{"index":299999,"previous":299998,"text":"x299999"}');
 
+function guarded(i) { let state = 0, seen = 'p'; try { state = 1; seen = unreliable(i); state = 2; } catch (error) { return seen + state + error.message; } finally { state += 10; } return seen + state; }
+function unreliable(i) { if (i % 3 === 0) throw new Error('m' + i); return 'r'; }
+let trail = ''; for (let i = 0; i < 3000; i++) trail = (trail + guarded(i)).slice(-20);
+check('registers seen by catch', trail, '4r12r12p1m2997r12r12');
+function find(list, value) { for (const item of list) if (item === value) return item + '!'; return 'none'; }
+let found; for (let i = 0; i < 3000; i++) found = find([1, 2, 3], i % 5); check('missing in for-of', found, 'none'); check('return inside for-of', find(new Set([4, 5]), 5), '5!');
+let closed = 0; function* endlessly() { try { while (true) yield 1; } finally { closed++; } }
+for (let i = 0; i < 1300; i++) find(endlessly(), 1); check('iterators closed', closed, 1300);
+function outer(i) { let total = 0; for (let j = 0; j < 5; j++) { try { total += middle(i, j); } catch (error) { total += error; } } return total; }
+function middle(i, j) { if ((i + j) % 4 === 0) throw 100; return innermost(j); }
+function innermost(j) { if (j === 3) throw 1000; return 1; }
+let total = 0; for (let i = 0; i < 4000; i++) total += outer(i); check('exceptions through native frames', total, 3512000);
+function nested(n) { try { try { if (n % 2) throw 'a'; return 'ok'; } finally { closed++; } } catch (error) { return error + n; } }
+let last; for (let i = 0; i < 2500; i++) last = nested(i); check('nested handlers', last, 'a2499'); check('finally count', closed, 3800);
+function counted(a, b) { return arguments.length + ':' + a + b; } for (let i = 0; i < 3000; i++) last = counted(i);
+check('fewer arguments', last, '1:2999undefined'); check('more arguments', counted(1, 2, 3), '3:12'); check('spread arguments', counted(...[7, 8]), '2:78');
+function rest(first, ...others) { return first + others.length + (others[1] || ''); } for (let i = 0; i < 3000; i++) last = rest('a', i, 'z');
+check('rest', last, 'a2z'); check('empty rest', rest('q'), 'q0');
+class Base { constructor(x) { this.x = x; } } class Derived extends Base { constructor(x) { super(x); this.y = [x]; } }
+for (let i = 0; i < 3000; i++) last = new Derived(i); check('constructors', JSON.stringify(last), '{"x":2999,"y":[2999]}');
+
 console.log(failures ? `${failures} failures` : 'maglev-heap: ok');
