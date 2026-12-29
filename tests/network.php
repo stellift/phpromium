@@ -96,5 +96,9 @@ $call('navigate', new Request("http://127.0.0.1:$port/redirecting"));
 $settle();
 $check('script redirects are followed', str_ends_with($page()->url, '/form') && $text('request') === 'GET ', $page()->url);
 
+$call('navigate', new Request("http://127.0.0.1:$port/late"));
+$settle();
+$check('a long task does not count as quiet time', $read('page')->title === 'late', $read('page')->title);
+
 proc_terminate($server);
 exit($failures === 0 ? 0 : 1);

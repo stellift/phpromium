@@ -343,18 +343,19 @@ final class ScriptHost
     public function settle(float $quietTime): void
     {
         $limit = microtime(true) + self::MAX_SETTLE_TIME;
-        $quietSince = microtime(true);
+        $idleTime = 0.0;
         $version = Node::$version;
         while (($wait = $this->timeUntilNextTask()) !== null && $this->navigation === null) {
             $now = microtime(true);
             if (!$this->loader->isComplete || $this->page->client->isActive() || $version !== Node::$version) {
-                $quietSince = $now;
+                $idleTime = 0.0;
                 $version = Node::$version;
             }
-            if ($now + $wait > min($limit, $quietSince + $quietTime)) {
+            if ($now + $wait > $limit || $idleTime + $wait > $quietTime) {
                 return;
             }
             $this->waitForWork($quietTime);
+            $idleTime += microtime(true) - $now;
             $this->runDueTasks();
         }
     }

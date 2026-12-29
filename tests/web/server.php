@@ -30,6 +30,7 @@ match ($path) {
     })(),
     '/form' => $send('text/html', '<p id="request">' . $_SERVER['REQUEST_METHOD'] . ' ' . htmlspecialchars($body) . '</p><p id="referrer">' . htmlspecialchars($_SERVER['HTTP_REFERER'] ?? '') . '</p>'),
     '/busy' => $send('text/html', '<body style="margin:0"><div id="box" style="height:300px;background:#00f"></div><script>const box = document.getElementById("box"), wait = time => { const end = Date.now() + time; while (Date.now() < end); }; wait(900); box.style.height = "500px"; wait(2500); box.style.height = "100px";</script>'),
+    '/late' => $send('text/html', '<title>early</title><script>setTimeout(() => { const end = Date.now() + 600; while (Date.now() < end); setTimeout(() => { document.title = "late"; }, 20); }, 20);</script>'),
     '/redirecting' => $send('text/html', '<script>location.replace("/form")</script>'),
     default => http_response_code(404) ?: $send('text/plain', 'missing'),
 };
