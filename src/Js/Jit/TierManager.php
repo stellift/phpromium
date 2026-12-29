@@ -22,7 +22,7 @@ final class TierManager
     public bool $traceDeoptimizations = false;
 
     public bool $isNativeEnabled = true;
-    public static bool $isPhpEnabled = true;
+    public static bool $isPhpEnabled = false;
 
     /** @var ?list<Tier> */
     private ?array $tiers = null;

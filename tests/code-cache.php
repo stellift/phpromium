@@ -86,9 +86,9 @@ foreach ([true, false] as $hasPhpTier) {
         CodeCache::shared()->releaseUnusedInstructions();
         $engine->evaluate('console.log([step(0.5), second(3000), first(3000), step("a")].join());');
     }
-    $check('compiles functions whose bytecode was released' . ($hasPhpTier ? '' : ' without the PHP tier'), $output === str_repeat('1.5,13504500,13495500,0aaa', 3));
+    $check('compiles functions whose bytecode was released' . ($hasPhpTier ? ' with the PHP tier' : ''), $output === str_repeat('1.5,13504500,13495500,0aaa', 3));
 }
-TierManager::$isPhpEnabled = true;
+TierManager::$isPhpEnabled = false;
 
 $check('interpreter numbers opcodes like the compiler', (new ReflectionClass(Interpreter::class))->getConstants() == (new ReflectionClass(Op::class))->getConstants());
 CodeCache::shared()->flush();

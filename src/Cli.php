@@ -28,9 +28,9 @@ use RuntimeException;
 final class Cli
 {
     private const USAGE = <<<'TEXT'
-        usage: phpromium [--size WxH] [--no-js] [--no-php-tier] [--no-animations] [--system-frame] [--theme light|dark|auto] [url|file]
+        usage: phpromium [--size WxH] [--no-js] [--php-tier] [--no-animations] [--system-frame] [--theme light|dark|auto] [url|file]
                phpromium [--size WxH] [--no-js] [--screenshot output.png | --window-screenshot output.png | --timing] [url|file]
-               phpromium --js file.js [--no-opt] [--no-native] [--no-php-tier] [--trace-opt] [--trace-deopt] [--print-bytecode]
+               phpromium --js file.js [--no-opt] [--no-native] [--php-tier] [--trace-opt] [--trace-deopt] [--print-bytecode]
 
         TEXT;
     private const ICON_SIZE = 64;
@@ -91,7 +91,7 @@ final class Cli
                 '--size' => sscanf((string) array_shift($arguments), '%dx%d', $this->width, $this->height),
                 '--timing' => $this->isTiming = true,
                 '--no-js' => $this->isScripting = false,
-                '--no-php-tier' => TierManager::$isPhpEnabled = false,
+                '--php-tier' => TierManager::$isPhpEnabled = true,
                 '--js' => $this->script = array_shift($arguments),
                 '--no-opt', '--no-native', '--trace-opt', '--trace-deopt', '--print-bytecode' => $this->engineOptions[] = $argument,
                 default => $this->location = $argument,
