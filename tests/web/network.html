@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html><head><title>Network</title>
+<style>#target:hover { color: #ff0000 }</style>
+<script src="/head.js"></script><script defer src="/deferred.js"></script></head>
+<body>
+<p><span id="target">target</span> <button id="route" type="button">route</button> <span id="elsewhere">elsewhere</span></p>
+<form action="/form" method="post"><input id="name" name="name"><select name="choice"><option>a<option selected>b</select><button id="send" name="go" value="1">send</button></form>
+<p id="order"></p><p id="parallel"></p><p id="typed"></p><p id="pointer"></p><p id="state"></p><p id="done"></p><pre id="results"></pre>
+<script src="/slow.js"></script>
+<script>
+order.push('inline');
+const $ = id => document.getElementById(id);
+const check = (name, actual, expected) => {
+  const [a, e] = [JSON.stringify(actual), JSON.stringify(expected)];
+  $('results').textContent += a === e ? `ok|${name}|\n` : `fail|${name}|${a} != ${e}\n`;
+};
+document.addEventListener('DOMContentLoaded', () => order.push('ready'));
+const typed = [];
+for (const type of ['beforeinput', 'input', 'change']) $('name').addEventListener(type, event => { typed.push(`${type} ${event.data ?? event.target.value}`); $('typed').textContent = typed.join(); });
+for (const type of ['pointermove', 'mouseover', 'mouseenter']) $('target').addEventListener(type, () => { $('pointer').textContent += ` ${type}`; });
+$('route').onclick = () => history.pushState({ route: 1 }, '', '/route?x=1');
+window.onpopstate = event => { $('state').textContent = JSON.stringify(event.state); };
+const xhr = (method, url, { body = null, prepare = () => { } } = {}) => new Promise(resolve => {
+  const request = new XMLHttpRequest(); request.open(method, url); prepare(request); request.onloadend = () => resolve(request); request.send(body);
+});
+window.onload = async () => {
+  order.push('load'); $('order').textContent = order.join();
+  const json = async (url, options) => (await fetch(url, options)).json();
+  const posted = await json('/echo', { method: 'POST', headers: { 'X-Test': 'yes', 'Content-Type': 'application/json' }, body: '{"a":1}' });
+  check('fetch POST', [posted.method, posted.body, posted.type, posted.header], ['POST', '{"a":1}', 'application/json', 'yes']);
+  const form = new FormData(); form.append('a', 'é'); form.append('f', new Blob(['x']), 'f.txt');
+  const multipart = await json('/echo', { method: 'POST', body: form }); check('multipart form', [multipart.type.startsWith('multipart/form-data; boundary='), multipart.fields.a], [true, 'é']);
+  check('HttpOnly cookie', [await (await fetch('/cookie')).text(), document.cookie, (await json('/echo')).cookie, (await json('/echo', { credentials: 'omit' })).cookie], ['set', '', 'session=1', '']);
+  const redirected = await fetch('/redirect'); check('redirect', [redirected.redirected, new URL(redirected.url).pathname], [true, '/echo']);
+  check('gzip', (await (await fetch('/gzip')).text()).length, 11000);
+  const reader = (await fetch('/chunked')).body.getReader(), decoder = new TextDecoder(); let text = ''; for (let part; !(part = await reader.read()).done;) text += decoder.decode(part.value); check('chunked body stream', text, 'one two three');
+  const linked = (href, rel = 'stylesheet') => new Promise(resolve => { const link = document.createElement('link'); link.rel = rel; link.href = href; link.onload = link.onerror = event => { link.remove(); resolve(event.type); }; document.head.append(link); });
+  check('inserted link events', [await linked('/sheet.css'), await linked('/sheet.css', 'preload'), await linked('/nothing.css')], ['load', 'load', 'error']);
+  const missing = await fetch('/nothing'); check('404 is a response', [missing.ok, missing.status], [false, 404]);
+  const request = await xhr('PUT', '/echo', { body: 'data', prepare: request => { request.setRequestHeader('X-Test', 'a'); request.setRequestHeader('X-Test', 'b'); request.responseType = 'json'; } });
+  check('XHR', [request.status, request.response.method, request.response.body, request.response.header, request.getResponseHeader('content-type')], [200, 'PUT', 'data', 'a, b', 'application/json']);
+  check('XHR timeout', await new Promise(resolve => { const slow = new XMLHttpRequest(); slow.open('GET', '/delay'); slow.timeout = 30; slow.ontimeout = () => resolve('timeout'); slow.onload = () => resolve('load'); slow.send(); }), 'timeout');
+  const controller = new AbortController(); setTimeout(() => controller.abort(), 20); check('fetch abort', await fetch('/delay', { signal: controller.signal }).catch(error => error.name), 'AbortError');
+  let ticks = 0; const timer = setInterval(() => ticks++, 10); const start = performance.now(); await Promise.all([1, 2, 3, 4].map(n => fetch(`/delay?${n}`))); $('parallel').textContent = Math.round(performance.now() - start); clearInterval(timer);
+  check('timers run while downloading', ticks > 5, true);
+  const script = document.createElement('script'); script.src = '/deferred.js'; const loaded = new Promise(resolve => { script.onload = () => resolve('load'); }); document.head.append(script); check('dynamic script', [await loaded, order.at(-1)], ['load', 'deferred']);
+  const broken = document.createElement('script'); broken.src = '/nothing.js'; const failed = new Promise(resolve => { broken.onerror = () => resolve('error'); }); document.head.append(broken); check('missing script', await failed, 'error');
+  check('sendBeacon', navigator.sendBeacon('/echo', 'x'), true);
+  check('resource timing', performance.getEntriesByType('resource').some(entry => entry.name.endsWith('/slow.js') && entry.duration > 200), true);
+  $('done').textContent = 'done';
+};
+</script></body></html>
