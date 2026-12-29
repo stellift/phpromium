@@ -6,42 +6,61 @@ namespace Phpromium\Css;
 
 final class FontProperties
 {
-    private const SHORTHAND = '~(?:^|\s)([\d.]+(?:px|em|rem|pt|%))(?:\s*/\s*([\d.]+[a-z%]*))?\s+(.+)$~';
-    private const ABSOLUTE_SIZES = ['xx-small' => 9.0, 'x-small' => 10.0, 'small' => 13.0, 'medium' => 16.0, 'large' => 18.0, 'x-large' => 24.0, 'xx-large' => 32.0];
+    private const SHORTHAND = '~(?:^|\s)((?:[\d.]+(?:[a-z]+|%)|(?:calc|min|max|clamp|var)\((?:[^()]|\([^()]*\))*\)|(?:xx?-|xxx-)?(?:small|large)|medium|smaller|larger))(?:\s*/\s*([\d.]+[a-z%]*|normal|calc\([^)]*\)))?\s+(.+)$~is';
+    private const ABSOLUTE_SIZES = ['xx-small' => 9.0, 'x-small' => 10.0, 'small' => 13.0, 'medium' => 16.0, 'large' => 18.0, 'x-large' => 24.0, 'xx-large' => 32.0, 'xxx-large' => 48.0];
     private const RELATIVE_SIZES = ['smaller' => .83, 'larger' => 1.2];
     private const MAX_SIZE = 300.0;
+    private const MIN_BOLD = 600;
     private const GENERIC_FAMILIES = [
         'mono' => '/mono|courier|consol|menlo/',
         'sans' => '/sans|arial|helvetica|verdana|system-ui|segoe|roboto|inter|tahoma/',
         'serif' => '/serif|times|georgia/',
     ];
 
-    /** @return array<string,string|float> */
-    public static function expandShorthand(string $value, float $parentFontSize): array
+    /** @return array<string,string> */
+    public static function expandShorthand(string $value): array
     {
         if (!preg_match(self::SHORTHAND, $value, $match)) {
             return [];
         }
+        $prefix = substr($value, 0, strlen($value) - strlen($match[0]));
 
-        return self::expandSize($match[1], $parentFontSize) + [
+        return self::expandFamily($match[3]) + [
+            'font-size' => $match[1],
             'line-height' => $match[2] ?: 'normal',
-            'font-family' => self::genericFamily($match[3]),
-            'font-weight' => preg_match('/\b(bold|[1-9]00)\b/', $value, $weight) ? $weight[1] : '400',
-            'font-style' => str_contains($value, 'italic') ? 'italic' : 'normal',
+            'font-weight' => preg_match('/\b(bolder|lighter|bold|[1-9]\d{0,2}|1000)\b/i', $prefix, $weight) ? strtolower($weight[1]) : '400',
+            'font-style' => preg_match('/\b(italic|oblique)\b/i', $prefix, $slant) ? strtolower($slant[1]) : 'normal',
         ];
     }
 
-    /** @return array<string,float> */
-    public static function expandSize(string $value, float $parentFontSize): array
+    /** @return array<string,string> */
+    public static function expandFamily(string $value): array
     {
+        return ['font-family' => self::genericFamily($value), 'font-families' => $value];
+    }
+
+    public static function computeSize(string $value, float $parentFontSize): ?float
+    {
+        $value = strtolower($value);
         $size = isset(self::RELATIVE_SIZES[$value])
             ? $parentFontSize * self::RELATIVE_SIZES[$value]
             : self::ABSOLUTE_SIZES[$value] ?? Length::resolve($value, $parentFontSize, $parentFontSize);
 
-        return $size === null ? [] : ['font-size' => min(self::MAX_SIZE, max(0.0, $size))];
+        return $size === null ? null : min(self::MAX_SIZE, max(0.0, $size));
     }
 
-    public static function genericFamily(string $value): string
+    public static function computeWeight(string $value, string $parentWeight): string
+    {
+        return match ($value) {
+            'normal' => '400',
+            'bold' => '700',
+            'bolder' => (int) $parentWeight >= self::MIN_BOLD ? '900' : ((int) $parentWeight >= 350 ? '700' : '400'),
+            'lighter' => (int) $parentWeight >= self::MIN_BOLD ? ((int) $parentWeight >= 800 ? '700' : '400') : '100',
+            default => $value,
+        };
+    }
+
+    private static function genericFamily(string $value): string
     {
         foreach (explode(',', strtolower($value)) as $family) {
             foreach (self::GENERIC_FAMILIES as $generic => $pattern) {

@@ -7,29 +7,82 @@ namespace Phpromium\Css;
 final class Longhands
 {
     private const SIDES = ['top', 'right', 'bottom', 'left'];
+    private const CORNERS = ['top-left', 'top-right', 'bottom-right', 'bottom-left'];
+    private const WIDE_KEYWORDS = ['inherit' => true, 'initial' => true, 'unset' => true, 'revert' => true, 'revert-layer' => true];
+    private const MAX_EXPANDED = 20000;
 
-    /** @return array<string,string|float> */
-    public static function expand(string $property, string $value, string $currentColor, float $parentFontSize): array
+    /** @var array<string,array<string,string>> */
+    private static array $expanded = [];
+
+    /** @return array<string,string> empty when the value is invalid */
+    public static function expand(string $property, string $value): array
+    {
+        $key = "$property:$value";
+        if (!isset(self::$expanded[$key])) {
+            if (count(self::$expanded) > self::MAX_EXPANDED) {
+                self::$expanded = [];
+            }
+            self::$expanded[$key] = self::validate($property, $value);
+        }
+
+        return self::$expanded[$key];
+    }
+
+    /** @return array<string,string> */
+    private static function validate(string $property, string $value): array
+    {
+        if (isset(self::WIDE_KEYWORDS[strtolower($value)])) {
+            return array_fill_keys(self::namesOf($property), strtolower($value));
+        }
+        $longhands = self::expandValue($property, $value);
+        foreach ($longhands as $longhand => $part) {
+            if (!ValueGrammar::accepts($longhand, $part)) {
+                return [];
+            }
+            $longhands[$longhand] = ValueGrammar::normalize($longhand, $part);
+        }
+
+        return $longhands;
+    }
+
+    /** @return non-empty-list<string> */
+    public static function namesOf(string $property): array
+    {
+        return ShorthandNames::LONGHANDS[$property] ?? [$property];
+    }
+
+    /** @return array<string,string> */
+    private static function expandValue(string $property, string $value): array
     {
         return match ($property) {
             'margin', 'padding' => self::expandSides("$property-", '', $value),
             'inset' => self::expandSides('', '', $value),
             'border-width', 'border-color', 'border-style' => self::expandSides('border-', substr($property, 6), $value),
-            'margin-inline', 'padding-inline' => self::expandAxis(strstr($property, '-', true), 'left', 'right', $value),
-            'margin-block', 'padding-block' => self::expandAxis(strstr($property, '-', true), 'top', 'bottom', $value),
-            'border' => self::expandBorder(self::SIDES, $value, $currentColor),
-            'border-top', 'border-right', 'border-bottom', 'border-left' => self::expandBorder([substr($property, 7)], $value, $currentColor),
-            'background' => ['background-color' => self::findBackgroundColor($value)],
-            'background-color' => self::expandBackgroundColor($value, $currentColor),
-            'color' => Color::parse($value) === null ? [] : ['color' => $value],
-            'font' => FontProperties::expandShorthand($value, $parentFontSize),
-            'font-size' => FontProperties::expandSize($value, $parentFontSize),
-            'font-family' => ['font-family' => FontProperties::genericFamily($value)],
-            'list-style' => preg_match('/\b(none|disc|circle|square|decimal)\b/', $value, $match) ? ['list-style-type' => $match[1]] : [],
-            'text-decoration-line' => ['text-decoration' => $value],
+            'border-radius' => self::expandCorners($value),
+            'margin-inline', 'padding-inline' => self::expandPair(strstr($property, '-', true) . '-left', strstr($property, '-', true) . '-right', $value),
+            'margin-block', 'padding-block' => self::expandPair(strstr($property, '-', true) . '-top', strstr($property, '-', true) . '-bottom', $value),
+            'inset-inline' => self::expandPair('left', 'right', $value),
+            'inset-block' => self::expandPair('top', 'bottom', $value),
+            'border-inline-width', 'border-inline-style', 'border-inline-color' => self::expandPair('border-left' . substr($property, 13), 'border-right' . substr($property, 13), $value),
+            'border-block-width', 'border-block-style', 'border-block-color' => self::expandPair('border-top' . substr($property, 12), 'border-bottom' . substr($property, 12), $value),
+            'border' => self::expandLine(self::prefixSides(self::SIDES), $value),
+            'border-inline' => self::expandLine(self::prefixSides(['left', 'right']), $value),
+            'border-block' => self::expandLine(self::prefixSides(['top', 'bottom']), $value),
+            'border-top', 'border-right', 'border-bottom', 'border-left', 'outline' => self::expandLine([$property], $value),
+            'background', 'mask' => BackgroundShorthand::expand($property, $value),
+            'background-image', 'mask-image' => [$property => BackgroundShorthand::selectImage($value)],
+            'font' => FontProperties::expandShorthand($value),
+            'font-family' => FontProperties::expandFamily($value),
+            'list-style' => self::expandListStyle($value),
+            'text-decoration' => self::expandTextDecoration($value),
+            'text-wrap' => str_contains($value, 'nowrap') ? ['text-wrap' => $value, 'white-space' => 'nowrap'] : ['text-wrap' => $value],
             'flex' => self::expandFlex($value),
             'flex-flow' => self::expandFlexFlow($value),
-            'gap', 'grid-gap' => self::expandGap($value),
+            'gap' => self::expandPair('row-gap', 'column-gap', $value),
+            'overflow' => self::expandPair('overflow-x', 'overflow-y', $value),
+            'place-items', 'place-content', 'place-self' => self::expandPair('align' . substr($property, 5), 'justify' . substr($property, 5), $value),
+            'grid', 'grid-template', 'grid-area', 'grid-column', 'grid-row' => GridShorthand::expand($property, $value),
+            'animation' => AnimationShorthand::expand($value),
             default => [$property => $value],
         };
     }
@@ -37,120 +90,157 @@ final class Longhands
     /** @return array<string,string> */
     private static function expandSides(string $prefix, string $suffix, string $value): array
     {
-        $parts = Splitter::split($value, ' ');
-        if ($parts === []) {
+        return self::distribute(array_map(static fn(string $side) => $prefix . $side . $suffix, self::SIDES), Splitter::split($value, ' '));
+    }
+
+    /**
+     * @param list<string> $names
+     * @param list<string> $parts
+     * @return array<string,string>
+     */
+    private static function distribute(array $names, array $parts): array
+    {
+        if ($parts === [] || count($parts) > 4) {
             return [];
         }
-        $top = $parts[0];
-        $right = $parts[1] ?? $top;
+        $first = $parts[0];
+        $second = $parts[1] ?? $first;
 
-        return [
-            "{$prefix}top$suffix" => $top,
-            "{$prefix}right$suffix" => $right,
-            "{$prefix}bottom$suffix" => $parts[2] ?? $top,
-            "{$prefix}left$suffix" => $parts[3] ?? $right,
-        ];
+        return array_combine($names, [$first, $second, $parts[2] ?? $first, $parts[3] ?? $second]);
     }
 
     /** @return array<string,string> */
-    private static function expandAxis(string $box, string $startSide, string $endSide, string $value): array
+    private static function expandCorners(string $value): array
+    {
+        $names = array_map(static fn(string $corner) => "border-$corner-radius", self::CORNERS);
+        $axes = Splitter::split($value, '/');
+        $horizontal = self::distribute($names, Splitter::split($axes[0] ?? '', ' '));
+        if (!isset($axes[1])) {
+            return $horizontal;
+        }
+        $vertical = self::distribute($names, Splitter::split($axes[1], ' '));
+        foreach ($horizontal as $name => $radius) {
+            $horizontal[$name] = "$radius " . ($vertical[$name] ?? $radius);
+        }
+
+        return $horizontal;
+    }
+
+    /** @return array<string,string> */
+    private static function expandPair(string $first, string $second, string $value): array
     {
         $parts = Splitter::split($value, ' ');
 
-        return $parts === [] ? [] : ["$box-$startSide" => $parts[0], "$box-$endSide" => $parts[1] ?? $parts[0]];
+        return $parts === [] || count($parts) > 2 ? [] : [$first => $parts[0], $second => $parts[1] ?? $parts[0]];
     }
 
     /**
      * @param list<string> $sides
+     * @return list<string>
+     */
+    private static function prefixSides(array $sides): array
+    {
+        return array_map(static fn(string $side) => "border-$side", $sides);
+    }
+
+    /**
+     * @param list<string> $lines
      * @return array<string,string>
      */
-    private static function expandBorder(array $sides, string $value, string $currentColor): array
+    private static function expandLine(array $lines, string $value): array
     {
-        $width = '3px';
+        $width = 'medium';
         $style = 'none';
-        $color = $currentColor;
+        $color = 'currentcolor';
         foreach (Splitter::split($value, ' ') as $part) {
-            if (preg_match('/^(none|hidden|solid|dashed|dotted|double|groove|ridge|inset|outset)$/', $part)) {
+            if (ValueGrammar::accepts('border-top-style', $part)) {
                 $style = $part;
-            } elseif (preg_match('/^[\d.]/', $part)) {
+            } elseif (ValueGrammar::isLength($part)) {
                 $width = $part;
-            } elseif ($part === 'thin') {
-                $width = '1px';
-            } elseif (self::isPaint($part)) {
+            } elseif (Color::isValid($part)) {
                 $color = $part;
+            } else {
+                return [];
             }
         }
         $longhands = [];
-        foreach ($sides as $side) {
-            $longhands["border-$side-width"] = $width;
-            $longhands["border-$side-style"] = $style;
-            $longhands["border-$side-color"] = $color;
+        foreach ($lines as $line) {
+            $longhands["$line-width"] = $width;
+            $longhands["$line-style"] = $style;
+            $longhands["$line-color"] = $color;
         }
 
         return $longhands;
     }
 
-    private static function isPaint(string $value): bool
+    /** @return array<string,string> */
+    private static function expandListStyle(string $value): array
     {
-        return $value === 'transparent' || Color::parse($value) !== null;
-    }
-
-    private static function findBackgroundColor(string $value): string
-    {
-        if (preg_match('/gradient\(.*?(#[0-9a-f]{3,8}|rgba?\([^)]*\))/i', $value, $match)) {
-            return $match[1];
+        $longhands = ['list-style-type' => 'disc', 'list-style-position' => 'outside', 'list-style-image' => 'none'];
+        foreach (Splitter::split($value, ' ') as $part) {
+            if ($part === 'inside' || $part === 'outside') {
+                $longhands['list-style-position'] = $part;
+            } elseif (str_contains($part, '(') && !str_starts_with($part, 'symbols(')) {
+                $longhands['list-style-image'] = $part;
+            } else {
+                $longhands['list-style-type'] = $part;
+            }
         }
-        $colors = array_filter(Splitter::split($value, ' '), static fn(string $part) => Color::parse($part) !== null);
 
-        return array_last($colors) ?? 'transparent';
+        return $longhands;
     }
 
     /** @return array<string,string> */
-    private static function expandBackgroundColor(string $value, string $currentColor): array
+    private static function expandTextDecoration(string $value): array
     {
-        $color = strtolower($value) === 'currentcolor' ? $currentColor : $value;
+        $lines = [];
+        $longhands = ['text-decoration-color' => 'currentcolor', 'text-decoration-style' => 'solid', 'text-decoration-thickness' => 'auto'];
+        foreach (Splitter::split(strtolower($value), ' ') as $part) {
+            if (preg_match('/^(?:none|underline|overline|line-through|blink)$/', $part)) {
+                $lines[] = $part;
+            } elseif (preg_match('/^(?:solid|double|dotted|dashed|wavy)$/', $part)) {
+                $longhands['text-decoration-style'] = $part;
+            } elseif (Color::isValid($part)) {
+                $longhands['text-decoration-color'] = $part;
+            } elseif ($part === 'from-font' || ValueGrammar::isLength($part)) {
+                $longhands['text-decoration-thickness'] = $part;
+            } else {
+                return [];
+            }
+        }
 
-        return self::isPaint($color) ? ['background-color' => $color] : [];
+        return ['text-decoration' => $lines === [] ? 'none' : implode(' ', $lines)] + $longhands;
     }
 
     /** @return array<string,string> */
     private static function expandFlex(string $value): array
     {
         if ($value === 'none') {
-            return ['flex-grow' => '0', 'flex-shrink' => '0'];
-        }
-        if ($value === 'auto') {
-            return ['flex-grow' => '1'];
+            return ['flex-grow' => '0', 'flex-shrink' => '0', 'flex-basis' => 'auto'];
         }
         $factors = $sizes = [];
         foreach (Splitter::split($value, ' ') as $part) {
-            if (is_numeric($part)) {
+            if (is_numeric($part) && count($factors) < 2) {
                 $factors[] = $part;
             } else {
                 $sizes[] = $part;
             }
         }
+        if (count($sizes) > 1) {
+            return [];
+        }
 
-        return ['flex-grow' => $factors[0] ?? '1', 'flex-shrink' => $factors[1] ?? '1', 'flex-basis' => $sizes[0] ?? '0px'];
+        return ['flex-grow' => $factors[0] ?? '1', 'flex-shrink' => $factors[1] ?? '1', 'flex-basis' => $sizes[0] ?? '0%'];
     }
 
     /** @return array<string,string> */
     private static function expandFlexFlow(string $value): array
     {
-        $longhands = [];
+        $longhands = ['flex-direction' => 'row', 'flex-wrap' => 'nowrap'];
         foreach (Splitter::split($value, ' ') as $part) {
             $longhands[str_contains($part, 'wrap') ? 'flex-wrap' : 'flex-direction'] = $part;
         }
 
         return $longhands;
-    }
-
-    /** @return array<string,string> */
-    private static function expandGap(string $value): array
-    {
-        $parts = Splitter::split($value, ' ');
-        $rowGap = $parts[0] ?? '0';
-
-        return ['row-gap' => $rowGap, 'column-gap' => $parts[1] ?? $rowGap];
     }
 }
