@@ -22,10 +22,10 @@ final class LayoutContext
     public ?LineClamp $lineClamp = null;
 
     /** @param array<string,array> $images */
-    public function __construct(array $images, public readonly float $viewportWidth, public readonly bool $isQuirky = false, public readonly bool $hasQuirkyLines = false)
+    public function __construct(array $images, public readonly float $viewportWidth, public readonly bool $isQuirky = false, public readonly bool $hasQuirkyLines = false, ?BoxMemory $memory = null)
     {
         $this->viewportHeight = Viewport::$height;
-        $this->tree = new BoxTree();
+        $this->tree = new BoxTree($memory);
         $this->replaced = new ReplacedBoxSizer(new ReplacedSizer($images));
         $this->intrinsic = new IntrinsicSizer($this->replaced, $this->tree);
         $this->sizer = new BoxSizer($this->intrinsic);

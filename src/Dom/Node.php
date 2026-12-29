@@ -8,6 +8,7 @@ use Closure;
 use Phpromium\Css\CustomProperties;
 use Phpromium\Css\Lineage;
 use Phpromium\Css\StyledNode;
+use Phpromium\Layout\Box;
 
 final class Node
 {
@@ -43,6 +44,7 @@ final class Node
     public ?Node $content = null;
     public ?Node $ownerDocument = null;
     public ?object $wrapper = null;
+    public ?Box $box = null;
     public ?string $styleText = null;
     /** @var list<string> */
     public array $adoptedStyles = [];

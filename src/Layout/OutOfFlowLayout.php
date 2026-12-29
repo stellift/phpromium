@@ -30,6 +30,7 @@ final class OutOfFlowLayout
         $left = $top = $right = $bottom = 0.0;
         foreach ($fragment->children as $index => $child) {
             if ($child instanceof OutOfFlowFragment) {
+                $fragment->placeholders[$index] = $child;
                 $block = $child->box->position === 'fixed' ? $fixed : $absolute;
                 $child = $fragment->children[$index] = $this->place($child, $block->areaFor($child->box), $x, $y);
             }

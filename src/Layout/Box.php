@@ -48,6 +48,7 @@ final class Box
     public ?array $inlineItems = null;
     public ?InlineMetrics $inlineMetrics = null;
     public readonly LayoutCache $cache;
+    public int $generation = 0;
     public ?TableGrid $tableGrid = null;
     public ?CollapsedBorders $collapsedBorders = null;
     private ?BoxEdges $edges = null;
@@ -98,19 +99,26 @@ final class Box
             : BoxTree::anonymousStyle($this->owner->style);
     }
 
-    public function release(): void
+    /** @param ?int $keptGeneration of the boxes that another tree took over */
+    public function release(?int $keptGeneration = null): void
     {
+        if ($this->generation === $keptGeneration) {
+            return;
+        }
+        if ($this->node->box === $this) {
+            $this->node->box = null;
+        }
         $children = $this->children ?? [];
         $items = $this->inlineItems ?? [];
         $this->children = $this->inlineItems = null;
         $this->cache->clear();
-        $this->legend?->release();
+        $this->legend?->release($keptGeneration);
         $this->legend = null;
         foreach ($children as $child) {
-            $child->release();
+            $child->release($keptGeneration);
         }
         foreach ($items as $item) {
-            $item->box === $this || $item->box->release();
+            $item->box === $this || $item->box->release($keptGeneration);
         }
     }
 

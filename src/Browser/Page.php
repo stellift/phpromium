@@ -10,6 +10,7 @@ use Phpromium\Css\StyleImpact;
 use Phpromium\Css\Stylesheet;
 use Phpromium\Dom\Node;
 use Phpromium\Html\Parser;
+use Phpromium\Layout\BoxMemory;
 use Phpromium\Layout\LayoutEngine;
 use Phpromium\Layout\LayoutInputs;
 use Phpromium\Net\HttpClient;
@@ -45,6 +46,8 @@ final class Page
 
     private bool $hasNewFonts = false;
     private ?LayoutInputs $layoutInputs = null;
+    private ?LayoutInputs $knownInputs = null;
+    private readonly BoxMemory $boxes;
     private int $baseVersion = -1;
     private ?string $baseReference = null;
     public readonly Stylesheet $stylesheet;
@@ -79,6 +82,7 @@ final class Page
         $this->resources = new ResourceLoader($client, $url);
         $this->imageLoader = new ImageLoader($this->resources);
         $this->stylesheet = new Stylesheet();
+        $this->boxes = new BoxMemory();
         $this->stylesheets = new StylesheetLoader($this->resources);
         $this->fonts = new WebFontLoader($this->resources);
         $this->document = $isScripting ? new Node(Node::DOCUMENT) : Parser::parseDocument($markup, false);
@@ -121,12 +125,18 @@ final class Page
         }
         match ($impact) {
             StyleImpact::None => null,
-            StyleImpact::Paint => $this->layout = $this->layout->repaint(),
+            StyleImpact::Paint => $this->repaint(),
             StyleImpact::Layout => $this->layOutStyled(),
         };
         $this->schemeTime = ProcessorClock::now() - $start;
 
         return $impact;
+    }
+
+    private function repaint(): void
+    {
+        $this->layout = $this->layout->repaint();
+        $this->layoutInputs = $this->knownInputs = null;
     }
 
     private function hasSchemeImages(): bool
@@ -156,7 +166,7 @@ final class Page
             $this->layoutInputs->keepGeneratedNodes();
             return;
         }
-        $this->relayout();
+        $this->layOut($inputs);
         for ($passes = 1; $passes < self::MAX_STYLE_PASSES && $this->stylesheet->remeasureContainers($this->layout->contentSize(...)); $passes++) {
             $this->stylesheet->apply($this->root());
             $this->relayout();
@@ -166,9 +176,16 @@ final class Page
 
     public function relayout(): void
     {
+        $this->layOut(LayoutInputs::of($this->document, $this->images, $this->width));
+    }
+
+    private function layOut(LayoutInputs $inputs): void
+    {
+        $unchanged = $this->knownInputs === null ? [] : $inputs->unchangedSince($this->knownInputs);
         $this->layoutInputs = null;
-        $this->layout = new LayoutEngine($this->images, $this->width);
-        $this->layout->run($this->root());
+        $this->knownInputs = $inputs;
+        $this->layout = new LayoutEngine($this->images, $this->width, $this->boxes);
+        $this->layout->run($this->root(), $unchanged);
         $this->imageLoader->fit($this->layout);
     }
 

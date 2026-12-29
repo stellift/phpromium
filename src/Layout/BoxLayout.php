@@ -28,10 +28,10 @@ final class BoxLayout
     {
         $context = $this->context;
         $isCacheable = ($box->isIsolated || $context->floats->isEmpty()) && $context->lineClamp === null;
-        $cached = $isCacheable ? $box->cache->find($constraints) : null;
+        $cached = $isCacheable ? $box->cache->find($constraints, $context->isInColumns) : null;
         $fragment = $cached ?? ($box->isReplaced ? $this->layoutReplaced($box, $constraints) : $this->layoutBox($box, $constraints));
         if ($cached === null && $isCacheable && ($box->isIsolated || $context->floats->isEmpty())) {
-            $box->cache->remember($constraints, $fragment);
+            $box->cache->remember($constraints, $fragment, $context->isInColumns);
         }
         $context->isHeightQueried = $context->isHeightQueried || $fragment->usesContainerHeight;
 

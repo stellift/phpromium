@@ -72,7 +72,7 @@ final class BlockFormatter extends Formatter
             $fragment->lastBaseline === null ? null : $fragment->y + ($child->isScrollContainer() ? $fragment->height : $fragment->lastBaseline),
         );
         $this->y = $y + $fragment->height;
-        $this->margin = $fragment->marginAfter;
+        $this->margin = clone $fragment->marginAfter;
         $this->isAtTop = $this->ignoresQuirkyMargin = false;
     }
 
@@ -89,7 +89,6 @@ final class BlockFormatter extends Formatter
         $context->originY += $this->top + $y;
         $fragment = $this->boxes->layout($child, new Constraints($this->space->width, $this->space->percentageHeight, $this->widthBesideFloats($child, $available)));
         [$context->originX, $context->originY] = [$originX, $originY];
-        $fragment->marginAfter = clone $fragment->marginAfter;
 
         return $fragment;
     }

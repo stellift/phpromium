@@ -14,6 +14,8 @@ final class BoxFragment extends Fragment
 {
     /** @var list<Fragment> */
     public array $children = [];
+    /** @var array<int,OutOfFlowFragment> by the position of the child that took its place */
+    public array $placeholders = [];
     /** @var list<array{float,float}> top and bottom of each line, noted inside columns only */
     public array $lines = [];
     /** @var list<array{float,float,float}> center, top and height */
@@ -50,6 +52,15 @@ final class BoxFragment extends Fragment
         if ($child instanceof OutOfFlowFragment || ($child instanceof self && $child->hasOutOfFlow)) {
             $this->hasOutOfFlow = true;
         }
+    }
+
+    public function restorePlaceholders(): void
+    {
+        foreach ($this->hasOutOfFlow || $this->placeholders !== [] ? $this->children : [] as $child) {
+            $child instanceof self && $child->restorePlaceholders();
+        }
+        $this->children = array_replace($this->children, $this->placeholders);
+        $this->placeholders = [];
     }
 
     public function withHeight(float $height): self

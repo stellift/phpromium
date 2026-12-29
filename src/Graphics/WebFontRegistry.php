@@ -8,10 +8,12 @@ final class WebFontRegistry
 {
     /** @var array<string,list<WebFace>> */
     private static array $families = [];
+    public private(set) static int $version = 0;
 
     public static function add(string $family, WebFace $face): void
     {
         self::$families[self::normalize($family)][] = $face;
+        self::$version++;
         Font::forgetLoaded();
     }
 
@@ -19,6 +21,7 @@ final class WebFontRegistry
     {
         if (self::$families !== []) {
             self::$families = [];
+            self::$version++;
             Font::forgetLoaded();
         }
     }

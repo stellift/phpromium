@@ -30,6 +30,8 @@ final class BoxTree
     /** @var array<int,bool> */
     private array $splitInlines = [];
 
+    public function __construct(private readonly ?BoxMemory $memory = null) {}
+
     public static function root(Node $node): Box
     {
         return new Box($node, self::omit($node->style, self::ROOT_IGNORES), self::blockLevel(self::display($node->style)), omitted: self::ROOT_IGNORES);
@@ -57,12 +59,13 @@ final class BoxTree
             $nodes = self::takeLegend($box, $nodes);
         }
         if ($box->display === 'list-item' && ListMarker::isInside($box)) {
-            array_unshift($nodes, InsideMarker::create($box));
+            array_unshift($nodes, $marker = InsideMarker::create($box));
+            $marker->tag === Node::TEXT && $this->memory?->noteNumberedText();
         }
 
         return match ($box->display) {
-            'flex', 'inline-flex', 'grid', 'inline-grid' => self::createItems($box, $nodes),
-            'inline' => array_map(self::createInline(...), $nodes),
+            'flex', 'inline-flex', 'grid', 'inline-grid' => $this->createItems($box, $nodes),
+            'inline' => array_map($this->createInline(...), $nodes),
             'table', 'inline-table', 'table-row', 'table-row-group', 'table-header-group', 'table-footer-group' => $this->createTableParts($box, $nodes),
             default => $this->createFlow($box, $nodes),
         };
@@ -127,23 +130,31 @@ final class BoxTree
         };
     }
 
-    private static function createInline(Node $node): Box
+    private function create(Node $node, string $display, bool $isItem = false): Box
     {
-        $style = $node->style;
+        if ($this->memory === null) {
+            return new Box($node, $node->style, $display, $isItem);
+        }
+
+        return $this->memory->find($node, $display, $isItem) ?? $this->memory->remember(new Box($node, $node->style, $display, $isItem));
+    }
+
+    private function createInline(Node $node): Box
+    {
         $isOutOfFlow = BoxType::isOutOfFlow($node);
-        $display = $node->tag === Node::TEXT ? 'inline' : self::display($style);
+        $display = $node->tag === Node::TEXT ? 'inline' : self::display($node->style);
         if (str_starts_with($display, 'table-')) {
             $display = 'inline-block';
         }
 
-        return new Box($node, $style, $isOutOfFlow ? self::blockLevel($display) : $display);
+        return $this->create($node, $isOutOfFlow ? self::blockLevel($display) : $display);
     }
 
     /**
      * @param list<Node> $nodes
      * @return list<Box>
      */
-    private static function createItems(Box $container, array $nodes): array
+    private function createItems(Box $container, array $nodes): array
     {
         $items = $text = [];
         foreach ($nodes as $node) {
@@ -151,10 +162,10 @@ final class BoxTree
                 $text[] = $node;
                 continue;
             }
-            self::flushTextItem($container, $text, $items);
-            $items[] = new Box($node, $node->style, self::blockLevel(self::display($node->style)), isItem: true);
+            $this->flushTextItem($container, $text, $items);
+            $items[] = $this->create($node, self::blockLevel(self::display($node->style)), isItem: true);
         }
-        self::flushTextItem($container, $text, $items);
+        $this->flushTextItem($container, $text, $items);
         usort($items, static fn(Box $first, Box $second) => (int) ($first->style['order'] ?? 0) <=> (int) ($second->style['order'] ?? 0));
 
         return $items;
@@ -164,11 +175,11 @@ final class BoxTree
      * @param list<Node> $text
      * @param list<Box> $items
      */
-    private static function flushTextItem(Box $container, array &$text, array &$items): void
+    private function flushTextItem(Box $container, array &$text, array &$items): void
     {
         if (array_any($text, static fn(Node $node) => !self::isBlank($node))) {
             $items[] = $item = new Box($container->node, self::anonymousStyle($container->style), 'block', isItem: true, isAnonymous: true, owner: $container);
-            $item->children = array_map(self::createInline(...), $text);
+            $item->children = array_map($this->createInline(...), $text);
             $item->hasInlineChildren = true;
         }
         $text = [];
@@ -237,20 +248,20 @@ final class BoxTree
         if (!array_any($nodes, $this->bringsBlock(...))) {
             $container->hasInlineChildren = true;
 
-            return array_map(self::createInline(...), $nodes);
+            return array_map($this->createInline(...), $nodes);
         }
         $boxes = $run = [];
         foreach ($nodes as $node) {
             if ($this->bringsBlock($node)) {
-                self::flushRun($container, $run, $boxes);
+                $this->flushRun($container, $run, $boxes);
                 $boxes[] = $this->createBlock($node);
             } elseif ($run === [] && BoxType::isOutOfFlow($node)) {
-                $boxes[] = self::createInline($node);
+                $boxes[] = $this->createInline($node);
             } elseif ($run !== [] || !self::isCollapsibleBlank($node)) {
                 $run[] = $node;
             }
         }
-        self::flushRun($container, $run, $boxes);
+        $this->flushRun($container, $run, $boxes);
 
         return $boxes;
     }
@@ -286,7 +297,7 @@ final class BoxTree
         if ($display !== 'inline') {
             return self::propagatesOverflow($node)
                 ? new Box($node, self::omit($node->style, self::VIEWPORT_PROPERTIES), $display, omitted: self::VIEWPORT_PROPERTIES)
-                : new Box($node, $node->style, $display);
+                : $this->create($node, $display);
         }
 
         return new Box($node, self::omit($node->style, self::SPLIT_INLINE_IGNORES), 'block', isAnonymous: true, omitted: self::SPLIT_INLINE_IGNORES);
@@ -316,11 +327,11 @@ final class BoxTree
      * @param list<Node> $run
      * @param list<Box> $boxes
      */
-    private static function flushRun(Box $container, array &$run, array &$boxes): void
+    private function flushRun(Box $container, array &$run, array &$boxes): void
     {
         if ($run !== []) {
             $boxes[] = $box = new Box($container->node, self::anonymousStyle($container->style), 'block', isAnonymous: true, owner: $container);
-            $box->children = array_map(self::createInline(...), $run);
+            $box->children = array_map($this->createInline(...), $run);
             $box->hasInlineChildren = true;
         }
         $run = [];

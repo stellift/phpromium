@@ -12,6 +12,11 @@ final class ListOrdinal
     /** @var ?WeakMap<Node,array{int,int}> index and ordinal of the item numbered last in each list */
     private static ?WeakMap $latest = null;
 
+    public static function forget(): void
+    {
+        self::$latest = null;
+    }
+
     public static function of(Node $item): int
     {
         $list = $item->parent;

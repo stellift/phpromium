@@ -8,6 +8,7 @@ use Phpromium\Dom\DocumentMode;
 use Phpromium\Dom\Node;
 use Phpromium\Layout\Display\DisplayItem;
 use Phpromium\Layout\Fragment\BoxFragment;
+use Phpromium\Layout\Markers\ListOrdinal;
 use Phpromium\Layout\Painting\DisplayListBuilder;
 use Phpromium\Layout\Painting\EffectChain;
 use Phpromium\Layout\Painting\EffectMapper;
@@ -24,15 +25,18 @@ final class LayoutEngine
     private FragmentIndex $index;
 
     /** @param array<string,array> $images */
-    public function __construct(private readonly array $images, private readonly float $width) {}
+    public function __construct(private readonly array $images, private readonly float $width, private readonly ?BoxMemory $memory = null) {}
 
-    public function run(Node $root): void
+    /** @param array<int,true> $unchanged by the object id of the nodes whose boxes the memory may keep */
+    public function run(Node $root, array $unchanged = []): void
     {
         $collectsGarbage = gc_enabled();
         gc_disable();
+        ListOrdinal::forget();
+        $this->memory?->begin($unchanged);
         $box = $this->layout($root);
         $this->buildDisplayList();
-        $box->release();
+        $this->memory === null ? $box->release() : $this->memory->finish($box, $this->root);
         if ($collectsGarbage) {
             gc_enable();
         }
@@ -40,7 +44,7 @@ final class LayoutEngine
 
     private function layout(Node $root): Box
     {
-        $context = new LayoutContext($this->images, $this->width, DocumentMode::isQuirky($root), DocumentMode::hasQuirkyLines($root));
+        $context = new LayoutContext($this->images, $this->width, DocumentMode::isQuirky($root), DocumentMode::hasQuirkyLines($root), $this->memory);
         $boxes = new BoxLayout($context);
         $box = BoxTree::root($root);
         $fragment = $boxes->layout($box, new Constraints($this->width, $context->viewportHeight));
