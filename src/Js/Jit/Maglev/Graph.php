@@ -73,12 +73,6 @@ final class Graph
         return $callees;
     }
 
-    /** @return list<mixed> values that the generated code refers to by address */
-    public function heapConstants(): array
-    {
-        return array_values(array_map(static fn(HeapConstant $constant) => $constant->value, array_filter($this->constants, static fn(Constant $constant) => $constant instanceof HeapConstant)));
-    }
-
     public function resolveInputs(): void
     {
         foreach ($this->blocks as $block) {

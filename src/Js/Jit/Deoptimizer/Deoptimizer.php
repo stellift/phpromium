@@ -15,18 +15,27 @@ use Phpromium\Js\Runtime\ScriptFunction;
 
 final class Deoptimizer
 {
-    /** @var array<int,DeoptInfo> */
-    private array $deoptInfos = [];
-    /** @var list<list<mixed>> values that the code of a frame may still refer to, even if a newer version replaced it */
-    private array $heapConstants = [];
+    /** @var list<NativeCode> by address, with the versions that a frame may still run although a newer one replaced them */
+    private array $codes = [];
 
     /** @param list<int> $adaptorReturns */
     public function __construct(private readonly IsolateData $data, private readonly JSDispatchTable $dispatchTable, private readonly array $adaptorReturns) {}
 
     public function register(NativeCode $code): void
     {
-        $this->deoptInfos += $code->deoptInfos;
-        $this->heapConstants[] = $code->heapConstants;
+        $this->codes[] = $code;
+    }
+
+    private function translationAt(int $address): ?DeoptTranslation
+    {
+        $first = 0;
+        $end = count($this->codes);
+        while ($end - $first > 1) {
+            $middle = intdiv($first + $end, 2);
+            [$first, $end] = $this->codes[$middle]->address < $address ? [$middle, $end] : [$first, $middle];
+        }
+
+        return ($this->codes[$first] ?? null)?->translationAt($address);
     }
 
     public function kind(): DeoptimizeKind
@@ -36,7 +45,7 @@ final class Deoptimizer
 
     public function calleeName(): string
     {
-        $frame = ($this->deoptInfos[$this->data->read(IsolateData::CALLER_PC)] ?? null)?->frame;
+        $frame = $this->translationAt($this->data->read(IsolateData::CALLER_PC))?->frames[0];
         if ($frame === null) {
             return 'value';
         }
@@ -46,9 +55,9 @@ final class Deoptimizer
         return $code->calleeNames[$frame->pc - 1] ?? 'value';
     }
 
-    public function eagerDeoptInfo(): EagerDeoptInfo
+    public function eagerTranslation(): DeoptTranslation
     {
-        return $this->deoptInfos[$this->data->read(IsolateData::DEOPT_PC)];
+        return $this->translationAt($this->data->read(IsolateData::DEOPT_PC));
     }
 
     /** @return list<TranslatedFrame> frames that remain after an exception, starting with the one that handles it */
@@ -56,7 +65,7 @@ final class Deoptimizer
     {
         [$infos, $descriptions] = $this->callerFrames();
         foreach ($infos as $index => $info) {
-            if ($info->frame->handler !== Frame::NO_HANDLER) {
+            if ($info->frames[0]->handler !== Frame::NO_HANDLER) {
                 return array_merge(...array_map($this->translate(...), array_slice($infos, $index), array_slice($descriptions, $index)));
             }
         }
@@ -70,7 +79,7 @@ final class Deoptimizer
         $input = FrameDescription::innermost($this->data);
         [$callerInfos, $callerFrames] = $this->callerFrames();
         $frames = $this->kind() === DeoptimizeKind::Eager
-            ? $this->translate($this->eagerDeoptInfo(), $input)
+            ? $this->translate($this->eagerTranslation(), $input)
             : [$this->translateInterpreterEntry($callerInfos[0]->target ?? $outermost, $input)];
         foreach ($callerInfos as $index => $info) {
             array_push($frames, ...$this->translate($info, $callerFrames[$index]));
@@ -79,7 +88,7 @@ final class Deoptimizer
         return $frames;
     }
 
-    /** @return array{list<DeoptInfo>,list<FrameDescription>} native frames that wait for a call */
+    /** @return array{list<DeoptTranslation>,list<FrameDescription>} native frames that wait for a call */
     private function callerFrames(): array
     {
         $isEager = $this->kind() === DeoptimizeKind::Eager;
@@ -91,7 +100,7 @@ final class Deoptimizer
         $frame = $isEager ? $frame->caller() : $frame;
         while (!$frame->isEntryFrame()) {
             if (!in_array($returnAddress, $this->adaptorReturns, true)) {
-                $callerInfos[] = $this->deoptInfos[$returnAddress];
+                $callerInfos[] = $this->translationAt($returnAddress);
                 $callerFrames[] = $frame;
             }
             $returnAddress = $frame->callerPc();
@@ -102,12 +111,11 @@ final class Deoptimizer
     }
 
     /** @return non-empty-list<TranslatedFrame> */
-    private function translate(DeoptInfo $info, FrameDescription $description): array
+    private function translate(DeoptTranslation $translation, FrameDescription $description): array
     {
-        $values = array_map($description->valueOf(...), $info->inputs);
         $frames = [];
-        foreach ($info->frame->withParents() as $frame) {
-            $live = array_combine(array_keys($frame->registers), array_splice($values, 0, count($frame->registers)));
+        foreach ($translation->frames as $frame) {
+            $live = array_map(static fn(int $value) => $description->valueOf($value, $translation->literals), $frame->registers);
             $frames[] = $frame->scopeRegister === null
                 ? new TranslatedFrame($frame->function, $frame->pc, $live + $this->initialRegisters($frame->function), $frame->resultRegister)
                 : $this->translateGeneric($frame, $live, $description);
@@ -117,7 +125,7 @@ final class Deoptimizer
     }
 
     /** @param array<int,mixed> $live */
-    private function translateGeneric(DeoptFrame $frame, array $live, FrameDescription $description): TranslatedFrame
+    private function translateGeneric(FrameTranslation $frame, array $live, FrameDescription $description): TranslatedFrame
     {
         $function = $description->argument(StackSlot::FUNCTION_INDEX);
         $scope = $live[$frame->scopeRegister] ?? $function->scope;
@@ -139,6 +147,8 @@ final class Deoptimizer
     /** @return list<mixed> */
     private function initialRegisters(ScriptFunction $function): array
     {
+        $function->code->ensureBytecode();
+
         return $function->code->initialRegisters;
     }
 }

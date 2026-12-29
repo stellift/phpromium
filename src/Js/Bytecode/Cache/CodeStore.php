@@ -16,6 +16,9 @@ final class CodeStore
     private const SIMILAR_LENGTH = 65_536;
     private const START_LENGTH = 64;
 
+    private const COMPILED_FROM = [
+        '.', 'Bytecode', 'Bytecode/Cache', 'Syntax', 'Runtime', 'Jit', 'Jit/Codegen', 'Jit/Deoptimizer', 'Jit/Maglev', 'Jit/Maglev/Ir', 'Jit/Zend',
+    ];
     private ?string $version = null;
 
     public function __construct(private readonly string $directory) {}
@@ -35,8 +38,8 @@ final class CodeStore
     private static function engineVersion(): string
     {
         $root = dirname(__DIR__, 2);
-        $state = PHP_VERSION;
-        foreach (['Bytecode', 'Bytecode/Cache', 'Syntax', 'Runtime'] as $directory) {
+        $state = PHP_VERSION . php_uname('m');
+        foreach (self::COMPILED_FROM as $directory) {
             foreach (glob("$root/$directory/*.php") as $file) {
                 $state .= $file . filemtime($file) . filesize($file);
             }

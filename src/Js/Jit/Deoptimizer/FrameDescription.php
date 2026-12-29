@@ -4,15 +4,11 @@ declare(strict_types=1);
 
 namespace Phpromium\Js\Jit\Deoptimizer;
 
-use Phpromium\Js\Jit\Codegen\DoubleRegister;
 use Phpromium\Js\Jit\Codegen\HandleScope;
 use Phpromium\Js\Jit\Codegen\IsolateData;
 use Phpromium\Js\Jit\Codegen\Register;
 use Phpromium\Js\Jit\Codegen\TaggedValue;
-use Phpromium\Js\Jit\Maglev\Input;
-use Phpromium\Js\Jit\Maglev\Ir\Constant;
 use Phpromium\Js\Jit\Maglev\StackSlot;
-use Phpromium\Js\Jit\Maglev\ValueRepresentation;
 use Phpromium\Js\Runtime\Conversions;
 
 final readonly class FrameDescription
@@ -67,23 +63,25 @@ final readonly class FrameDescription
         return $count === 0 ? [] : array_map($this->argument(...), range(0, $count - 1));
     }
 
-    public function valueOf(Input $input): mixed
+    /** @param list<mixed> $literals */
+    public function valueOf(int $value, array $literals): mixed
     {
-        $location = $input->location;
-        if ($location instanceof Constant) {
-            return is_float($location->value) ? Conversions::normalize($location->value) : $location->value;
+        $payload = $value >> TranslationArrayBuilder::PAYLOAD_SHIFT;
+        $kind = $value & TranslationArrayBuilder::KIND_MASK;
+        if ($kind === TranslationArrayBuilder::LITERAL) {
+            return $literals[$payload];
         }
-        $bits = match (true) {
-            $location instanceof Register => self::savedRegister($this->data, $location),
-            $location instanceof DoubleRegister => $this->data->read(IsolateData::DOUBLE_REGISTERS + $location->value * IsolateData::WORD),
-            default => $this->readFrame($location->offset),
+        $bits = match ($kind) {
+            TranslationArrayBuilder::REGISTER => $this->data->read(IsolateData::REGISTERS + $payload * IsolateData::WORD),
+            TranslationArrayBuilder::DOUBLE_REGISTER => $this->data->read(IsolateData::DOUBLE_REGISTERS + $payload * IsolateData::WORD),
+            TranslationArrayBuilder::STACK_SLOT => $this->readFrame($payload),
         };
 
-        return match ($input->node->representation()) {
-            ValueRepresentation::Tagged => TaggedValue::decode($bits),
-            ValueRepresentation::Int32 => TaggedValue::signExtend($bits & 0xFFFF_FFFF),
-            ValueRepresentation::Uint32 => $bits & 0xFFFF_FFFF,
-            ValueRepresentation::Float64 => Conversions::normalize(TaggedValue::bitsToDouble($bits)),
+        return match ($value >> TranslationArrayBuilder::REPRESENTATION_SHIFT & 3) {
+            TranslationArrayBuilder::TAGGED => TaggedValue::decode($bits),
+            TranslationArrayBuilder::INT32 => TaggedValue::signExtend($bits & 0xFFFF_FFFF),
+            TranslationArrayBuilder::UINT32 => $bits & 0xFFFF_FFFF,
+            TranslationArrayBuilder::FLOAT64 => Conversions::normalize(TaggedValue::bitsToDouble($bits)),
         };
     }
 }

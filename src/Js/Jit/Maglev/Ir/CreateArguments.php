@@ -50,7 +50,7 @@ final class CreateArguments extends CallNode
         $masm->jmp($loop);
         $masm->bind($done);
         $masm->movl(Register::RSI, $count);
-        $masm->movq(Register::RDI, $this->boilerplate->bits());
+        $masm->moveConstant(Register::RDI, $this->boilerplate);
         $masm->callBuiltin(Builtin::CreateArray);
         $masm->leaq(Register::RSP, new Operand(Register::RBP, -$masm->frameSize));
     }

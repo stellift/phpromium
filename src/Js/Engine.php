@@ -272,13 +272,16 @@ final class Engine
         $code = $function->code;
         $compiled = $code->compiled;
         if ($compiled === null) {
-            if ($code->instructions === null) {
+            if ($code->instructions === null && $code->storedNatives === []) {
                 $this->prepare($code);
             }
             $compiled = $this->tiers->onCall($code);
         }
         if ($compiled !== null) {
             return $compiled($this, $function, $self, $arguments, $newTarget, null);
+        }
+        if ($code->instructions === null) {
+            $this->prepare($code);
         }
         $registers = $code->initialRegisters;
         for ($index = $code->literal->parameterCount - 1; $index >= 0; $index--) {

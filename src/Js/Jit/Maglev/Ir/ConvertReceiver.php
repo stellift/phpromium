@@ -41,7 +41,7 @@ final class ConvertReceiver extends ValueNode
         $masm->movq($this->resultRegister(), $this->register());
         $masm->jmp($done);
         $masm->bind($isMissing);
-        $masm->movq($this->resultRegister(), $this->input(1)->bits());
+        $masm->moveConstant($this->resultRegister(), $this->input(1));
         $masm->bind($done);
     }
 }

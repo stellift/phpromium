@@ -5,43 +5,52 @@ declare(strict_types=1);
 namespace Phpromium\Js\Jit\Maglev;
 
 use Phpromium\Js\Frame;
-use Phpromium\Js\Jit\Deoptimizer\DeoptInfo;
-use Phpromium\Js\Runtime\Scope;
+use Phpromium\Js\Jit\Deoptimizer\DeoptTranslation;
+use Phpromium\Js\Jit\Deoptimizer\TranslationArrayBuilder;
 use Phpromium\Js\Runtime\ScriptFunction;
 
 final class NativeCode
 {
-    /** @var list<int> */
-    public readonly array $entryRegisters;
-    /** @var list<Dependency> */
-    public readonly array $dependencies;
     public readonly int $argumentCount;
-    private readonly ?Scope $scope;
-    private readonly int $scopeRegister;
+    /** @var array<int,DeoptTranslation> */
+    private array $decodedTranslations = [];
 
     /**
-     * @param array<int,DeoptInfo> $deoptInfos
+     * @param list<int> $entryRegisters
+     * @param array<int,string> $translations by offset of the return address
+     * @param list<mixed> $literals values that the translations refer to
+     * @param list<mixed> $heapConstants values that the code refers to by address
      * @param array<int,ScriptFunction> $callees
-     * @param list<mixed> $heapConstants
+     * @param list<Dependency> $dependencies
      */
     public function __construct(
-        MaglevCompilationInfo $info,
+        public readonly ScriptFunction $function,
         public readonly int $address,
         public readonly int $size,
-        public readonly array $deoptInfos,
-        public readonly array $callees,
+        public readonly array $entryRegisters,
+        private readonly int $scopeRegister,
+        private readonly array $translations,
+        private readonly array $literals,
         public readonly array $heapConstants,
+        public readonly array $callees = [],
+        private readonly array $dependencies = [],
+        private readonly bool $isScopeSpecialized = false,
     ) {
-        $this->entryRegisters = $info->entryRegisters();
-        $this->argumentCount = count($this->entryRegisters) + 2;
-        $this->dependencies = $info->dependencies;
-        $this->scopeRegister = $info->analysis->scopeRegister;
-        $this->scope = $info->isScopeSpecialized ? $info->function->scope : null;
+        $this->argumentCount = count($entryRegisters) + 2;
     }
 
     public function isIndependent(): bool
     {
-        return $this->scope === null && $this->dependencies === [] && $this->callees === [];
+        return !$this->isScopeSpecialized && $this->dependencies === [] && $this->callees === [];
+    }
+
+    public function translationAt(int $address): ?DeoptTranslation
+    {
+        $offset = $address - $this->address;
+
+        return isset($this->translations[$offset])
+            ? $this->decodedTranslations[$offset] ??= TranslationArrayBuilder::read($this->translations[$offset], $this->literals, $this->function)
+            : null;
     }
 
     /** @return list<mixed> */
@@ -54,7 +63,7 @@ final class NativeCode
 
     public function isValidFor(ScriptFunction $function): bool
     {
-        return ($this->scope === null || $this->scope === $function->scope)
+        return (!$this->isScopeSpecialized || $this->function->scope === $function->scope)
             && array_all($this->dependencies, static fn(Dependency $dependency) => $dependency->holds());
     }
 }

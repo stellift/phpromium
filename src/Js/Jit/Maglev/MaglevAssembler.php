@@ -18,6 +18,7 @@ use Phpromium\Js\Jit\Deoptimizer\DeoptInfo;
 use Phpromium\Js\Jit\Deoptimizer\EagerDeoptInfo;
 use Phpromium\Js\Jit\Deoptimizer\LazyDeoptInfo;
 use Phpromium\Js\Jit\Maglev\Ir\Constant;
+use Phpromium\Js\Jit\Maglev\Ir\HeapConstant;
 use Phpromium\Js\Jit\Maglev\Ir\InitialValue;
 use Phpromium\Js\Jit\Maglev\Ir\NodeBase;
 use Phpromium\Js\Jit\Maglev\Ir\Phi;
@@ -32,6 +33,10 @@ final class MaglevAssembler extends AssemblerX64
     private array $eagerDeopts = [];
     /** @var array<int,DeoptInfo> */
     public private(set) array $deoptInfos = [];
+    /** @var array<int,mixed> values whose address the code holds at each offset */
+    public private(set) array $embeddedConstants = [];
+    /** @var array<int,string> runtime methods whose address the code holds at each offset */
+    public private(set) array $embeddedMethods = [];
     /** @var list<Closure> */
     private array $deferred = [];
     /** @var array<int,true> */
@@ -61,6 +66,7 @@ final class MaglevAssembler extends AssemblerX64
     public function callRuntimeWithCount(string $method, LazyDeoptInfo $info): void
     {
         $this->movq(Register::R11, $this->methods->addressOf($method));
+        $this->embeddedMethods[$this->pcOffset() - IsolateData::WORD] = $method;
         $this->callBuiltin(Builtin::CallRuntime);
         $this->recordLazyDeopt($info);
     }
@@ -353,7 +359,7 @@ final class MaglevAssembler extends AssemblerX64
     public function push(Register|StackSlot|Constant $source): void
     {
         if ($source instanceof Constant) {
-            $this->movq(Register::SCRATCH, $source->bits());
+            $this->moveConstant(Register::SCRATCH, $source);
             $source = Register::SCRATCH;
         }
         $this->pushq($source instanceof StackSlot ? $source->operand() : $source);
@@ -362,7 +368,7 @@ final class MaglevAssembler extends AssemblerX64
     public function move(Register|DoubleRegister|StackSlot $target, Register|DoubleRegister|StackSlot|Constant $source): void
     {
         match (true) {
-            $source instanceof Constant => $this->loadConstant($target, $source->bits()),
+            $source instanceof Constant => $this->loadConstant($target, $source),
             $source instanceof StackSlot && $target instanceof StackSlot => $this->moveBetweenSlots($target, $source),
             $source instanceof DoubleRegister && $target instanceof Register => $this->movqFromDouble($target, $source),
             $source instanceof Register && $target instanceof DoubleRegister => $this->movqToDouble($target, $source),
@@ -377,16 +383,25 @@ final class MaglevAssembler extends AssemblerX64
         $this->popq($target->operand());
     }
 
-    private function loadConstant(Register|DoubleRegister|StackSlot $target, int $bits): void
+    public function moveConstant(Register $target, Constant $constant): void
     {
+        $this->movq($target, $constant->bits());
+        if ($constant instanceof HeapConstant) {
+            $this->embeddedConstants[$this->pcOffset() - IsolateData::WORD] = $constant->value;
+        }
+    }
+
+    private function loadConstant(Register|DoubleRegister|StackSlot $target, Constant $constant): void
+    {
+        $bits = $constant->bits();
         if ($target instanceof DoubleRegister && $bits === 0) {
             $this->xorpd($target, $target);
         } elseif ($target instanceof Register && $bits >= 0 && $bits <= 0xFFFF_FFFF) {
             $this->movl($target, $bits);
         } elseif ($target instanceof Register) {
-            $this->movq($target, $bits);
+            $this->moveConstant($target, $constant);
         } else {
-            $this->movq(Register::SCRATCH, $bits);
+            $this->moveConstant(Register::SCRATCH, $constant);
             $this->move($target, Register::SCRATCH);
         }
     }

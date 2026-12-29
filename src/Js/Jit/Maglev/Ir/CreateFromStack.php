@@ -34,7 +34,7 @@ final class CreateFromStack extends CallNode
         foreach (array_reverse($this->inputs) as $input) {
             $masm->push($input->location);
         }
-        $masm->movq(Register::RDI, $this->boilerplate->bits());
+        $masm->moveConstant(Register::RDI, $this->boilerplate);
         $masm->movl(Register::RSI, $count);
         $masm->callBuiltin($this->builtin);
         if ($count > 0) {

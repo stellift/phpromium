@@ -39,6 +39,7 @@ final class MaglevTier implements Tier
     private ?Isolate $isolate = null;
     private Deoptimizer $deoptimizer;
     private MaglevCompiler $compiler;
+    private CodeSerializer $serializer;
     /** @var WeakMap<CodeObject,OptimizationState> */
     private WeakMap $states;
     /** @var array<int,ScriptFunction> */
@@ -70,6 +71,11 @@ final class MaglevTier implements Tier
     {
         if (!isset($this->states[$code])) {
             $state = $this->states[$code] = new OptimizationState();
+            if ($code->storedNatives !== []) {
+                $state->isGeneric = true;
+
+                return $state;
+            }
             if (!BytecodeAnalysis::isSupported($code)) {
                 $state->disable();
             }
@@ -189,9 +195,8 @@ final class MaglevTier implements Tier
     {
         $this->initialize($engine);
         $code = $function->code;
-        $code->ensureBytecode();
         $start = hrtime(true);
-        $native = $this->tryCompile($engine, $function, $osrOffset, $observedTypes);
+        $native = $this->loadStored($function, $osrOffset) ?? $this->tryCompile($engine, $function, $osrOffset, $observedTypes);
         if ($native === null) {
             return null;
         }
@@ -215,17 +220,30 @@ final class MaglevTier implements Tier
         return $state->codes[$osrOffset ?? self::FUNCTION_ENTRY] = $native;
     }
 
+    private function loadStored(ScriptFunction $function, ?int $osrOffset): ?NativeCode
+    {
+        $stored = $function->code->storedNatives[$osrOffset ?? self::FUNCTION_ENTRY] ?? null;
+        if ($stored === null) {
+            return null;
+        }
+        $this->stateOf($function->code)->isGeneric = true;
+
+        return $this->serializer->deserialize($stored->bytes(), $function);
+    }
+
     /** @param array<int,int> $observedTypes */
     private function tryCompile(Engine $engine, ScriptFunction $function, ?int $osrOffset, array $observedTypes): ?NativeCode
     {
         $code = $function->code;
+        $code->ensureBytecode();
         $state = $this->stateOf($code);
+        $store = fn(UnlinkedCode $unlinked) => $code->storeNative($osrOffset ?? self::FUNCTION_ENTRY, $this->serializer->serialize($unlinked, $code));
         do {
             $isSpecialized = !$state->isGeneric;
             try {
                 $info = new MaglevCompilationInfo($function, $osrOffset, $observedTypes, $isSpecialized, $engine, $this->isolate->dispatchTable, $this->isCallable(...));
 
-                return $this->compiler->compile($info);
+                return $this->compiler->compile($info, $isSpecialized || !$code->isStorable() ? null : $store);
             } catch (RuntimeException $bailout) {
                 $this->trace($this->traceOptimizations, "[maglev {$code->displayName()}: bailed out, {$bailout->getMessage()}]");
                 $state->isGeneric = true;
@@ -241,6 +259,7 @@ final class MaglevTier implements Tier
         if ($this->isolate === null) {
             $this->isolate = new Isolate();
             $this->deoptimizer = new Deoptimizer($this->isolate->data, $this->isolate->dispatchTable, $this->isolate->adaptorReturns);
+            $this->serializer = new CodeSerializer($engine, $this->isolate->codeSpace, $this->isolate->methods);
             $this->compiler = new MaglevCompiler($this->isolate->codeSpace, $this->isolate->methods);
             $this->runtime = new MaglevRuntime($engine, $this->isolate->classes, $this->deoptimizer->calleeName(...));
             $this->isolate->attach($this->runtime, $engine);
@@ -349,8 +368,9 @@ final class MaglevTier implements Tier
             $this->stateOf($code)->interpreterEntries++;
             return;
         }
-        $info = $this->deoptimizer->eagerDeoptInfo();
-        $reason = $info->reason;
+        $translation = $this->deoptimizer->eagerTranslation();
+        $reason = $translation->reason;
+        $isLoopEntry = $translation->frames[0]->isLoopEntry;
         $this->trace($this->traceDeoptimizations, "[maglev deopt {$code->displayName()} @{$frame->pc}: {$reason->value}]");
         if ($reason === DeoptimizeReason::InterruptBudget) {
             $this->isolate->resetInterruptBudget();
@@ -359,12 +379,12 @@ final class MaglevTier implements Tier
         if (!$reason->invalidatesCode()) {
             return;
         }
-        if ($reason->disprovesInt32() && !$info->frame->isLoopEntry) {
+        if ($reason->disprovesInt32() && !$isLoopEntry) {
             $code->feedback[$frame->pc] |= Feedback::NUMBER;
-        } elseif ($reason === DeoptimizeReason::NotANumber && !$info->frame->isLoopEntry) {
+        } elseif ($reason === DeoptimizeReason::NotANumber && !$isLoopEntry) {
             $code->feedback[$frame->pc] |= Feedback::ANY;
         }
-        $optimized = array_last($info->frame->withParents())->function->code;
+        $optimized = array_last($translation->frames)->function->code;
         $this->discard($optimized);
         $optimized->discardOptimizedCode();
     }
@@ -372,6 +392,7 @@ final class MaglevTier implements Tier
     private function discard(CodeObject $code): void
     {
         $this->stateOf($code)->recordDeoptimization();
+        $code->storedNatives = [];
         $this->uninstall($code);
     }
 

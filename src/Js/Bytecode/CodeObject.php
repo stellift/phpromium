@@ -46,6 +46,8 @@ final class CodeObject
 
     public ?BytecodeStorage $storage = null;
     public ?StoredBytecode $stored = null;
+    /** @var array<int|string,StoredBytecode> machine code by loop offset or name of the entry */
+    public array $storedNatives = [];
     private int $hotnessAtLastRelease = 0;
 
     public readonly bool $isPlain;
@@ -91,6 +93,18 @@ final class CodeObject
         }
     }
 
+    public function isStorable(): bool
+    {
+        return $this->storage !== null;
+    }
+
+    public function storeNative(int|string $entry, ?string $native): void
+    {
+        if ($native !== null) {
+            $this->storedNatives[$entry] = $this->storage->append($native);
+        }
+    }
+
     /** @return bool false if a constant is missing or the code does not use the old one as often as expected */
     public function replaceConstant(LiteralTemplate|string|null $old, LiteralTemplate|string|null $new, int $copy, int $copyCount): bool
     {
@@ -112,6 +126,8 @@ final class CodeObject
             $this->literals[$positions[$copy]] = $new;
         }
         $this->store();
+        $this->storedNatives = [];
+        $this->hotness = 0;
 
         return true;
     }
@@ -129,12 +145,13 @@ final class CodeObject
 
     public function __serialize(): array
     {
-        return [$this->literal, $this->children, $this->storage, $this->stored];
+        return [$this->literal, $this->children, $this->storage, $this->stored, $this->storedNatives];
     }
 
     public function __unserialize(array $data): void
     {
-        [$this->literal, $this->children, $this->storage, $this->stored] = $data;
+        [$this->literal, $this->children, $this->storage, $this->stored, $this->storedNatives] = $data;
+        $this->hotness = $this->storedNatives === [] ? 0 : TierManager::HOT;
         $this->isPlain = !$this->literal->isAsync && !$this->literal->isGenerator && !$this->literal->isClassConstructor();
     }
 

@@ -11,7 +11,7 @@ use Phpromium\Js\Syntax\Parser;
 
 final class ScriptPatch
 {
-    /** @var list<array{CodeObject,StoredBytecode}> */
+    /** @var list<array{CodeObject,StoredBytecode,array<int|string,StoredBytecode>}> */
     private array $originals = [];
 
     private function __construct() {}
@@ -26,7 +26,7 @@ final class ScriptPatch
             if ($code?->stored === null) {
                 return null;
             }
-            $patch->originals[] = [$code, $code->stored];
+            $patch->originals[] = [$code, $code->stored, $code->storedNatives];
             if (!$code->replaceConstant(self::evaluate($old), self::evaluate($new), substr_count($source, $old, 0, $offset), substr_count($source, $old))) {
                 return null;
             }
@@ -39,13 +39,15 @@ final class ScriptPatch
     /** @param callable(): void $task runs while the code belongs to the old source */
     public function withoutChanges(callable $task): void
     {
-        $changed = array_map(static fn(array $original) => [$original[0], $original[0]->stored], $this->originals);
-        foreach (array_reverse($this->originals) as [$code, $stored]) {
+        $changed = array_map(static fn(array $original) => [$original[0], $original[0]->stored, $original[0]->storedNatives], $this->originals);
+        foreach (array_reverse($this->originals) as [$code, $stored, $natives]) {
             $code->stored = $stored;
+            $code->storedNatives = $natives;
         }
         $task();
-        foreach ($changed as [$code, $stored]) {
+        foreach ($changed as [$code, $stored, $natives]) {
             $code->stored = $stored;
+            $code->storedNatives = $natives;
         }
     }
 

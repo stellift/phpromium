@@ -26,9 +26,14 @@ final class StoredBytecode
         [$this->storage, $this->offset, $this->length] = $data;
     }
 
+    public function bytes(): string
+    {
+        return $this->storage->read($this->offset, $this->length);
+    }
+
     /** @return array{list<array>,int,array<int,string>,list<array>} */
     public function read(): array
     {
-        return unserialize($this->storage->read($this->offset, $this->length), ['allowed_classes' => [Hole::class, JsNull::class, LiteralTemplate::class]]);
+        return unserialize($this->bytes(), ['allowed_classes' => [Hole::class, JsNull::class, LiteralTemplate::class]]);
     }
 }

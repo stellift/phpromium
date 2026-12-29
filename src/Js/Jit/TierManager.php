@@ -57,8 +57,10 @@ final class TierManager
         if ($code->compiled !== null) {
             return $code->compiled;
         }
-        $code->ensureBytecode();
-        if (!$this->isEnabled || $code->optimizationDisabled || count($code->instructions) > self::MAX_INSTRUCTIONS) {
+        if ($code->storedNatives === []) {
+            $code->ensureBytecode();
+        }
+        if (!$this->isEnabled || $code->optimizationDisabled || count($code->instructions ?? []) > self::MAX_INSTRUCTIONS) {
             return null;
         }
         $this->tiers ??= $this->createTiers();
@@ -94,7 +96,7 @@ final class TierManager
     private function trace(Tier $tier, CodeObject $code, float $milliseconds): void
     {
         if ($this->traceOptimizations) {
-            fprintf(STDERR, "[opt %s: tier %s, %d instructions in %.2f ms]\n", $code->displayName(), $tier->name(), count($code->instructions), $milliseconds);
+            fprintf(STDERR, "[opt %s: tier %s, %d instructions in %.2f ms]\n", $code->displayName(), $tier->name(), count($code->instructions ?? []), $milliseconds);
         }
     }
 }
