@@ -64,7 +64,7 @@ final class StyleResolver
     }
 
     /** @return array<string,string> */
-    private static function inlineStyle(Node $node): array
+    public static function inlineStyle(Node $node): array
     {
         $source = $node->attribute('style');
 

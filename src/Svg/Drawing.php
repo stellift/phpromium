@@ -6,13 +6,14 @@ namespace Phpromium\Svg;
 
 use Phpromium\Dom\Node;
 use Phpromium\Graphics\Canvas;
+use Phpromium\Svg\Text\TextRun;
 
 final class Drawing
 {
     /** @var array<int,Layer> */
     private array $layers = [];
 
-    /** @param list<Shape> $shapes */
+    /** @param list<Shape|TextRun> $shapes */
     private function __construct(private readonly array $shapes) {}
 
     public static function compile(Node $svg, float $width, float $height): self
@@ -23,6 +24,10 @@ final class Drawing
     public function paint(Canvas $canvas, float $x, float $y): void
     {
         foreach ($this->shapes as $index => $shape) {
+            if ($shape instanceof TextRun) {
+                $shape->paint($canvas, $x, $y);
+                continue;
+            }
             $color = $shape->paint->uniformColor();
             if ($color !== null && $shape->clips === []) {
                 $color[3] *= $shape->opacity;

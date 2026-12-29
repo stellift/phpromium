@@ -5,6 +5,12 @@ declare(strict_types=1);
 namespace Phpromium\Svg;
 
 use Phpromium\Dom\Node;
+use Phpromium\Svg\Text\Character;
+use Phpromium\Svg\Text\CharacterCollector;
+use Phpromium\Svg\Text\TextBlock;
+use Phpromium\Svg\Text\TextRun;
+use Phpromium\Svg\Text\TextRunBuilder;
+use Phpromium\Svg\Text\TextStyleResolver;
 
 final class Compiler
 {
@@ -14,13 +20,14 @@ final class Compiler
     private const WHITE = [255, 255, 255, 1.0];
     private const REFERENCE = '/#([^)"\']+)/';
 
-    /** @var list<Shape> */
+    /** @var list<Shape|TextRun> */
     private array $shapes = [];
     /** @var list<Node> */
     private array $activeMasks = [];
     private int $remainingElements = self::MAX_ELEMENTS;
     private readonly References $references;
     private readonly PaintResolver $paints;
+    private readonly TextStyleResolver $textStyles;
     private readonly float $viewWidth;
     private readonly float $viewHeight;
 
@@ -30,10 +37,11 @@ final class Compiler
         $this->viewWidth = $viewBox->width ?? $width;
         $this->viewHeight = $viewBox->height ?? $height;
         $this->references = new References($svg);
+        $this->textStyles = new TextStyleResolver($svg);
         $this->paints = new PaintResolver($this->references, $this->viewWidth, $this->viewHeight);
     }
 
-    /** @return list<Shape> */
+    /** @return list<Shape|TextRun> */
     public static function compile(Node $svg, float $width, float $height): array
     {
         $compiler = new self($svg, $width, $height);
@@ -57,7 +65,7 @@ final class Compiler
     {
         $tag = strtolower($node->tag);
         $isShape = in_array($tag, ShapeGeometry::TAGS, true);
-        if (!$isShape && $tag !== 'use' && $tag !== 'svg' && !in_array($tag, self::CONTAINERS, true)) {
+        if (!$isShape && $tag !== 'text' && $tag !== 'use' && $tag !== 'svg' && !in_array($tag, self::CONTAINERS, true)) {
             return;
         }
         $style = StyleResolver::resolve($node, $parent->style);
@@ -69,6 +77,7 @@ final class Compiler
         $context = new Context($matrix, $style, $opacity, $this->clips($style, $matrix, $parent, $depth));
         match (true) {
             $isShape => $this->addShape($node, $context),
+            $tag === 'text' => $this->addText($node, $context),
             $tag === 'use' => $this->addReference($node, $context, $depth),
             $tag === 'svg' => $this->addViewport($node, $node, $context, $depth),
             default => $this->addChildren($node, $context, $depth),
@@ -117,11 +126,75 @@ final class Compiler
         if ($fill !== null) {
             $this->emit($contours, $fill, $context, 'fill-opacity', $style['fill-rule'] === 'evenodd');
         }
-        $stroke = $this->paints->resolve($style['stroke'], $style, $context->matrix, $contours);
+        $this->addStroke($subpaths, $contours, $context);
+    }
+
+    /**
+     * @param list<Subpath> $subpaths
+     * @param list<list<array{float,float}>> $box contours that relative gradients cover
+     */
+    private function addStroke(array $subpaths, array $box, Context $context): void
+    {
+        $style = $context->style;
+        $stroke = $this->paints->resolve($style['stroke'], $style, $context->matrix, $box);
         $strokeStyle = $stroke === null ? null : StyleResolver::stroke($style, $context->matrix->meanScale(), hypot($this->viewWidth, $this->viewHeight) / M_SQRT2);
         if ($strokeStyle !== null) {
             $this->emit(Stroker::outline($subpaths, $strokeStyle), $stroke, $context, 'stroke-opacity', false);
         }
+    }
+
+    private function addText(Node $node, Context $context): void
+    {
+        $block = $this->textBlock($node, $context->style);
+        $cells = $block->cells($context->matrix);
+        foreach ($block->groups() as $characters) {
+            $paint = $characters[0]->style->paint;
+            if ($paint['visibility'] === 'visible') {
+                $this->addCharacters($characters, $cells, $context->withStyle($paint));
+            }
+        }
+    }
+
+    /** @param array<string,string> $style */
+    private function textBlock(Node $text, array $style): TextBlock
+    {
+        $collector = new CharacterCollector($this->textStyles, $this->references, $this->viewWidth, $this->viewHeight);
+        $collector->collect($text, $this->textStyles->ofText($text, $style));
+
+        return TextBlock::arrange($collector);
+    }
+
+    /**
+     * @param non-empty-list<Character> $characters
+     * @param list<list<array{float,float}>> $cells
+     */
+    private function addCharacters(array $characters, array $cells, Context $context): void
+    {
+        $style = $context->style;
+        $matrix = $context->matrix;
+        $decoration = TextBlock::decoration($characters, $matrix);
+        $fill = $this->paints->resolve($style['fill'], $style, $matrix, $cells);
+        if ($fill !== null) {
+            $this->emit(array_column($decoration, 'points'), $fill, $context, 'fill-opacity', false);
+            $color = $fill->uniformColor();
+            if ($color !== null && $context->clips === [] && $this->activeMasks === [] && $this->isInside($cells) && TextRunBuilder::accepts($matrix, $characters)) {
+                $color[3] *= $context->opacity * Numbers::fraction($style['fill-opacity'], 1);
+                array_push($this->shapes, ...TextRunBuilder::build($characters, $matrix, $color));
+            } else {
+                $this->emit(array_column(TextBlock::outlineOf($characters, $matrix), 'points'), $fill, $context, 'fill-opacity', false);
+            }
+        }
+        if ($style['stroke'] !== 'none') {
+            $this->addStroke([...$decoration, ...TextBlock::outlineOf($characters, $matrix)], $cells, $context);
+        }
+    }
+
+    /** @param list<list<array{float,float}>> $contours */
+    private function isInside(array $contours): bool
+    {
+        [$left, $top, $right, $bottom] = Contours::bounds($contours);
+
+        return $left >= 0 && $top >= 0 && $right <= $this->width && $bottom <= $this->height;
     }
 
     /** @param list<list<array{float,float}>> $contours */
@@ -195,7 +268,10 @@ final class Compiler
             $isEvenOdd = $isEvenOdd || $childStyle['clip-rule'] === 'evenodd';
             $shape = strtolower($child->tag) === 'use' ? $this->references->target($child) ?? $child : $child;
             $childMatrix = $matrix->multiply(TransformParser::parse($childStyle['transform'] ?? ''));
-            array_push($contours, ...array_column(ShapeGeometry::build($shape, $childMatrix, $this->viewWidth, $this->viewHeight), 'points'));
+            $subpaths = strtolower($shape->tag) === 'text'
+                ? $this->textBlock($shape, $childStyle)->outline($childMatrix)
+                : ShapeGeometry::build($shape, $childMatrix, $this->viewWidth, $this->viewHeight);
+            array_push($contours, ...array_column($subpaths, 'points'));
         }
 
         return new Clip($contours, $isEvenOdd);
