@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Phpromium\Js\Builtins;
 
+use Phpromium\Js\Runtime\JsAsyncGenerator;
 use Phpromium\Js\Runtime\JsGenerator;
 use Phpromium\Js\Runtime\JsIterator;
 use Phpromium\Js\Runtime\JsObject;
@@ -21,7 +22,11 @@ final class IteratorBuiltins extends BuiltinSet
         });
         foreach ([JsGenerator::NEXT, JsGenerator::THROW, JsGenerator::RETURN] as $mode) {
             $this->method($realm->generatorPrototype, $mode, 1, fn(JsGenerator $self, array $arguments) => $this->result(...$self->resume($mode, $arguments[0] ?? null)));
+            $this->method($realm->asyncGeneratorPrototype, $mode, 1, static fn(JsAsyncGenerator $self, array $arguments) => $self->request($mode, $arguments[0] ?? null));
         }
+        $this->method($realm->asyncIteratorPrototype, '[Symbol.asyncIterator]', 0, static fn(mixed $self) => $self, JsSymbol::ASYNC_ITERATOR);
+        $realm->generatorPrototype->define(JsSymbol::TO_STRING_TAG, 'Generator', JsObject::HIDDEN | JsObject::READ_ONLY);
+        $realm->asyncGeneratorPrototype->define(JsSymbol::TO_STRING_TAG, 'AsyncGenerator', JsObject::HIDDEN | JsObject::READ_ONLY);
     }
 
     private function result(mixed $value, bool $done): JsObject
