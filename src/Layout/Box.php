@@ -41,6 +41,7 @@ final class Box
     public ?CollapsedBorders $collapsedBorders = null;
     private ?BoxEdges $edges = null;
     private float $edgesBase = 0.0;
+    private bool $hasRelativePadding = false;
 
     /** @param array<string,mixed> $style */
     public function __construct(
@@ -101,10 +102,11 @@ final class Box
 
     public function edges(float $containerWidth): BoxEdges
     {
-        if ($this->edges !== null && $this->edgesBase === $containerWidth) {
+        if ($this->edges !== null && ($this->edgesBase === $containerWidth || !$this->hasRelativePadding)) {
             return $this->edges;
         }
         $this->edgesBase = $containerWidth;
+        $this->hasRelativePadding = false;
         if (($this->display === 'table' || $this->display === 'inline-table') && $this->style['border-collapse'] === 'collapse' && !$this->isAnonymous) {
             return $this->edges = $this->collapsedTableEdges();
         }
@@ -135,7 +137,12 @@ final class Box
     {
         $value = $this->style["padding-$side"] ?? null;
 
-        return $value === null ? 0.0 : max(0.0, (int) ((StyleLength::resolve($value, $this->fontSize, $containerWidth) ?? 0.0) * self::UNITS_PER_PIXEL) / self::UNITS_PER_PIXEL);
+        if ($value === null) {
+            return 0.0;
+        }
+        $this->hasRelativePadding = $this->hasRelativePadding || str_contains((string) $value, '%');
+
+        return max(0.0, (int) ((StyleLength::resolve($value, $this->fontSize, $containerWidth) ?? 0.0) * self::UNITS_PER_PIXEL) / self::UNITS_PER_PIXEL);
     }
 
     private function borderWidth(string $side): float
