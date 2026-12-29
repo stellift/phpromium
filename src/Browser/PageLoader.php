@@ -39,6 +39,7 @@ final class PageLoader
         $page = new Page($this->client, $url, $markup, $width, $this->isScripting, $referrer, $startTime, microtime(true));
         $page->isInternal = $isInternal;
         if ($isInternal) {
+            $this->internalPages->provideImages($page);
             Typeface::lendToPage();
             $this->isScripting || $page->relayout();
         }

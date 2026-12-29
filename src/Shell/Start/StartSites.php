@@ -4,8 +4,7 @@ declare(strict_types=1);
 
 namespace Phpromium\Shell\Start;
 
-use Phpromium\Graphics\Canvas;
-use Phpromium\Graphics\Png;
+use Phpromium\Browser\ImageLoader;
 use Phpromium\Shell\Icons\FaviconLoader;
 use Phpromium\Shell\Palette\Visits;
 use Phpromium\Shell\Tabs\Address;
@@ -13,8 +12,7 @@ use Phpromium\Shell\Tabs\Address;
 final class StartSites
 {
     private const COUNT = 6;
-    private const ICON_SIZE = 20;
-    private const PLATE = [255, 255, 255, 1.0];
+    private const ICON_URL = 'about:icon?';
     private const NAMES = [
         'pt.wikipedia.org' => 'Wikipédia',
         'news.ycombinator.com' => 'Hacker News',
@@ -31,7 +29,7 @@ final class StartSites
         $markup = '';
         foreach ($this->addresses() as $host => $address) {
             $name = htmlspecialchars(self::NAMES[$host] ?? $host);
-            $icon = $this->icon($host) ?? '<b>' . strtoupper(substr($name, 0, 1)) . '</b>';
+            $icon = $this->icons->of($host) === null ? '<b>' . strtoupper(substr($name, 0, 1)) . '</b>' : '<b class=known><img alt="" src="' . self::ICON_URL . htmlspecialchars($host) . '"></b>';
             $markup .= '<a href="' . htmlspecialchars($address) . "\" title=\"$name\">$icon<span>$name</span></a>";
         }
 
@@ -54,16 +52,11 @@ final class StartSites
         return array_slice($addresses, 0, self::COUNT, true);
     }
 
-    private function icon(string $host): ?string
+    public function provideIcons(ImageLoader $images): void
     {
-        $icon = $this->icons->of($host);
-        if ($icon === null) {
-            return null;
+        foreach (array_keys($this->addresses()) as $host) {
+            $icon = $this->icons->of($host);
+            $icon === null || $images->provide(self::ICON_URL . $host, $icon);
         }
-        $canvas = new Canvas(self::ICON_SIZE, self::ICON_SIZE);
-        $canvas->fillRect(0, 0, self::ICON_SIZE, self::ICON_SIZE, self::PLATE);
-        $canvas->drawImage(0, 0, self::ICON_SIZE, self::ICON_SIZE, $icon, $icon['key']);
-
-        return '<b class=known><img alt="" src="data:image/png;base64,' . base64_encode(Png::encode(self::ICON_SIZE, $canvas->rows)) . '"></b>';
     }
 }

@@ -21,10 +21,10 @@ b{display:flex;align-items:center;justify-content:center;width:36px;height:36px;
 .known{background:#fff}
 .known img{width:20px;height:20px}
 span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media (max-width:560px){nav{grid-template-columns:repeat(3,1fr)}}
+@media (max-width:560px){nav{grid-template-columns:repeat(3,1fr)}a:nth-child(n+4){display:none}}
 </style>
 <body>
-<img class=sky alt="">
+<img class=sky alt="" src="{{sky}}">
 <main>
 {{mark}}
 <h1>phpromium</h1>

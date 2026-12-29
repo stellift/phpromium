@@ -18,7 +18,6 @@ use Phpromium\Platform\Display;
 use Phpromium\Platform\TimingDisplay;
 use Phpromium\Shell\Command;
 use Phpromium\Shell\CommandKind;
-use Phpromium\Shell\InternalPages;
 use Phpromium\Shell\Shell;
 use Phpromium\Shell\Tabs\Tab;
 use Phpromium\Web\ScriptHost;
@@ -247,7 +246,7 @@ final class Browser
             return false;
         }
         $this->useViewport();
-        InternalPages::dress($this->page);
+        $this->shell->internalPages->dress($this->page);
         $this->page->resize($this->width);
         $this->scripts?->dispatchToWindow('resize');
         $this->scrollTo($this->scroll);
@@ -329,7 +328,7 @@ final class Browser
 
     private function applyColorScheme(): void
     {
-        $isDressed = InternalPages::dress($this->page);
+        $isDressed = $this->shell->internalPages->dress($this->page);
         $this->scripts === null ? $this->page->applyColorScheme() : $this->scripts->applyColorScheme();
         $isDressed && $this->page->relayout();
         $this->scrollTo($this->scroll);
@@ -473,7 +472,6 @@ final class Browser
         } else {
             $this->input = new PageInput($this->page, null, $this->window);
         }
-        $this->input->needsRefresh = InternalPages::dress($this->page) || $this->input->needsRefresh;
         $this->update();
         $this->loadTime = sprintf('%d ms', (microtime(true) - $start) * 1000);
         $this->shell->finishLoading($this->tab, $this->page, $this->loadTime);
