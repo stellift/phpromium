@@ -242,7 +242,10 @@ final class FlexFormatter extends Formatter
             ? $item->fragment->moveTo($this->x + $main, $this->top + $cross)
             : $item->fragment->moveTo($this->x + $cross, $this->top + $main);
         $this->fragment->add($fragment);
-        $this->fragment->noteBaselines($fragment->firstBaseline === null ? null : $fragment->y + $fragment->firstBaseline, null);
+        if (!$this->isRow || $item === $line->items[0]) {
+            $baseline = $fragment->y + ($fragment->firstBaseline ?? $fragment->height);
+            $this->fragment->noteBaselines($baseline, $baseline);
+        }
     }
 
     private function stretch(FlexItem $item, FlexLine $line): void

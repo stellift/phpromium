@@ -11,13 +11,14 @@ use Phpromium\Graphics\Font;
 final class ReplacedSizer
 {
     public const ALTERNATIVE_TEXT_SIZE = 13.0;
-    public const CONTROL_LINE_HEIGHT = 1.25;
     private const ALTERNATIVE_TEXT_PADDING = 8;
     private const ALTERNATIVE_TEXT_HEIGHT = 20;
     private const MAX_ALTERNATIVE_TEXT_WIDTH = 300;
-    private const DEFAULT_WIDTH = 300.0;
+    public const DEFAULT_WIDTH = 300.0;
     private const TICKABLE_SIZE = 13;
-    private const CHARACTER_WIDTH = 0.56;
+    private const SCROLLBAR_WIDTH = 15;
+    private const DROPDOWN_ARROW_WIDTH = 20;
+    private const DROPDOWN_PADDING = 2;
     private const DEFAULT_COLUMNS = 20;
     private const DEFAULT_ROWS = 2;
     private const LABELED_INPUT_TYPES = ['submit', 'button', 'reset'];
@@ -31,7 +32,6 @@ final class ReplacedSizer
         return match (true) {
             $node->tag === 'img' => $this->imageSize($node, $containerWidth),
             $node->tag === 'svg' => self::svgSize($node, $containerWidth),
-            FormControl::isTickable($node) => [self::TICKABLE_SIZE, self::TICKABLE_SIZE],
             default => self::controlSize($node, $containerWidth),
         };
     }
@@ -125,21 +125,34 @@ final class ReplacedSizer
 
     private static function naturalControlWidth(Node $node): float
     {
-        $fontSize = $node->style['font-size'];
-        if ($node->tag === 'textarea') {
-            return (int) ($node->attribute('cols') ?? self::DEFAULT_COLUMNS) * $fontSize * self::CHARACTER_WIDTH;
+        if (FormControl::isTickable($node)) {
+            return self::TICKABLE_SIZE - BoxMetrics::horizontalEdges($node);
         }
-        if ($node->tag === 'input' && !in_array(FormControl::type($node), self::LABELED_INPUT_TYPES, true)) {
-            return max(1, (int) ($node->attribute('size') ?? self::DEFAULT_COLUMNS)) * $fontSize * self::CHARACTER_WIDTH;
+        $fontSize = $node->style['font-size'];
+        $font = Font::pick($node->style);
+        $character = round($font->averageWidth * $fontSize);
+        if ($node->tag === 'textarea') {
+            return max(1, (int) ($node->attribute('cols') ?? self::DEFAULT_COLUMNS)) * $character + self::SCROLLBAR_WIDTH;
+        }
+        if ($node->tag === 'select') {
+            $labels = array_map(static fn(Node $option) => $font->width(trim($option->textContent()), $fontSize), FormControl::options($node));
+
+            return max(0.0, ...$labels) + self::DROPDOWN_ARROW_WIDTH;
+        }
+        if (!in_array(FormControl::type($node), self::LABELED_INPUT_TYPES, true)) {
+            return (max(1, (int) ($node->attribute('size') ?? self::DEFAULT_COLUMNS)) - 1) * $character + max($character, round($font->maximumWidth * $fontSize));
         }
 
-        return Font::pick($node->style)->width(ControlText::of($node), $fontSize);
+        return $font->width(ControlText::of($node), $fontSize);
     }
 
     private static function naturalControlHeight(Node $node): float
     {
-        $rows = $node->tag === 'textarea' ? (int) ($node->attribute('rows') ?? self::DEFAULT_ROWS) : 1;
+        if (FormControl::isTickable($node)) {
+            return self::TICKABLE_SIZE - BoxMetrics::verticalEdges($node);
+        }
+        $rows = $node->tag === 'textarea' ? max(1, (int) ($node->attribute('rows') ?? self::DEFAULT_ROWS)) : 1;
 
-        return $node->style['font-size'] * self::CONTROL_LINE_HEIGHT * $rows;
+        return ($node->tag === 'select' ? self::DROPDOWN_PADDING : 0) + TextStyle::lineHeight($node->style, Font::pick($node->style)) * $rows;
     }
 }

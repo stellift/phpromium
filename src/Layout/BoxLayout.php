@@ -52,7 +52,9 @@ final class BoxLayout
         $edges = $box->edges($constraints->containerWidth);
         $fragment = $this->createFragment($box, $constraints);
         $size = HeightRange::resolve($box, $constraints, $this->context->sizer, $fragment->width, $edges);
-        $natural = $this->formatContent($fragment, $size->contentSpace($fragment, $constraints), $constraints) + $edges->vertical;
+        $space = $size->contentSpace($fragment, $constraints);
+        $fragment->hasDefiniteHeight = $space->percentageHeight !== null;
+        $natural = $this->formatContent($fragment, $space, $constraints) + $edges->vertical;
         $fragment->naturalHeight = $natural;
         $fragment->height = $size->apply($box, $natural);
         if ($box->node->tag === 'button' && !$box->isAnonymous && $box->display !== 'flex' && $box->display !== 'inline-flex') {

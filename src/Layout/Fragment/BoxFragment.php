@@ -20,7 +20,10 @@ final class BoxFragment extends Fragment
     public bool $usesContainerHeight = false;
     public bool $usesOwnHeight = false;
     public bool $hasRelativeHeights = false;
+    public bool $hasDefiniteHeight = false;
     public bool $hasOutOfFlow = false;
+    public float $captionAbove = 0.0;
+    public float $captionBelow = 0.0;
     public CollapsedMargin $marginAfter;
     public ?GridAreaLocator $gridAreas = null;
     public float $overflowLeft = 0.0;
@@ -89,17 +92,22 @@ final class BoxFragment extends Fragment
         return max(0.0, $this->height - $this->edges->borderTop - $this->edges->borderBottom);
     }
 
+    public function decoratedHeight(): float
+    {
+        return $this->height - $this->captionAbove - $this->captionBelow;
+    }
+
     public function geometry(): BoxGeometry
     {
         $edges = $this->edges;
 
         return new BoxGeometry(
             x: $this->pageX,
-            y: $this->pageY,
+            y: $this->pageY + $this->captionAbove,
             width: $this->width,
             outerWidth: $this->width,
             contentX: $this->pageX + $edges->left,
-            contentY: $this->pageY + $edges->top,
+            contentY: $this->pageY + $this->captionAbove + $edges->top,
             contentWidth: max(0, $this->width - $edges->horizontal),
             verticalEdges: $edges->vertical,
             borderTop: $edges->borderTop,

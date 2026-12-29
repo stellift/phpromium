@@ -231,7 +231,8 @@ final class GridFormatter extends Formatter
         $y = $this->top + $this->rows->start($item->row)
             + self::offset($box, $areaWidth, $areaHeight - $fragment->height, 'top', 'bottom', $this->alignment($box));
         $this->fragment->add($fragment->moveTo($x, $y));
-        $this->fragment->noteBaselines($fragment->firstBaseline === null ? null : $y + $fragment->firstBaseline, null);
+        $baseline = $y + ($fragment->firstBaseline ?? $fragment->height);
+        $this->fragment->noteBaselines($baseline, $baseline);
     }
 
     private static function offset(Box $box, float $areaWidth, float $free, string $start, string $end, string $alignment): float

@@ -113,14 +113,16 @@ final class ReplacedRenderer
         $font = Font::pick($node->style);
         $size = $node->style['font-size'];
         $isMultiline = $node->tag === 'textarea';
-        $firstBaseline = $isMultiline ? $box->contentY + $size : $box->y + $height / 2 + $size * 0.35;
-        $edges = [];
+        $lineHeight = TextStyle::lineHeight($node->style, $font);
+        $firstBaseline = $isMultiline ? $box->contentY + TextStyle::ascent($node->style, $font, $lineHeight) : $box->y + ControlText::baseline($node, $height);
+        $caretX = $box->contentX;
+        $baseline = $firstBaseline;
         foreach ($isMultiline ? explode("\n", $text) : [str_replace("\n", ' ', $text)] as $index => $line) {
             $line = self::visibleTail($line, $font, $size, $box->contentWidth);
             $width = $font->width($line, $size);
             $x = $box->contentX + ($node->style['text-align'] === 'center' ? max(0, ($box->contentWidth - $width) / 2) : 0);
-            $baseline = $firstBaseline + $index * $size * ReplacedSizer::CONTROL_LINE_HEIGHT;
-            $edges[] = [$x + ($isEmpty ? 0 : $width), $baseline];
+            $baseline = $firstBaseline + $index * $lineHeight;
+            $caretX = $x + ($isEmpty ? 0 : $width);
             $this->display->add(new TextItem($x, $box->y, $width, $height, $node, $line, $font, $size, $color, $baseline));
         }
         if ($node->attribute(self::FOCUS_ATTRIBUTE) !== null) {

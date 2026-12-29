@@ -11,7 +11,7 @@ use Phpromium\Paint\Style\StyleColor;
 final class TextStyle
 {
     private const FALLBACK_COLOR = [0, 0, 0, 1.0];
-    private const NORMAL_LINE_SPACING = 1.03;
+    private const UNITS_PER_PIXEL = 64;
     private const FALLBACK_LINE_HEIGHT = 1.2;
 
     /** @param array<string,mixed> $style */
@@ -21,8 +21,8 @@ final class TextStyle
         $size = $style['font-size'];
 
         return match (true) {
-            $value === 'normal' => ($font->ascent + $font->descent) * $size * self::NORMAL_LINE_SPACING,
-            is_numeric($value) => $value * $size,
+            $value === 'normal' => round($font->ascent * $size) + round($font->descent * $size) + round($font->lineGap * $size),
+            is_numeric($value) => round($value * $size * self::UNITS_PER_PIXEL) / self::UNITS_PER_PIXEL,
             default => Length::resolve($value, $size, $size) ?? $size * self::FALLBACK_LINE_HEIGHT,
         };
     }
@@ -30,7 +30,10 @@ final class TextStyle
     /** @param array<string,mixed> $style */
     public static function ascent(array $style, Font $font, float $lineHeight): float
     {
-        return ($lineHeight + ($font->ascent - $font->descent) * $style['font-size']) / 2;
+        $ascent = round($font->ascent * $style['font-size']);
+        $descent = round($font->descent * $style['font-size']);
+
+        return $ascent + floor(($lineHeight - $ascent - $descent) / 2);
     }
 
     /** @param array<string,mixed> $style */

@@ -4,18 +4,18 @@ declare(strict_types=1);
 
 namespace Phpromium\Layout\Inline;
 
+use Phpromium\Dom\FormControl;
 use Phpromium\Layout\Box;
+use Phpromium\Layout\ControlText;
 use Phpromium\Layout\Fragment\BoxFragment;
 use Phpromium\Layout\StyleLength;
 
 final class VerticalAlignment
 {
-    private const MIDDLE_ABOVE_BASELINE = 0.26;
-    private const SUPERSCRIPT_RISE = 0.34;
-    private const SUBSCRIPT_DROP = 0.2;
-    private const CONTROL_BASELINE = 0.35;
+    private const SUPERSCRIPT_RISE = 3;
+    private const SUBSCRIPT_DROP = 5;
     private const TAG_DEFAULTS = ['sup' => 'super', 'sub' => 'sub'];
-    private const UNALIGNED_CONTROLS = ['img', 'svg', 'canvas', 'video', 'iframe'];
+    private const TEXT_CONTROLS = ['input', 'select'];
 
     public static function keyword(Box $box): string
     {
@@ -46,12 +46,12 @@ final class VerticalAlignment
 
         return $parent->shift + match ($keyword) {
             'baseline', 'top', 'bottom', 'initial', 'unset', 'inherit' => 0.0,
-            'middle' => $baseline - $height / 2 - $size * self::MIDDLE_ABOVE_BASELINE,
-            'super' => -$size * self::SUPERSCRIPT_RISE,
-            'sub' => $size * self::SUBSCRIPT_DROP,
+            'middle' => $baseline - $height / 2 - round($parent->metrics->font->xHeight * $size / 2),
+            'super' => -$size / self::SUPERSCRIPT_RISE - 1,
+            'sub' => $size / self::SUBSCRIPT_DROP + 1,
             'text-top' => $baseline - $parent->metrics->contentAscent,
             'text-bottom' => $parent->metrics->contentDescent - $height + $baseline,
-            default => -(StyleLength::resolve($keyword, $box->fontSize, $parent->metrics->lineHeight) ?? 0.0),
+            default => -(StyleLength::resolve($keyword, $box->fontSize, InlineMetrics::of($box)->lineHeight) ?? 0.0),
         };
     }
 
@@ -59,15 +59,21 @@ final class VerticalAlignment
     {
         $box = $fragment->box;
         if ($box->isReplaced) {
-            $isTextControl = !in_array($box->node->tag, self::UNALIGNED_CONTROLS, true) && !in_array($box->node->attribute('type'), ['checkbox', 'radio'], true);
-
-            return $isTextControl ? $fragment->height / 2 + $box->fontSize * self::CONTROL_BASELINE : $fragment->height + $marginBottom;
+            return match (true) {
+                FormControl::isTickable($box->node) => $fragment->height,
+                in_array($box->node->tag, self::TEXT_CONTROLS, true) => ControlText::baseline($box->node, $fragment->height),
+                default => $fragment->height + $marginBottom,
+            };
         }
         $isFlexible = str_ends_with($box->display, 'flex') || str_ends_with($box->display, 'grid') || str_ends_with($box->display, 'table');
         if ($box->isScrollContainer() && !$isFlexible && $box->node->tag !== 'button') {
             return $fragment->height + $marginBottom;
         }
 
-        return ($isFlexible ? $fragment->firstBaseline : $fragment->lastBaseline) ?? $fragment->height + $marginBottom;
+        if ($box->node->tag === 'button' && $fragment->firstBaseline === null) {
+            return $fragment->height - $fragment->edges->bottom;
+        }
+
+        return ($isFlexible ? $fragment->firstBaseline : $fragment->lastBaseline ?? $fragment->firstBaseline) ?? $fragment->height + $marginBottom;
     }
 }
