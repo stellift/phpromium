@@ -72,7 +72,7 @@ final class DocumentLoader
 
     public function canPaintBeforeScript(): bool
     {
-        if ($this->nextScript === null && $this->blocking === null) {
+        if ($this->nextScript === null && $this->blocking === null && ($this->parser !== null || $this->deferred === [])) {
             return false;
         }
         $body = array_find($this->host->page->root()->children, static fn(Node $child) => $child->tag === 'body');

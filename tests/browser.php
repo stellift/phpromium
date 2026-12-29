@@ -148,6 +148,13 @@ $check('wheel continues in the page', $node('inner')->scrollY === 100.0 && $read
 foreach ([['http://a/b/c', '../d', 'http://a/d'], ['http://a/b/c', '?x', 'http://a/b/c?x'], ['http://a', 'x', 'http://a/x'], ['https://a/b/', '//c/d', 'https://c/d'], ['http://a/b/c', '.', 'http://a/b/']] as [$base, $reference, $expected]) {
     $check("resolve $reference", Url::resolve($base, $reference) === $expected);
 }
+$module = static fn(string $name): string => "<script type=module>const end = Date.now() + 80; while (Date.now() < end); document.body.className += '$name'</script>";
+$deferring = new Phpromium\Browser\Page(new Phpromium\Net\HttpClient(), 'file:///deferring.html', "<body><p>text</p>{$module('a')}{$module('b')}", 800, true);
+$host = new Phpromium\Web\ScriptHost($deferring, $read('history'));
+$host->loadUntilPaintable(5.0);
+$early = $deferring->root()->children[1]->attribute('class');
+$host->load(5.0);
+$check('the page is paintable between deferred scripts', $early === 'a' && $deferring->root()->children[1]->attribute('class') === 'ab');
 $check('calc', Length::resolve('calc(100% - 2*10px)', 16, 200) === 180.0);
 $check('clamp', Length::resolve('clamp(1rem, 5vw, 30px)', 16, 0) === 30.0);
 $press(ord('q'), 4);

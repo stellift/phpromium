@@ -28,7 +28,7 @@ use RuntimeException;
 final class Cli
 {
     private const USAGE = <<<'TEXT'
-        usage: phpromium [--size WxH] [--no-js] [--no-php-tier] [--no-animations] [--theme light|dark|auto] [url|file]
+        usage: phpromium [--size WxH] [--no-js] [--no-php-tier] [--no-animations] [--system-frame] [--theme light|dark|auto] [url|file]
                phpromium [--size WxH] [--no-js] [--screenshot output.png | --window-screenshot output.png | --timing] [url|file]
                phpromium --js file.js [--no-opt] [--no-native] [--no-php-tier] [--trace-opt] [--trace-deopt] [--print-bytecode]
 
