@@ -7,7 +7,6 @@ namespace Phpromium\Layout\Controls;
 use Phpromium\Dom\FormControl;
 use Phpromium\Dom\Node;
 use Phpromium\Graphics\Font;
-use Phpromium\Layout\BoxMetrics;
 use Phpromium\Layout\TextStyle;
 
 final class ControlSize
@@ -28,7 +27,7 @@ final class ControlSize
     public static function naturalWidth(Node $control): float
     {
         if (FormControl::isTickable($control)) {
-            return self::TICKABLE_SIZE - BoxMetrics::horizontalEdges($control);
+            return ControlType::hasNativeLook($control) ? self::TICKABLE_SIZE : 0;
         }
         $fontSize = $control->style['font-size'];
         $font = Font::pick($control->style);
@@ -65,7 +64,7 @@ final class ControlSize
     public static function naturalHeight(Node $control): float
     {
         if (FormControl::isTickable($control)) {
-            return self::TICKABLE_SIZE - BoxMetrics::verticalEdges($control);
+            return ControlType::hasNativeLook($control) ? self::TICKABLE_SIZE : 0;
         }
         $fontSize = $control->style['font-size'];
         $font = Font::pick($control->style);

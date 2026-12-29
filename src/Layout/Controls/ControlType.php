@@ -28,7 +28,7 @@ final class ControlType
 
     public static function hasNativeLook(Node $control): bool
     {
-        return ($control->style['appearance'] ?? $control->style['-webkit-appearance'] ?? 'auto') !== 'none';
+        return ($control->style['appearance'] ?? 'auto') !== 'none';
     }
 
     public static function listRows(Node $list): int

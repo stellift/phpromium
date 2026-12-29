@@ -8,6 +8,7 @@ use Phpromium\Dom\Node;
 use Phpromium\Layout\Columns\ColumnGrid;
 use Phpromium\Layout\Inline\InlineItem;
 use Phpromium\Layout\Inline\InlineMetrics;
+use Phpromium\Layout\Markers\InsideMarker;
 use Phpromium\Layout\Table\BorderCollapser;
 use Phpromium\Layout\Table\CollapsedBorders;
 use Phpromium\Layout\Table\TableGrid;
@@ -87,6 +88,9 @@ final class Box
     public function restyle(): void
     {
         $this->owner?->restyle();
+        if (isset($this->node->attributes[InsideMarker::FLAG])) {
+            InsideMarker::recolor($this->node);
+        }
         $this->style = $this->owner === null
             ? ($this->omitted === [] ? $this->node->style : array_diff_key($this->node->style, array_flip($this->omitted)))
             : BoxTree::anonymousStyle($this->owner->style);

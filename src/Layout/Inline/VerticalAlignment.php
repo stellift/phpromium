@@ -7,6 +7,7 @@ namespace Phpromium\Layout\Inline;
 use Phpromium\Dom\FormControl;
 use Phpromium\Layout\Box;
 use Phpromium\Layout\Controls\ControlText;
+use Phpromium\Layout\Controls\ControlType;
 use Phpromium\Layout\Fragment\BoxFragment;
 use Phpromium\Layout\StyleLength;
 
@@ -60,7 +61,7 @@ final class VerticalAlignment
         $box = $fragment->box;
         if ($box->isReplaced) {
             return match (true) {
-                FormControl::isTickable($box->node) => $fragment->height,
+                FormControl::isTickable($box->node) => $fragment->height + (ControlType::hasNativeLook($box->node) ? 0 : $marginBottom),
                 in_array($box->node->tag, self::TEXT_CONTROLS, true) => ControlText::baseline($box->node, $fragment->height),
                 default => $fragment->height + $marginBottom,
             };

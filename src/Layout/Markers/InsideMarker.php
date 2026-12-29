@@ -7,7 +7,9 @@ namespace Phpromium\Layout\Markers;
 use Phpromium\Css\InheritedProperties;
 use Phpromium\Dom\Node;
 use Phpromium\Layout\Box;
+use Phpromium\Layout\Drawing;
 use Phpromium\Layout\Inline\InlineMetrics;
+use Phpromium\Layout\TextStyle;
 
 final class InsideMarker
 {
@@ -35,5 +37,15 @@ final class InsideMarker
         $marker->attributes[self::FLAG] = '';
 
         return $marker;
+    }
+
+    public static function recolor(Node $marker): void
+    {
+        $marker->style['color'] = $marker->parent->style['color'];
+        foreach (['fill', 'stroke'] as $paint) {
+            if (($marker->attributes[$paint] ?? 'none') !== 'none') {
+                $marker->attributes[$paint] = Drawing::color(TextStyle::color($marker->parent->style));
+            }
+        }
     }
 }

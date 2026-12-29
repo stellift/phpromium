@@ -22,10 +22,6 @@ final class ReplacedRenderer
 {
     private const FOCUS_ATTRIBUTE = 'data-foco';
     private const SELECTION_COLOR = [51, 144, 255, 0.35];
-    private const TICK_COLOR = [30, 100, 220, 1.0];
-    private const DARK_TICK_COLOR = [153, 200, 255, 1.0];
-    private const TICK_INSET = 3;
-    private const TICK_SIZE = 7;
     private const PLACEHOLDER_COLOR = [117, 117, 117, 1.0];
     private const MISSING_IMAGE_COLOR = [236, 236, 236, 1.0];
     private const MISSING_IMAGE_MIN_SIZE = 8;
@@ -42,8 +38,6 @@ final class ReplacedRenderer
         match (true) {
             $node->tag === 'img' => $this->renderImage($node, $box, $height),
             $node->tag === 'svg' => $this->renderSvg($node, $box, $height),
-            $node->tag === 'iframe' => null,
-            FormControl::isTickable($node) => $this->renderTick($node, $box),
             ControlRenderer::canRender($node, $node->attribute(self::FOCUS_ATTRIBUTE) !== null) => (new ControlRenderer($this->display))->render($node, $box, $height),
             default => $this->renderTextControl($node, $box, $height),
         };
@@ -100,13 +94,6 @@ final class ReplacedRenderer
         $x = $box->x + self::ALTERNATIVE_TEXT_INSET;
         $baseline = $box->y + self::ALTERNATIVE_TEXT_BASELINE;
         $this->display->add(new TextItem($x, $box->y, $box->width, $height, $node, $text, $font, $size, self::ALTERNATIVE_TEXT_COLOR, $baseline));
-    }
-
-    private function renderTick(Node $node, BoxGeometry $box): void
-    {
-        if ($node->attribute('checked') !== null) {
-            $this->display->add(new RectangleItem($box->x + self::TICK_INSET, $box->y + self::TICK_INSET, self::TICK_SIZE, self::TICK_SIZE, isset($node->style['used-color-scheme']) ? self::DARK_TICK_COLOR : self::TICK_COLOR, $node));
-        }
     }
 
     private function renderTextControl(Node $node, BoxGeometry $box, float $height): void
