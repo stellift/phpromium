@@ -114,6 +114,11 @@ class JsArray extends JsObject
         return true;
     }
 
+    public function storeOwn(string|int $key, mixed $value): bool
+    {
+        return $key === 'length' || self::toIndex($key) !== null ? $this->set($key, $value) : parent::storeOwn($key, $value);
+    }
+
     private static function toIndex(string|int $key): ?int
     {
         if (is_string($key)) {

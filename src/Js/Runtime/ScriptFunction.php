@@ -80,6 +80,13 @@ final class ScriptFunction extends JsFunction
         return parent::set($key, $value);
     }
 
+    public function storeOwn(string|int $key, mixed $value): bool
+    {
+        $this->materialize($key);
+
+        return parent::storeOwn($key, $value);
+    }
+
     public function define(string|int $key, mixed $value, int $flags = 0): void
     {
         $this->materialize($key);

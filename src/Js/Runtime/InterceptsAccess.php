@@ -14,6 +14,7 @@ trait InterceptsAccess
     {
         parent::__construct($target->prototype);
         $this->handler = $handler;
+        self::$hasProxies = true;
     }
 
     public function target(): JsObject

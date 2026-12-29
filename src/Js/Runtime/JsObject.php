@@ -12,6 +12,7 @@ class JsObject
 
     /** @var array<string|int,true> */
     private static array $guardedKeys = ['name' => true, 'length' => true];
+    protected static bool $hasProxies = false;
 
     /** @var array<string|int,mixed> */
     public array $properties = [];
@@ -56,10 +57,13 @@ class JsObject
             $this->properties[$key] = $value;
             return true;
         }
-        $inherited = isset(self::$guardedKeys[$key]) ? $this->findInherited($key) : true;
+        $inherited = self::$hasProxies || isset(self::$guardedKeys[$key]) ? $this->findInherited($key) : true;
         if ($inherited instanceof Accessor) {
             $inherited->setter?->call($this, [$value]);
             return $inherited->setter !== null;
+        }
+        if ($inherited instanceof ProxyObject) {
+            return $inherited->setFor($key, $value, $this);
         }
         if ($inherited && $this->extensible) {
             $this->properties[$key] = $value;
@@ -78,11 +82,14 @@ class JsObject
             $inherited->setter?->call($receiver, [$value]);
             return $inherited->setter !== null;
         }
+        if ($inherited instanceof ProxyObject) {
+            return $inherited->setFor($key, $value, $receiver);
+        }
         if (!$inherited) {
             return false;
         }
         if (!$receiver instanceof ProxyObject) {
-            return $receiver->set($key, $value);
+            return $receiver->storeOwn($key, $value);
         }
         if ($receiver->target() === $this) {
             return $receiver->storeOwn($key, $value);
@@ -92,12 +99,22 @@ class JsObject
         return true;
     }
 
+    public function storeOwn(string|int $key, mixed $value): bool
+    {
+        $isStorable = array_key_exists($key, $this->properties) ? !$this->isReadOnly($key) : $this->extensible && !isset($this->accessors[$key]);
+        if ($isStorable) {
+            $this->properties[$key] = $value;
+        }
+
+        return $isStorable;
+    }
+
     private function isReadOnly(string|int $key): bool
     {
         return (($this->flags[$key] ?? 0) & self::READ_ONLY) !== 0;
     }
 
-    private function findInherited(string|int $key): Accessor|bool
+    private function findInherited(string|int $key): Accessor|ProxyObject|bool
     {
         for ($object = $this; $object !== null; $object = $object->prototype) {
             if (isset($object->accessors[$key])) {
@@ -105,6 +122,9 @@ class JsObject
             }
             if (array_key_exists($key, $object->properties)) {
                 return !$object->isReadOnly($key);
+            }
+            if ($object instanceof ProxyObject && $object !== $this && !str_starts_with((string) $key, "\0#")) {
+                return $object;
             }
         }
 

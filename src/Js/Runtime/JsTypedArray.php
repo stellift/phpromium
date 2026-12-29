@@ -97,6 +97,11 @@ final class JsTypedArray extends JsObject
         return true;
     }
 
+    public function storeOwn(string|int $key, mixed $value): bool
+    {
+        return self::isIndex($key) ? $this->set($key, $value) : parent::storeOwn($key, $value);
+    }
+
     private static function isIndex(string|int $key): bool
     {
         return is_int($key) || (string) (int) $key === $key;
