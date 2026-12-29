@@ -3,7 +3,9 @@
 declare(strict_types=1);
 
 use Phpromium\Js\Bytecode\Cache\CodeCache;
+use Phpromium\Js\Bytecode\Op;
 use Phpromium\Js\Engine;
+use Phpromium\Js\Interpreter;
 use Phpromium\Js\Jit\TierManager;
 use Phpromium\Js\Modules\Module;
 use Phpromium\Js\Modules\ModuleGraph;
@@ -88,6 +90,7 @@ foreach ([true, false] as $hasPhpTier) {
 }
 TierManager::$isPhpEnabled = true;
 
+$check('interpreter numbers opcodes like the compiler', (new ReflectionClass(Interpreter::class))->getConstants() == (new ReflectionClass(Op::class))->getConstants());
 $first = $run(20);
 $check('runs without a stored copy', str_contains($first, '"TypeError"'));
 $check('stores one file', count($files()) === 1);
