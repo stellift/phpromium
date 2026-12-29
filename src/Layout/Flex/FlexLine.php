@@ -6,119 +6,106 @@ namespace Phpromium\Layout\Flex;
 
 final class FlexLine
 {
-    private const TOLERANCE = 0.5;
-    private const MAX_PASSES = 4;
+    private const TOLERANCE = 0.01;
 
-    /** @var list<FlexItem> */
-    public array $items = [];
-    public private(set) float $free = 0.0;
+    public float $crossSize = 0.0;
+    public float $ascent = 0.0;
     private float $occupied = 0.0;
 
-    public function __construct(private readonly float $width, private readonly float $gap) {}
+    /** @param list<FlexItem> $items */
+    private function __construct(private readonly float $gap, public array $items = []) {}
 
-    public function hasRoomFor(FlexItem $item): bool
+    /**
+     * @param list<FlexItem> $items
+     * @return list<FlexLine>
+     */
+    public static function breakItems(array $items, float $limit, float $gap, bool $wraps): array
     {
-        return $this->items === [] || $this->occupied + $this->gap + $item->size <= $this->width + self::TOLERANCE;
-    }
-
-    public function add(FlexItem $item): void
-    {
-        $this->occupied += ($this->items === [] ? 0 : $this->gap) + $item->size;
-        $this->items[] = $item;
-    }
-
-    public function resolveSizes(): void
-    {
-        $this->free = $this->width - $this->gap * (count($this->items) - 1) - array_sum(array_column($this->items, 'size'));
-        if ($this->free > 0) {
-            $this->freezeUndersizedItems();
-        }
-        for ($pass = 0; $pass < self::MAX_PASSES && abs($this->free) > self::TOLERANCE; $pass++) {
-            $isDistributed = $this->free > 0 ? $this->growItems() : $this->shrinkItems();
-            if (!$isDistributed) {
-                break;
+        $lines = [];
+        $line = null;
+        foreach ($items as $item) {
+            $size = $item->hypothetical + $item->mainMargins;
+            if ($line === null || ($wraps && $line->occupied + $gap + $size > $limit + self::TOLERANCE)) {
+                $lines[] = $line = new self($gap);
             }
-        }
-        $this->free = max(0, $this->free);
-    }
-
-    private function freezeUndersizedItems(): void
-    {
-        while (($item = $this->findUndersizedItem()) !== null) {
-            $this->free -= $item->minimum - $item->size;
-            $item->size = $item->minimum;
-            $item->grow = 0.0;
-        }
-    }
-
-    private function findUndersizedItem(): ?FlexItem
-    {
-        $totalGrow = max(1, array_sum(array_column($this->items, 'grow')));
-
-        return array_find(
-            $this->items,
-            fn(FlexItem $item) => $item->size + max(0, $this->free) * $item->grow / $totalGrow < $item->minimum - self::TOLERANCE,
-        );
-    }
-
-    private function growItems(): bool
-    {
-        $growable = array_filter($this->items, static fn(FlexItem $item) => $item->size < $item->maximum);
-        $totalGrow = array_sum(array_column($growable, 'grow'));
-        if ($totalGrow <= 0) {
-            return false;
-        }
-        $free = $this->free;
-        foreach ($growable as $item) {
-            $this->resize($item, min($item->maximum, $item->size + $free * $item->grow / max(1, $totalGrow)));
+            $line->occupied += ($line->items === [] ? 0.0 : $gap) + $size;
+            $line->items[] = $item;
         }
 
-        return true;
+        return $lines;
     }
 
-    private function shrinkItems(): bool
+    public function hypotheticalSize(): float
     {
-        $shrinkable = array_filter($this->items, static fn(FlexItem $item) => $item->size > $item->minimum);
-        $totalShrink = array_sum(array_map(static fn(FlexItem $item) => $item->shrink * $item->size, $shrinkable));
-        if ($totalShrink <= 0) {
-            return false;
-        }
-        $free = $this->free;
-        foreach ($shrinkable as $item) {
-            $this->resize($item, max($item->minimum, $item->size + $free * $item->shrink * $item->size / $totalShrink));
-        }
-
-        return true;
+        return $this->occupied;
     }
 
-    private function resize(FlexItem $item, float $size): void
+    public function free(float $containerSize): float
     {
-        $this->free -= $size - $item->size;
-        $item->size = $size;
-    }
-
-    public function autoMarginCount(): int
-    {
-        $count = 0;
+        $free = $containerSize - $this->gap * (count($this->items) - 1);
         foreach ($this->items as $item) {
-            $count += (int) $item->hasAutoMargin('left') + (int) $item->hasAutoMargin('right');
+            $free -= $item->target + $item->mainMargins;
         }
 
-        return $count;
+        return $free;
     }
 
-    /** @return array{float,float} */
-    public function justify(string $justification): array
+    public function resolveLengths(float $containerSize): void
     {
-        $count = count($this->items);
+        $isGrowing = $this->occupied < $containerSize;
+        foreach ($this->items as $item) {
+            $item->isFrozen = $isGrowing
+                ? $item->grow <= 0 || $item->base > $item->hypothetical
+                : $item->shrink <= 0 || $item->base < $item->hypothetical;
+        }
+        $initialFree = $this->remainingSpace($containerSize);
+        for ($pass = count($this->items); $pass >= 0; $pass--) {
+            $active = array_filter($this->items, static fn(FlexItem $item) => !$item->isFrozen);
+            if ($active === []) {
+                return;
+            }
+            $this->distribute($active, $this->limitedSpace($active, $containerSize, $initialFree, $isGrowing), $isGrowing);
+        }
+    }
 
-        return match ($justification) {
-            'center' => [$this->free / 2, 0],
-            'flex-end', 'end', 'right' => [$this->free, 0],
-            'space-between' => [0, $count > 1 ? $this->free / ($count - 1) : 0],
-            'space-around' => [$this->free / $count / 2, $this->free / $count],
-            'space-evenly' => [$this->free / ($count + 1), $this->free / ($count + 1)],
-            default => [0, 0],
-        };
+    private function remainingSpace(float $containerSize): float
+    {
+        $free = $containerSize - $this->gap * (count($this->items) - 1);
+        foreach ($this->items as $item) {
+            $free -= ($item->isFrozen ? $item->target : $item->base) + $item->mainMargins;
+        }
+
+        return $free;
+    }
+
+    /** @param array<int,FlexItem> $active */
+    private function limitedSpace(array $active, float $containerSize, float $initialFree, bool $isGrowing): float
+    {
+        $free = $this->remainingSpace($containerSize);
+        $factors = array_sum(array_column($active, $isGrowing ? 'grow' : 'shrink'));
+        $partial = $initialFree * $factors;
+
+        return $factors < 1 && abs($partial) < abs($free) ? $partial : $free;
+    }
+
+    /** @param array<int,FlexItem> $active */
+    private function distribute(array $active, float $free, bool $isGrowing): void
+    {
+        $total = 0.0;
+        foreach ($active as $item) {
+            $total += $isGrowing ? $item->grow : $item->shrink * ($item->base - $item->edges);
+        }
+        $violation = 0.0;
+        $violations = [];
+        foreach ($active as $index => $item) {
+            $share = $total > 0 ? ($isGrowing ? $item->grow : $item->shrink * ($item->base - $item->edges)) / $total : 0.0;
+            $size = $item->base + ($isGrowing ? max(0.0, $free) : min(0.0, $free)) * $share;
+            $item->target = max($item->minimum, min($item->maximum, $size));
+            $violations[$index] = $item->target - $size;
+            $violation += $violations[$index];
+        }
+        foreach ($active as $index => $item) {
+            $item->isFrozen = abs($violation) < self::TOLERANCE || ($violation > 0 ? $violations[$index] > 0 : $violations[$index] < 0);
+        }
     }
 }
