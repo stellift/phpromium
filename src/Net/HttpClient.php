@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Phpromium\Net;
 
+use Closure;
+
 final class HttpClient
 {
     private const MAX_REDIRECTS = 10;
@@ -14,6 +16,9 @@ final class HttpClient
     private array $active = [];
     /** @var array<string,list<Socket>> */
     private array $idle = [];
+
+    /** @var ?Closure(): void */
+    public ?Closure $onWait = null;
 
     public function __construct(public readonly CookieJar $cookies = new CookieJar()) {}
 
@@ -33,6 +38,7 @@ final class HttpClient
     {
         while (!$transfer->isDone()) {
             $this->poll(self::POLL_INTERVAL);
+            $this->onWait === null || ($this->onWait)();
         }
     }
 
