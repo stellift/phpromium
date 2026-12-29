@@ -285,6 +285,14 @@ $heights = array_map(static fn(string $id) => $layout->bounds($byId($quirky, $id
 $check('quirks mode ignores empty struts and passes heights', $heights, [10.0, 12.0, 9.0, 40.0, Viewport::$height / 2]);
 $check('quirks mode resets table fonts', $byId($quirky, 'e')->style['font-size'], 16.0);
 
+$drawnTexts = static function (string $html) use ($render): array {
+    [$layout] = $render('', $html);
+
+    return array_map(static fn(TextItem $item) => $item->text, array_values(array_filter($layout->items, static fn(object $item) => $item instanceof TextItem)));
+};
+$check('controls draw their own texts', $drawnTexts('<select><option>a<option selected>b</select><input type=date value=2024-03-09><input type=date value=x><input type=time value=10:20><input type=range value=3><select multiple><option>c<option>d</select>'), ['b', '09/03/2024', 'dd/mm/aaaa', '10:20', 'c', 'd']);
+$check('list markers count and hide', $drawnTexts('<ol reversed style="list-style-type:upper-roman"><li>a<li>b</ol><ol start=3><li>c</ol><details>hidden<summary>d</summary></details>'), ['II. ', 'I. ', '3. ', 'a', 'b', 'c', 'd']);
+
 $cards = str_repeat('<div class=c><div class=t><img src=x></div><div class=m><div class=v></div><div class=d><h3>Some long video title here</h3><span>Channel name</span> <span>12 views</span></div></div></div>', 500);
 [$layout, $document] = $render('.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}.c{display:flex;flex-direction:column}.t{position:relative}.m{display:flex}.v{width:36px;height:36px;flex-shrink:0}.d{flex-grow:1;min-width:0}', "<div class=g>$cards</div>");
 $start = hrtime(true);
