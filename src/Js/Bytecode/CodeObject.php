@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Phpromium\Js\Bytecode;
 
 use Closure;
+use Phpromium\Js\Runtime\JsArray;
 use Phpromium\Js\Syntax\FunctionLiteral;
 
 final class CodeObject
@@ -16,6 +17,10 @@ final class CodeObject
     public array $children = [];
     /** @var array<int,string> */
     public array $calleeNames = [];
+    /** @var list<array{list<?string>,list<string>}> */
+    public array $templates = [];
+    /** @var array<int,JsArray> */
+    public array $templateObjects = [];
 
     /** @var list<int> */
     public array $feedback = [];
@@ -31,7 +36,9 @@ final class CodeObject
     public function ensureBytecode(): void
     {
         if ($this->instructions === null) {
+            $this->literal->ensureParsed();
             BytecodeGenerator::generate($this);
+            $this->literal->releaseSyntax();
         }
     }
 
@@ -56,7 +63,7 @@ final class CodeObject
     public function disassemble(): string
     {
         $this->ensureBytecode();
-        $lines = ["[{$this->displayName()}] {$this->registerCount} registradores"];
+        $lines = ["[{$this->displayName()}] {$this->registerCount} registers"];
         foreach ($this->instructions as $pc => $instruction) {
             $operands = array_map(static fn(mixed $operand) => json_encode($operand, JSON_PARTIAL_OUTPUT_ON_ERROR), array_slice($instruction, 1));
             $lines[] = sprintf('%5d  %-22s %s', $pc, Op::name($instruction[0]), implode(', ', $operands));

@@ -16,6 +16,7 @@ final class ControlEntry
     public ?Label $break = null;
     public ?Label $continue = null;
     public int $iterator = -1;
+    public bool $isAsync = false;
 
     public ?Label $finally = null;
     public int $completionKind = -1;

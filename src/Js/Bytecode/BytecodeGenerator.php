@@ -25,7 +25,7 @@ final class BytecodeGenerator
     private const WRITES_LAST = ['Literal' => 1, 'NullLiteral' => 1, 'Identifier' => 1, 'BinaryExpression' => 1, 'CallExpression' => 1, 'MemberExpression' => 1];
     private const JUMP_OPERAND = [
         Op::JUMP => 1, Op::JUMP_LOOP => 1, Op::SET_HANDLER => 1, Op::JUMP_IF_TRUE => 2, Op::JUMP_IF_FALSE => 2,
-        Op::JUMP_IF_NULLISH => 2, Op::JUMP_IF_DEFINED => 2, Op::ITERATOR_NEXT => 3,
+        Op::JUMP_IF_NULLISH => 2, Op::JUMP_IF_DEFINED => 2, Op::ITERATOR_NEXT => 3, Op::UNPACK_ITERATOR_RESULT => 3,
     ];
 
     private const COMPLETION_NORMAL = 0;
@@ -34,6 +34,9 @@ final class BytecodeGenerator
 
     /** @var list<array> */
     private array $instructions = [];
+    private const MAX_LITERAL_REGISTERS = 32;
+
+    private ?int $completion = null;
     private int $nextRegister = 0;
     private int $registerCount = 0;
     private StaticScope $scope;
@@ -137,7 +140,7 @@ final class BytecodeGenerator
     private function generateFunction(): void
     {
         $parameters = $this->function->parameters;
-        $this->nextRegister = $this->registerCount = count($parameters);
+        $this->nextRegister = $this->registerCount = $this->function->parameterCount;
         $this->keepParametersInPlace($parameters);
         if ($this->function->kind === FunctionLiteral::DERIVED_CONSTRUCTOR) {
             $this->function->scope->find(StaticScope::THIS);
@@ -148,10 +151,14 @@ final class BytecodeGenerator
             $this->bindParameter($parameter, $index);
         }
         $this->hoistFunctions($this->function->body);
+        if ($this->function->returnsCompletion) {
+            $this->completion = $this->newRegister();
+            $this->loadConstant(null, $this->completion);
+        }
         foreach ($this->function->body as $statement) {
             $this->statement($statement);
         }
-        $this->emitReturn(null);
+        $this->emitReturn($this->completion);
     }
 
     private function keepParametersInPlace(array $parameters): void
@@ -202,6 +209,7 @@ final class BytecodeGenerator
     private function allocate(StaticScope $scope): void
     {
         $captured = $scope->capturedVariables();
+        $scope->heapSize = count($captured);
         if ($captured !== []) {
             $this->emit(Op::PUSH_SCOPE, count($captured));
             $this->heapScopes[] = $scope;
@@ -244,6 +252,47 @@ final class BytecodeGenerator
         return $variable === null || $variable->scope->isGlobal($variable) ? null : $variable;
     }
 
+    private function resolveLocal(string $name): ?Variable
+    {
+        return $this->withVariables($name) === [] ? $this->resolve($name) : null;
+    }
+
+    /** @return list<Variable> */
+    private function withVariables(string $name): array
+    {
+        $variables = [];
+        for ($scope = $this->scope; $scope !== null && $scope->isInsideWith; $scope = $scope->parent) {
+            if (isset($scope->variables[$name])) {
+                break;
+            }
+            if ($scope->isWith) {
+                $variables[] = $scope->variables[StaticScope::WITH_OBJECT];
+            }
+        }
+
+        return $variables;
+    }
+
+    private function throughWith(string $name, callable $onObject, callable $otherwise): void
+    {
+        $end = new Label();
+        foreach ($this->withVariables($name) as $variable) {
+            $this->withTemporaries(function () use ($variable, $name, $onObject, $end): void {
+                $object = $this->newRegister();
+                $found = $this->newRegister();
+                $next = new Label();
+                $this->emit(Op::LOAD_SCOPED, $object, $this->heapDistance($variable), $variable->slot);
+                $this->emit(Op::HAS_BINDING, $found, $object, $name);
+                $this->emit(Op::JUMP_IF_FALSE, $found, $next);
+                $onObject($object);
+                $this->emit(Op::JUMP, $end);
+                $this->bind($next);
+            });
+        }
+        $otherwise();
+        $this->bind($end);
+    }
+
     private function heapDistance(Variable $variable): int
     {
         $index = array_search($variable->scope, $this->heapScopes, true);
@@ -252,13 +301,28 @@ final class BytecodeGenerator
         }
         $distance = $this->heapDepth();
         for ($scope = $this->function->scope->parent; $scope !== $variable->scope; $scope = $scope->parent) {
-            $distance += $scope->capturedVariables() === [] ? 0 : 1;
+            $distance += $scope->heapSize > 0 ? 1 : 0;
         }
 
         return $distance;
     }
 
     private function loadVariable(string $name, int $position, ?int $target): int
+    {
+        if (!$this->scope->isInsideWith || $this->withVariables($name) === []) {
+            return $this->loadResolved($name, $position, $target);
+        }
+        $target ??= $this->newRegister();
+        $this->throughWith(
+            $name,
+            fn(int $object) => $this->emit(Op::GET_NAMED, $target, $object, $name),
+            fn() => $this->move($target, $this->loadResolved($name, $position, $target)),
+        );
+
+        return $target;
+    }
+
+    private function loadResolved(string $name, int $position, ?int $target): int
     {
         $variable = $this->resolve($name);
         if ($variable === null) {
@@ -297,6 +361,19 @@ final class BytecodeGenerator
 
     private function assignVariable(string $name, int $source, bool $isDeclaration): void
     {
+        if (!$this->scope->isInsideWith || $this->withVariables($name) === []) {
+            $this->assignResolved($name, $source, $isDeclaration);
+            return;
+        }
+        $this->throughWith(
+            $name,
+            fn(int $object) => $this->emit(Op::SET_NAMED, $object, $name, $source),
+            fn() => $this->assignResolved($name, $source, $isDeclaration),
+        );
+    }
+
+    private function assignResolved(string $name, int $source, bool $isDeclaration): void
+    {
         $variable = $this->scope->find($name);
         if (!$isDeclaration && $variable?->kind === 'const') {
             $this->emit(Op::THROW_CONST_ASSIGN, $name);
@@ -333,7 +410,7 @@ final class BytecodeGenerator
     {
         $this->withTemporaries(function () use ($node): void {
             match ($node['type']) {
-                'ExpressionStatement' => $this->effect($node['expression']),
+                'ExpressionStatement' => $this->completion === null ? $this->effect($node['expression']) : $this->expression($node['expression'], $this->completion),
                 'VariableDeclaration' => $this->variableDeclaration($node),
                 'FunctionDeclaration', 'EmptyStatement' => null,
                 'ClassDeclaration' => $this->assignVariable($node['name'], $this->classExpression($node['class']), true),
@@ -348,6 +425,7 @@ final class BytecodeGenerator
                 'ThrowStatement' => $this->emit(Op::THROW, $this->expression($node['argument'])),
                 'TryStatement' => $this->tryStatement($node),
                 'SwitchStatement' => $this->switchStatement($node),
+                'WithStatement' => $this->withStatement($node),
                 'LabeledStatement' => $this->labeledStatement($node),
                 'FieldDefinition' => $this->fieldDefinition($node),
                 default => throw new LogicException("Unsupported statement: {$node['type']}"),
@@ -379,7 +457,7 @@ final class BytecodeGenerator
     private function expressionForTarget(array $value, array $target, bool $isDeclaration): int
     {
         if ($target['type'] === 'Identifier' && isset(self::WRITES_LAST[$value['type']])) {
-            $variable = $this->resolve($target['name']);
+            $variable = $this->resolveLocal($target['name']);
             $isWritable = $isDeclaration || ($variable !== null && !in_array($variable->kind, ['const', 'self'], true));
             if ($variable !== null && !$variable->captured && $isWritable) {
                 return $this->expression($value, $variable->register);
@@ -391,7 +469,13 @@ final class BytecodeGenerator
 
     private function returnStatement(array $node): void
     {
-        $this->emitReturn($node['argument'] === null ? null : $this->expression($node['argument']));
+        $value = $node['argument'] === null ? null : $this->expression($node['argument']);
+        if ($value !== null && $this->function->isAsync && $this->function->isGenerator) {
+            $awaited = $this->newRegister();
+            $this->emit(Op::AWAIT, $awaited, $value);
+            $value = $awaited;
+        }
+        $this->emitReturn($value);
     }
 
     private function emitReturn(?int $value): void
@@ -451,7 +535,7 @@ final class BytecodeGenerator
             if ($init !== null) {
                 $init['type'] === 'VariableDeclaration' ? $this->statement($init) : $this->withTemporaries(fn() => $this->effect($init));
             }
-            $clonesScope = $node['scope']->capturedVariables() !== [];
+            $clonesScope = $node['scope']->heapSize > 0;
             $this->loop($node['test'], $node['body'], function () use ($node, $clonesScope): void {
                 if ($clonesScope) {
                     $this->emit(Op::CLONE_SCOPE);
@@ -502,17 +586,29 @@ final class BytecodeGenerator
         $this->withScope($node['scope'], fn() => $this->expression($node['right'], $source));
         $iterator = $this->newRegister();
         $value = $this->newRegister();
-        $this->emit($isOf ? Op::GET_ITERATOR : Op::GET_KEYS_ITERATOR, $iterator, $source);
+        $isAsync = $node['await'];
+        $this->emit($isAsync ? Op::GET_ASYNC_ITERATOR : ($isOf ? Op::GET_ITERATOR : Op::GET_KEYS_ITERATOR), $iterator, $source);
 
-        $cleanup = new ControlEntry(ControlEntry::ITERATOR, $this->heapDepth(), $this->handler);
+        $outer = $this->handler;
+        $onThrow = new Label();
+        $savedScope = $isOf ? $this->newRegister() : -1;
+        $cleanup = new ControlEntry(ControlEntry::ITERATOR, $this->heapDepth(), $outer);
         $cleanup->iterator = $iterator;
+        $cleanup->isAsync = $isAsync;
         $this->control[] = $cleanup;
+        if ($isOf) {
+            $this->emit(Op::SAVE_SCOPE, $savedScope);
+            $this->setHandler($onThrow);
+        }
         $loop = $this->enterBreakable(new Label());
         $exhausted = new Label();
         $this->bind($loop->continue);
-        $this->emit(Op::ITERATOR_NEXT, $value, $iterator, $exhausted);
-        if ($node['await']) {
+        if ($isAsync) {
+            $this->emit(Op::ASYNC_ITERATOR_NEXT, $value, $iterator);
             $this->emit(Op::AWAIT, $value, $value);
+            $this->emit(Op::UNPACK_ITERATOR_RESULT, $value, $value, $exhausted);
+        } else {
+            $this->emit(Op::ITERATOR_NEXT, $value, $iterator, $exhausted);
         }
         $this->withScope($node['scope'], function () use ($node, $value): void {
             $left = $node['left'];
@@ -523,8 +619,34 @@ final class BytecodeGenerator
         $this->emit(Op::JUMP_LOOP, $loop->continue);
         $this->leaveBreakable($loop);
         array_pop($this->control);
-        $this->emit(Op::ITERATOR_CLOSE, $iterator);
+        if (!$isOf) {
+            $this->bind($exhausted);
+            return;
+        }
+        $end = new Label();
+        $this->setHandler($outer);
+        $this->closeIterator($cleanup);
+        $this->emit(Op::JUMP, $end);
+        $this->bind($onThrow);
+        $exception = $this->enterHandler($outer, $savedScope);
+        $this->closeIterator($cleanup);
+        $this->emit(Op::THROW, $exception);
         $this->bind($exhausted);
+        $this->setHandler($outer);
+        $this->bind($end);
+    }
+
+    private function closeIterator(ControlEntry $entry): void
+    {
+        if (!$entry->isAsync) {
+            $this->emit(Op::ITERATOR_CLOSE, $entry->iterator);
+            return;
+        }
+        $this->withTemporaries(function () use ($entry): void {
+            $pending = $this->newRegister();
+            $this->emit(Op::ASYNC_ITERATOR_CLOSE, $pending, $entry->iterator);
+            $this->emit(Op::AWAIT, $pending, $pending);
+        });
     }
 
     private function enterBreakable(?Label $continue, bool $acceptsUnlabeled = true): ControlEntry
@@ -564,7 +686,7 @@ final class BytecodeGenerator
         for ($index = count($this->control) - 1; $index >= 0 && $this->control[$index] !== $target; $index--) {
             $entry = $this->control[$index];
             if ($entry->type === ControlEntry::ITERATOR) {
-                $this->emit(Op::ITERATOR_CLOSE, $entry->iterator);
+                $this->closeIterator($entry);
             } elseif ($entry->type === ControlEntry::FINALLY) {
                 if ($value !== null) {
                     $this->move($entry->completionValue, $value);
@@ -630,6 +752,16 @@ final class BytecodeGenerator
         $this->leaveBreakable($entry);
     }
 
+    private function withStatement(array $node): void
+    {
+        $object = $this->newRegister();
+        $this->emit(Op::TO_OBJECT, $object, $this->expression($node['object']));
+        $this->withScope($node['scope'], function () use ($node, $object): void {
+            $this->storeVariable($this->scope->variables[StaticScope::WITH_OBJECT], $object);
+            $this->statement($node['body']);
+        });
+    }
+
     private function tryStatement(array $node): void
     {
         $savedScope = $this->newRegister();
@@ -653,6 +785,9 @@ final class BytecodeGenerator
 
         $this->bind($catch);
         $exception = $this->enterHandler($outer, $savedScope);
+        if ($this->function->isGenerator) {
+            $this->emit(Op::RETHROW_RETURN, $exception);
+        }
         $clause = $node['handler'];
         $this->withScope($clause['scope'], function () use ($clause, $exception): void {
             if ($clause['parameter'] !== null) {
@@ -759,6 +894,7 @@ final class BytecodeGenerator
                 }
             });
         }
+        $this->emit(Op::ITERATOR_CLOSE, $iterator);
     }
 
     private function bindObjectPattern(array $pattern, int $value, bool $isDeclaration): void
@@ -818,6 +954,7 @@ final class BytecodeGenerator
         match ($node['type']) {
             'Literal' => $this->loadConstant($node['value'], $target),
             'NullLiteral' => $this->loadConstant(JsNull::Null, $target),
+            'BigIntLiteral' => $this->emit(Op::NEW_BIGINT, $target, $node['digits']),
             'RegExpLiteral' => $this->emit(Op::NEW_REGEXP, $target, $node['pattern'], $node['flags']),
             'TemplateLiteral' => $this->templateLiteral($node, $target),
             'TaggedTemplate' => $this->taggedTemplate($node, $target),
@@ -909,7 +1046,14 @@ final class BytecodeGenerator
             $this->effect($argument);
             $this->loadConstant(null, $target);
         } elseif ($node['operator'] === 'typeof' && $argument['type'] === 'Identifier' && $this->resolve($argument['name']) === null) {
-            $this->emit(Op::TYPEOF_GLOBAL, $target, $argument['name']);
+            $this->throughWith(
+                $argument['name'],
+                function (int $object) use ($target, $argument): void {
+                    $this->emit(Op::GET_NAMED, $target, $object, $argument['name']);
+                    $this->emit(Op::TYPEOF, $target, $target);
+                },
+                fn() => $this->emit(Op::TYPEOF_GLOBAL, $target, $argument['name']),
+            );
         } elseif ($node['operator'] === '-' && is_int($argument['value'] ?? null) && $argument['value'] !== 0) {
             $this->loadConstant(-$argument['value'], $target);
         } else {
@@ -931,7 +1075,7 @@ final class BytecodeGenerator
     {
         $op = $node['operator'] === '++' ? Op::INCREMENT : Op::DECREMENT;
         $isPostfix = !$node['prefix'];
-        $variable = $node['target']['type'] === 'Identifier' ? $this->resolve($node['target']['name']) : null;
+        $variable = $node['target']['type'] === 'Identifier' ? $this->resolveLocal($node['target']['name']) : null;
         if ($variable !== null && !$variable->captured && $variable->kind !== 'const') {
             $this->updateLocal($op, $variable->register, $target, $isPostfix);
             return;
@@ -974,7 +1118,7 @@ final class BytecodeGenerator
             $this->logicalAssignment($binary, $reference, $node['value'], $target);
             return;
         }
-        $variable = $reference['type'] === 'variable' ? $this->resolve($reference['name']) : null;
+        $variable = $reference['type'] === 'variable' ? $this->resolveLocal($reference['name']) : null;
         $old = $this->loadReference($reference);
         if ($variable !== null && !$variable->captured && !in_array($variable->kind, ['const', 'self'], true)) {
             if (self::containsAssignment($node['value'])) {
@@ -1158,6 +1302,9 @@ final class BytecodeGenerator
         if ($callee['type'] === 'ChainExpression' && $callee['expression']['type'] === 'MemberExpression') {
             $callee = $callee['expression'];
         }
+        if ($callee['type'] === 'Identifier' && $this->withVariables($callee['name']) !== []) {
+            return $this->loadCalleeThroughWith($callee);
+        }
         if ($callee['type'] !== 'MemberExpression') {
             return [$this->operand($callee, ...$arguments), $this->loadConstant(null)];
         }
@@ -1168,6 +1315,23 @@ final class BytecodeGenerator
             $this->move($copy, $receiver);
             $receiver = $copy;
         }
+
+        return [$function, $receiver];
+    }
+
+    /** @return array{int,int} */
+    private function loadCalleeThroughWith(array $callee): array
+    {
+        $function = $this->newRegister();
+        $receiver = $this->loadConstant(null);
+        $this->throughWith(
+            $callee['name'],
+            function (int $object) use ($function, $receiver, $callee): void {
+                $this->emit(Op::GET_NAMED, $function, $object, $callee['name']);
+                $this->move($receiver, $object);
+            },
+            fn() => $this->move($function, $this->loadResolved($callee['name'], $callee['position'], $function)),
+        );
 
         return [$function, $receiver];
     }
@@ -1193,11 +1357,28 @@ final class BytecodeGenerator
     private function argumentRegisters(array $arguments): array
     {
         $registers = [];
+        $lastAssignment = self::lastAssignment($arguments);
         foreach ($arguments as $index => $argument) {
-            $registers[] = $this->operand($argument, ...array_slice($arguments, $index + 1));
+            $register = $this->expression($argument);
+            if ($index < $lastAssignment && $argument['type'] === 'Identifier') {
+                $copy = $this->newRegister();
+                $this->move($copy, $register);
+                $register = $copy;
+            }
+            $registers[] = $register;
         }
 
         return $registers;
+    }
+
+    private static function lastAssignment(array $arguments): int
+    {
+        if (!in_array('Identifier', array_column($arguments, 'type'), true)) {
+            return -1;
+        }
+        for ($index = count($arguments) - 1; $index >= 0 && !self::containsAssignment($arguments[$index]); $index--);
+
+        return $index;
     }
 
     private function argumentsArray(array $arguments): int
@@ -1242,7 +1423,17 @@ final class BytecodeGenerator
     private function yieldExpression(array $node, int $target): void
     {
         $argument = $node['argument'] === null ? $this->loadConstant(null) : $this->expression($node['argument']);
-        $this->emit($node['delegate'] ? Op::YIELD_DELEGATE : Op::YIELD, $target, $argument);
+        if (!$this->function->isAsync) {
+            $this->emit($node['delegate'] ? Op::YIELD_DELEGATE : Op::YIELD, $target, $argument);
+            return;
+        }
+        if ($node['delegate']) {
+            $this->emit(Op::ASYNC_YIELD_DELEGATE, $target, $argument);
+            return;
+        }
+        $awaited = $this->newRegister();
+        $this->emit(Op::AWAIT, $awaited, $argument);
+        $this->emit(Op::ASYNC_YIELD, $target, $awaited);
     }
 
     private function templateLiteral(array $node, int $target): void
@@ -1264,26 +1455,28 @@ final class BytecodeGenerator
         $template = $node['template'];
         [$callee, $receiver] = $this->loadCallee($node['tag'], $template['expressions']);
         $strings = $this->newRegister();
-        $this->emit(Op::TEMPLATE_OBJECT, $strings, $template['cooked'], $template['raw']);
+        $this->emit(Op::TEMPLATE_OBJECT, $strings, count($this->code->templates));
+        $this->code->templates[] = [$template['cooked'], $template['raw']];
         $pc = $this->emit(Op::CALL, $target, $callee, $receiver, [$strings, ...$this->argumentRegisters($template['expressions'])]);
         $this->code->calleeNames[$pc] = self::describe($node['tag']);
     }
 
     private function arrayExpression(array $elements, int $target): void
     {
-        if (!self::hasSpread($elements)) {
-            $undefined = ['type' => 'UnaryExpression', 'operator' => 'void', 'argument' => ['type' => 'Literal', 'value' => 0]];
-            $this->emit(Op::NEW_ARRAY, $target, $this->argumentRegisters(array_map(static fn(?array $element) => $element ?? $undefined, $elements)));
+        if (!self::hasSpread($elements) && !in_array(null, $elements, true)) {
+            $this->emit(Op::NEW_ARRAY, $target, $this->argumentRegisters($elements));
             return;
         }
         $array = $this->newRegister();
         $this->emit(Op::NEW_ARRAY, $array, []);
         foreach ($elements as $element) {
             $this->withTemporaries(function () use ($element, $array): void {
-                if (($element['type'] ?? null) === 'SpreadElement') {
+                if ($element === null) {
+                    $this->emit(Op::APPEND_HOLE, $array);
+                } elseif ($element['type'] === 'SpreadElement') {
                     $this->emit(Op::ARRAY_SPREAD, $array, $this->expression($element['argument']));
                 } else {
-                    $this->emit(Op::ARRAY_PUSH, $array, $element === null ? $this->loadConstant(null) : $this->expression($element));
+                    $this->emit(Op::ARRAY_PUSH, $array, $this->expression($element));
                 }
             });
         }
@@ -1293,11 +1486,36 @@ final class BytecodeGenerator
     private function objectExpression(array $node, int $target): void
     {
         $object = $this->newRegister();
-        $this->emit(Op::NEW_OBJECT, $object);
-        foreach ($node['properties'] as $property) {
+        $plain = self::leadingPlainProperties($node['properties']);
+        if ($plain === []) {
+            $this->emit(Op::NEW_OBJECT, $object);
+        } else {
+            $keys = array_map(static fn(array $property) => $property['key']['value'], $plain);
+            $this->withTemporaries(fn() => $this->emit(Op::NEW_LITERAL, $object, $keys, $this->argumentRegisters(array_column($plain, 'value'))));
+        }
+        foreach (array_slice($node['properties'], count($plain)) as $property) {
             $this->withTemporaries(fn() => $this->objectProperty($object, $property));
         }
         $this->move($target, $object);
+    }
+
+    /**
+     * @param list<array> $properties
+     * @return list<array>
+     */
+    private static function leadingPlainProperties(array $properties): array
+    {
+        $plain = [];
+        foreach ($properties as $property) {
+            $key = $property['key'] ?? null;
+            $isPlain = $property['kind'] === 'init' && $key['type'] === 'Literal' && $key['value'] !== '__proto__' && !is_float($key['value']);
+            if (!$isPlain || count($plain) === self::MAX_LITERAL_REGISTERS) {
+                break;
+            }
+            $plain[] = $property;
+        }
+
+        return $plain;
     }
 
     private function objectProperty(int $object, array $property): void
