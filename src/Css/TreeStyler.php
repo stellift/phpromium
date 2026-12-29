@@ -151,6 +151,11 @@ final class TreeStyler
             $selection = $path->select($host, $node, $pseudoElement)->match($node)->append($selection);
         }
 
+        $partRules = isset($node->attributes['part']) ? $this->rulesOfHosts[spl_object_id($node->root()->host ?? $node)] ?? null : null;
+        if ($partRules !== null) {
+            $selection = $selection->append($path->select($partRules->shadowCandidates($node, SelectorKeys::PART), $node, $pseudoElement)->match($node));
+        }
+
         return $selection->matchContainers($this->containers, $pseudoElement === '' ? $node->renderedParent() : $node);
     }
 
@@ -158,7 +163,7 @@ final class TreeStyler
     private function resolvePseudoElements(Node $node, StyleRecord $record, AncestorPath $path, RuleCandidates $defaults, RuleCandidates $candidates): array
     {
         $records = [];
-        $isShadowRelated = $node->shadowRoot !== null || $node->parent?->shadowRoot !== null;
+        $isShadowRelated = isset($node->attributes['part']) || $node->shadowRoot !== null || $node->parent?->shadowRoot !== null;
         foreach (self::PSEUDO_ELEMENTS as $pseudoElement) {
             if (!$isShadowRelated && $candidates->rulesFor($pseudoElement) === [] && $defaults->rulesFor($pseudoElement) === []) {
                 $records[] = null;

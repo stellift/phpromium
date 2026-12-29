@@ -8,6 +8,7 @@ final class SelectorKeys
 {
     public const HOST = ':host';
     public const SLOTTED = ':slotted';
+    public const PART = ':part';
     public const UNIVERSAL = '*';
 
     private const ATTRIBUTE = '/\[\s*(?:[\w*-]*\|)?([\w-]+)[^\]"\']*(?:"[^"]*"[^\]]*|\'[^\']*\'[^\]]*)?\]/';
@@ -60,6 +61,8 @@ final class SelectorKeys
                 $fallback = '[' . strtolower($name);
             } elseif ($marker === '::' && $name === 'slotted') {
                 return [self::SLOTTED];
+            } elseif ($marker === '::' && $name === 'part') {
+                return [self::PART];
             } elseif ($name === 'host' || $name === 'host-context') {
                 return [self::HOST];
             } elseif ($name === 'root' && $fallback === self::UNIVERSAL) {

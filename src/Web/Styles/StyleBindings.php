@@ -112,11 +112,11 @@ final class StyleBindings extends Bindings
             $this->getter($this->prototype($interface), 'sheet', fn(JsNode $self) => $this->host->isConnected($self->node) ? $this->sheetOf($self) : JsNull::Null);
         }
         $document = $this->prototype('Document');
-        $this->getter($document, 'styleSheets', fn(JsNode $self) => $this->engine->newArray(array_map(
-            fn(Node $node) => $this->sheetOf($this->wrap($node)),
-            self::search($self->node, static fn(Node $node) => $node->tag === 'style' || ($node->tag === 'link' && strtolower($node->attribute('rel') ?? '') === 'stylesheet')),
-        )));
         foreach ([$document, $this->prototype('ShadowRoot')] as $prototype) {
+            $this->getter($prototype, 'styleSheets', fn(JsNode $self) => $this->engine->newArray(array_map(
+                fn(Node $node) => $this->sheetOf($this->wrap($node)),
+                self::search($self->node, static fn(Node $node) => $node->tag === 'style' || ($node->tag === 'link' && strtolower($node->attribute('rel') ?? '') === 'stylesheet')),
+            )));
             $this->getter($prototype, 'adoptedStyleSheets', fn(JsNode $self) => $self->facet('adoptedStyleSheets', fn() => $this->engine->newArray()), $this->adopt(...));
         }
     }

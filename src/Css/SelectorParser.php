@@ -18,7 +18,7 @@ final class SelectorParser
     private const LEGACY_PSEUDO_ELEMENTS = ['before', 'after', 'first-letter', 'first-line'];
     private const PSEUDO_ELEMENTS = [
         'before', 'after', 'first-letter', 'first-line', 'placeholder', 'selection', 'marker', 'backdrop', 'file-selector-button',
-        'part', 'cue', 'view-transition', 'view-transition-group', 'view-transition-image-pair', 'view-transition-new',
+        'cue', 'view-transition', 'view-transition-group', 'view-transition-image-pair', 'view-transition-new',
         'view-transition-old', 'details-content', 'highlight', 'target-text', 'spelling-error', 'grammar-error',
     ];
     private const LOGICAL = ['not' => 'not', 'is' => 'is', 'where' => 'where', 'matches' => 'is', '-webkit-any' => 'is'];
@@ -130,7 +130,11 @@ final class SelectorParser
         $name = strtolower($match['pseudo']);
         $argument = $match['argument'] === null ? null : trim(substr($match['argument'], 1, -1));
         if ($match['colons'] === '::' || in_array($name, self::LEGACY_PSEUDO_ELEMENTS, true)) {
-            return $name === 'slotted' ? $this->addSlotted($argument) : $this->setPseudoElement($name);
+            return match ($name) {
+                'slotted' => $this->addSlotted($argument),
+                'part' => $this->addPart($argument),
+                default => $this->setPseudoElement($name),
+            };
         }
         if ($this->pseudoElement !== '') {
             $this->pseudoElement .= ":$name";
@@ -171,6 +175,19 @@ final class SelectorParser
         }
         $compound = new CompoundSelector(Selector::SLOT_COMBINATOR);
         $compound->conditions[] = new LogicalPseudoClass('is', $selectors);
+        $this->compounds[] = $compound;
+
+        return true;
+    }
+
+    private function addPart(?string $argument): bool
+    {
+        $names = preg_split('/\s+/', $argument ?? '', -1, PREG_SPLIT_NO_EMPTY);
+        if ($names === [] || $this->pseudoElement !== '') {
+            return false;
+        }
+        $compound = new CompoundSelector(Selector::PART_COMBINATOR);
+        $compound->conditions[] = new PartCondition(array_map(CssString::unescape(...), $names));
         $this->compounds[] = $compound;
 
         return true;

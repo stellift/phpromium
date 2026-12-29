@@ -238,6 +238,12 @@ $check('round()', Length::resolve('round(up, 11px, 5px)', 16, 0), 15.0);
 $declared = $render('', '<p id=d><template shadowrootmode=open><b id=i>in</b><slot></slot></template>out</p><p id=n><template>x</template></p>');
 $check('declarative shadow root', [array_column($byId($declared, 'd')->shadowRoot->children, 'tag'), $byId($declared, 'd')->textContent(), $byId($declared, 'n')->shadowRoot], [['b', 'slot'], 'out', null]);
 
+$marked = $render('', '<p id=q><?lit$1$>a<!b></p>');
+$check('processing instructions become comments', array_column($byId($marked, 'q')->children, 'text'), ['?lit$1$', 'a', 'b']);
+$parted = $render('x-a::part(label){order:1}#k::part(label icon):not(.z){order:2}[part=label]{order:3}x-a::part(label)::after{content:"x"}', '<x-a id=k><template shadowrootmode=open><style>.l{order:9;flex-grow:4}</style><b part="icon label" class=l></b><i part=label></i><u></u></template></x-a><p part=label id=o></p>');
+$parts = array_filter($byId($parted, 'k')->shadowRoot->children, static fn($node) => $node->tag !== 'style');
+$check('::part', [array_map(static fn($node) => $node->style['order'] ?? null, array_values($parts)), array_values($parts)[0]->after !== null, $byId($parted, 'o')->style['order']], [['2', '1', null], true, '3']);
+
 $faces = SheetParser::parse('@font-face{font-family:"My Font";src:local("X"),url(f.woff2) format("woff2"),url("f.ttf");font-weight:100 900;font-style:italic}', 'https://example.com/css/a.css')->fontFaces;
 $check('@font-face', [$faces[0]->family, $faces[0]->weight, $faces[0]->style, $faces[0]->sources], ['My Font', '100 900', 'italic', [
     ['url' => 'https://example.com/css/f.woff2', 'format' => 'woff2'], ['url' => 'https://example.com/css/f.ttf', 'format' => ''],

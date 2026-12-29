@@ -9,6 +9,7 @@ use Phpromium\Dom\Node;
 final readonly class Selector
 {
     public const SLOT_COMBINATOR = '::slotted';
+    public const PART_COMBINATOR = '::part';
 
     public int $specificity;
 
@@ -51,11 +52,13 @@ final readonly class Selector
     public function indexKeys(): array
     {
         $subject = $this->compounds[0];
-        if ($subject->isHost || $subject->leftCombinator === self::SLOT_COMBINATOR) {
-            return [$subject->isHost ? SelectorKeys::HOST : SelectorKeys::SLOTTED];
-        }
 
-        return $subject->names() ?: [SelectorKeys::UNIVERSAL];
+        return match (true) {
+            $subject->isHost => [SelectorKeys::HOST],
+            $subject->leftCombinator === self::SLOT_COMBINATOR => [SelectorKeys::SLOTTED],
+            $subject->leftCombinator === self::PART_COMBINATOR => [SelectorKeys::PART],
+            default => $subject->names() ?: [SelectorKeys::UNIVERSAL],
+        };
     }
 
     /** @return list<string> names every match needs in its ancestors */
@@ -119,6 +122,7 @@ final readonly class Selector
             '+' => $this->matchesPreviousSibling($next, $node),
             '~' => $this->matchesAnyPrecedingSibling($next, $node),
             self::SLOT_COMBINATOR => $this->matchesSlot($next, $node),
+            self::PART_COMBINATOR => $this->matchesPartHost($next, $node),
             default => false,
         };
     }
@@ -161,6 +165,13 @@ final readonly class Selector
         }
 
         return false;
+    }
+
+    private function matchesPartHost(int $index, Node $node): bool
+    {
+        $host = $node->root()->host;
+
+        return $host !== null && $this->matchesFrom($index, $host);
     }
 
     private function matchesSlot(int $index, Node $node): bool
