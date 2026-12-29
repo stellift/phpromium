@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Phpromium\Web\Styles;
 
+use Closure;
 use Phpromium\Css\PropertyNames;
 use Phpromium\Css\Stylesheet;
 use Phpromium\Dom\Node;
@@ -23,7 +24,8 @@ final class JsStyle extends JsObject
     /** @var array<string,array{string,string}> */
     private array $declarations = [];
 
-    public function __construct(?JsObject $prototype, private readonly Node $node, private readonly bool $isComputed, private readonly TreeMutator $tree)
+    /** @param ?Closure():Node $computedNode */
+    public function __construct(?JsObject $prototype, private readonly Node $node, private readonly TreeMutator $tree, private readonly ?Closure $computedNode = null)
     {
         parent::__construct($prototype);
     }
@@ -62,16 +64,21 @@ final class JsStyle extends JsObject
 
     public function read(string $name): string
     {
-        if (!$this->isComputed) {
+        if ($this->computedNode === null) {
             return $this->declarations()[$name][0] ?? '';
         }
+        $node = ($this->computedNode)();
         if (str_starts_with($name, '--')) {
-            return $this->node->customProperties?->get($name) ?? '';
+            return $node->customProperties?->get($name) ?? '';
         }
         if ($name === 'display') {
-            return ResolvedDisplay::of($this->node);
+            return ResolvedDisplay::of($node);
         }
-        $style = $this->node->style;
+        $style = $node->style;
+        $color = ComputedColor::read($style, $name);
+        if ($color !== null) {
+            return $color;
+        }
         $value = $style[$name] ?? $style[PropertyNames::normalize($name) ?? ''] ?? '';
 
         return match (true) {
@@ -84,14 +91,14 @@ final class JsStyle extends JsObject
 
     public function priority(string $name): string
     {
-        return $this->isComputed ? '' : $this->declarations()[$name][1] ?? '';
+        return $this->computedNode !== null ? '' : $this->declarations()[$name][1] ?? '';
     }
 
     public function write(string $name, string $value, string $priority = ''): void
     {
         $declarations = $this->declarations();
         $value = trim($value);
-        if ($this->isComputed || ($declarations[$name] ?? ['', '']) === [$value, $value === '' ? '' : $priority]) {
+        if ($this->computedNode !== null || ($declarations[$name] ?? ['', '']) === [$value, $value === '' ? '' : $priority]) {
             return;
         }
         if ($value === '') {
@@ -109,12 +116,12 @@ final class JsStyle extends JsObject
     /** @return list<string> */
     public function names(): array
     {
-        return array_map(strval(...), array_keys($this->isComputed ? $this->node->style : $this->declarations()));
+        return array_map(strval(...), array_keys($this->computedNode === null ? $this->declarations() : ($this->computedNode)()->style));
     }
 
     public function text(): string
     {
-        return $this->isComputed ? '' : $this->node->attribute('style') ?? '';
+        return $this->computedNode !== null ? '' : $this->node->attribute('style') ?? '';
     }
 
     public function get(string|int $key, mixed $receiver = null): mixed
@@ -133,7 +140,7 @@ final class JsStyle extends JsObject
     {
         $text = $this->tree->toText($value, true);
         if ($key === 'cssText') {
-            $this->isComputed || $this->tree->setAttribute($this->node, 'style', $text);
+            $this->computedNode !== null || $this->tree->setAttribute($this->node, 'style', $text);
         } elseif (is_string($key) && $key !== '' && $key[0] !== "\0") {
             $this->write(self::propertyName($key), $text);
         }

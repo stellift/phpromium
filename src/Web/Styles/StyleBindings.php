@@ -20,18 +20,22 @@ final class StyleBindings extends Bindings
         $this->installDeclaration($this->interface('CSSStyleDeclaration'));
         $style = $this->prototype('CSSStyleDeclaration');
         foreach (['HTMLElement', 'SVGElement'] as $interface) {
-            $create = fn(JsNode $self) => $self->facet('style', fn() => new JsStyle($style, $self->node, false, $this->host->tree));
+            $create = fn(JsNode $self) => $self->facet('style', fn() => new JsStyle($style, $self->node, $this->host->tree));
             $this->getter($this->prototype($interface), 'style', $create, static fn(JsNode $self, mixed $value) => $create($self)->set('cssText', $value));
         }
         $this->method($global, 'getComputedStyle', 1, function (mixed $self, array $arguments) use ($style): JsStyle {
             $node = $this->requireNode($arguments[0] ?? null);
-            $this->host->refreshLayout();
             $pseudo = is_string($arguments[1] ?? null) ? ltrim($arguments[1], ':') : '';
-            return new JsStyle($style, match ($pseudo) {
-                'before' => $node->before,
-                'after' => $node->after,
-                default => $node,
-            } ?? new Node('span'), true, $this->host->tree);
+
+            return new JsStyle($style, $node, $this->host->tree, function () use ($node, $pseudo): Node {
+                $this->host->refreshLayout();
+
+                return match ($pseudo) {
+                    'before' => $node->before,
+                    'after' => $node->after,
+                    default => $node,
+                } ?? new Node('span');
+            });
         });
         $this->installSheets();
         $this->installSupport($global);
