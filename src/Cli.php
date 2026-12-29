@@ -14,6 +14,7 @@ use Phpromium\Shell\Icons\IconStore;
 use Phpromium\Shell\Icons\Mark;
 use Phpromium\Shell\Motion\Motion;
 use Phpromium\Shell\Session\CrashRecovery;
+use Phpromium\Shell\Session\DesktopButtons;
 use Phpromium\Shell\Session\DesktopTheme;
 use Phpromium\Shell\Session\Preferences;
 use Phpromium\Shell\Session\SessionStore;
@@ -26,7 +27,7 @@ use RuntimeException;
 final class Cli
 {
     private const USAGE = <<<'TEXT'
-        usage: phpromium [--size WxH] [--no-js] [--no-animations] [--theme light|dark|auto] [url|file]
+        usage: phpromium [--size WxH] [--no-js] [--no-animations] [--system-frame] [--theme light|dark|auto] [url|file]
                phpromium [--size WxH] [--no-js] [--screenshot output.png | --window-screenshot output.png | --timing] [url|file]
                phpromium --js file.js [--no-opt] [--no-native] [--trace-opt] [--trace-deopt] [--print-bytecode]
 
@@ -44,6 +45,7 @@ final class Cli
     private bool $isTiming = false;
     private bool $isWholeWindow = false;
     private bool $isAnimated = true;
+    private bool $hasSystemFrame = false;
     private ?string $theme = null;
     /** @var list<string> */
     private array $engineOptions = [];
@@ -83,6 +85,7 @@ final class Cli
                 '--screenshot' => $this->screenshot = array_shift($arguments),
                 '--window-screenshot' => [$this->screenshot, $this->isWholeWindow] = [array_shift($arguments), true],
                 '--theme' => $this->theme = array_shift($arguments),
+                '--system-frame' => $this->hasSystemFrame = true,
                 '--no-animations' => $this->isAnimated = false,
                 '--size' => sscanf((string) array_shift($arguments), '%dx%d', $this->width, $this->height),
                 '--timing' => $this->isTiming = true,
@@ -104,7 +107,7 @@ final class Cli
         $width = max(self::MIN_WIDTH, (int) $this->width);
         $height = max(self::MIN_HEIGHT, (int) $this->height);
         if ($this->screenshot !== null) {
-            $shell = $this->isWholeWindow ? new Shell($width, $height, false, new Motion(false), $this->preferences(null)) : null;
+            $shell = $this->isWholeWindow ? new Shell($width, $height, false, new Motion(false), $this->preferences(null), buttons: $this->hasSystemFrame ? null : DesktopButtons::locate()) : null;
             (new Browser($width, $height, $this->isScripting, $shell))->screenshot($this->url(), $this->screenshot);
         } elseif ($this->isTiming) {
             (new Browser($width, $height, $this->isScripting))->run($this->url(), new TimingDisplay($width, $height));
@@ -125,11 +128,11 @@ final class Cli
 
     private function openWindow(int $width, int $height): void
     {
+        $window = new X11Window($width, $height, !$this->hasSystemFrame);
         $directory = StateDirectory::locate();
         $session = $directory === null ? null : new SessionStore($directory);
         $icons = $directory === null ? null : new IconStore($directory, StartSites::hosts());
-        $shell = new Shell($width, $height, false, new Motion($this->isAnimated), $this->preferences($directory), $session, $icons);
-        $window = new X11Window($width, $height);
+        $shell = new Shell($width, $height, false, new Motion($this->isAnimated), $this->preferences($directory), $session, $icons, $window->hasOwnFrame ? DesktopButtons::locate() : null);
         $window->setIcon(static fn() => Mark::tile(self::ICON_SIZE));
         CrashRecovery::install($window->close(...));
         $isRestored = $shell->restoreSession();
