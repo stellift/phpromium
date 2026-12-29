@@ -13,8 +13,6 @@ final class PageStage
 {
     public const DISSOLVE = 'dissolve';
     public const VEIL = 'veil';
-    private const EDGE_DENSITY = 0.3;
-    private const EDGE_REACH = 0.14;
     private const NIGHT_TINT = [0, 4, 16, 1.0];
     private const VEIL_DARKNESS = 0.45;
     private const DARKNESS_STEPS = 32;
@@ -81,7 +79,7 @@ final class PageStage
         }
         $this->coveredKey = $isDissolving ? '' : $key;
 
-        return $this->covered = self::cover($rows, Theme::pixels($theme->veil, $width), $veil);
+        return $this->covered = self::cover($rows, $veil);
     }
 
     /**
@@ -134,17 +132,12 @@ final class PageStage
      * @param list<string> $rows
      * @return list<string>
      */
-    private static function cover(array $rows, string $color, float $share): array
+    private static function cover(array $rows, float $share): array
     {
-        $width = intdiv(strlen($color), 4);
         [$bytes, $darkened] = self::darkening((int) round($share * self::DARKNESS_STEPS));
-        $height = count($rows);
-        $tint = Theme::pixels(self::NIGHT_TINT, $width);
+        $tint = Theme::pixels(self::NIGHT_TINT, intdiv(strlen($rows[0]), 4));
         foreach ($rows as $y => $row) {
-            $row = strtr($row, $bytes, $darkened) | $tint;
-            $nearness = max(0.0, 1 - min($y, $height - 1 - $y) / ($height * self::EDGE_REACH));
-            $level = Bayer::level($share * self::EDGE_DENSITY * $nearness * $nearness);
-            $rows[$y] = $level === 0 ? $row : Bayer::mix($row, $color, Bayer::mask($level, $y, $width, self::CELL));
+            $rows[$y] = strtr($row, $bytes, $darkened) | $tint;
         }
 
         return $rows;

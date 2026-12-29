@@ -18,7 +18,6 @@ final class Theme
      * @param array{int,int,int,float} $accent
      * @param array{int,int,int,float} $hover
      * @param array{int,int,int,float} $shadow
-     * @param array{int,int,int,float} $veil
      */
     private function __construct(
         public readonly string $name,
@@ -33,7 +32,6 @@ final class Theme
         public readonly array $accent,
         public readonly array $hover,
         public readonly array $shadow,
-        public readonly array $veil,
         public readonly int $irisDensity,
     ) {}
 
@@ -66,7 +64,6 @@ final class Theme
             accent: [8, 86, 160, 1.0],
             hover: [16, 84, 170, 0.1],
             shadow: [146, 170, 198, 1.0],
-            veil: [13, 21, 38, 1.0],
             irisDensity: 24,
         );
     }
@@ -86,7 +83,6 @@ final class Theme
             accent: [116, 212, 255, 1.0],
             hover: [150, 200, 255, 0.1],
             shadow: [2, 4, 10, 1.0],
-            veil: [5, 8, 17, 1.0],
             irisDensity: 22,
         );
     }
