@@ -6,7 +6,7 @@ namespace Phpromium\Js\Syntax;
 
 final class ScriptSource
 {
-    public const LAZY_LENGTH = 20_000;
+    public const LAZY_LENGTH = 4_000;
 
     /** @var ?array<int,PreparsedFunction> */
     private ?array $functions;
