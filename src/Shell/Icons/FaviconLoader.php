@@ -8,6 +8,7 @@ use Phpromium\Browser\Page;
 use Phpromium\Dom\Node;
 use Phpromium\Net\Transfer;
 use Phpromium\Net\Url;
+use Phpromium\Shell\Tabs\Address;
 use Phpromium\Shell\Tabs\Tab;
 use RuntimeException;
 
@@ -19,6 +20,8 @@ final class FaviconLoader
 
     /** @var array<string,array{w:int,h:int,rows:list<string>,alpha:bool,key:string}|false> */
     private array $cache = [];
+    /** @var array<string,string> icon addresses by host */
+    private array $addresses = [];
     private ?Transfer $transfer = null;
     private ?Tab $tab = null;
     private ?Page $page = null;
@@ -32,6 +35,7 @@ final class FaviconLoader
             return;
         }
         $this->address = Url::resolve($page->baseUrl, $reference);
+        $this->addresses[Address::host($page->url)] = $this->address;
         if (isset($this->cache[$this->address])) {
             $tab->favicon = $this->cache[$this->address] ?: null;
             return;
@@ -39,6 +43,12 @@ final class FaviconLoader
         $this->tab = $tab;
         $this->page = $page;
         $this->transfer = $page->resources->start($page->baseUrl, $reference, self::TIMEOUT);
+    }
+
+    /** @return ?array{w:int,h:int,rows:list<string>,alpha:bool,key:string} */
+    public function of(string $host): ?array
+    {
+        return ($this->cache[$this->addresses[$host] ?? ''] ?? false) ?: null;
     }
 
     public function cancel(): void
@@ -73,7 +83,7 @@ final class FaviconLoader
         }
         $icon = self::decode($this->transfer);
         if (count($this->cache) >= self::MAX_CACHED) {
-            $this->cache = [];
+            $this->cache = $this->addresses = [];
         }
         $this->cache[$this->address] = $icon ?? false;
         $this->tab->favicon = $icon;

@@ -76,13 +76,13 @@ final class Shell
     ) {
         $this->preferences = $preferences ?? Preferences::load(null);
         $this->tabs = new TabList(new Tab(PageLoader::HOME_URL));
-        $this->internalPages = new InternalPages();
-        $this->internalPages->theme = $this->preferences->theme;
         $this->visits = new Visits();
+        $this->favicons = new FaviconLoader();
+        $this->internalPages = new InternalPages(new StartSites($this->visits, $this->favicons));
+        $this->internalPages->theme = $this->preferences->theme;
         $palette = new Palette($this->tabs, $this->visits);
         $this->loading = new Loading($motion);
         $this->stage = new PageStage($motion);
-        $this->favicons = new FaviconLoader();
         $this->sidebar = new Sidebar($this->tabs, $motion);
         $motion->place(self::SIDEBAR, $this->wantedSidebarWidth($width));
         $layout = $this->layoutFor($width, $height);
