@@ -21,6 +21,10 @@ final class Font
     public readonly int $id;
     public readonly float $ascent;
     public readonly float $descent;
+    public readonly float $lineGap;
+    public readonly float $xHeight;
+    public readonly float $averageWidth;
+    public readonly float $maximumWidth;
     /** @var array<string,array{int,int,array<int,array<int,int>>}> */
     private array $glyphs = [];
     /** @var array<string,float> */
@@ -34,6 +38,10 @@ final class Font
         $this->id = ++self::$count;
         $this->ascent = $sources[0]->ascent;
         $this->descent = $sources[0]->descent;
+        $this->lineGap = $sources[0]->lineGap;
+        $this->xHeight = $sources[0]->xHeight;
+        $this->averageWidth = $sources[0]->averageWidth;
+        $this->maximumWidth = $sources[0]->maximumWidth;
     }
 
     /** @param array<string,mixed> $style */

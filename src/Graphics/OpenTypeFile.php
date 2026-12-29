@@ -11,11 +11,17 @@ use RuntimeException;
 
 final class OpenTypeFile
 {
+    private const USES_TYPOGRAPHIC_METRICS = 0x80;
+    private const DEFAULT_X_HEIGHT = 0.52;
     private const REQUIRED_TABLES = ['head', 'hhea', 'hmtx', 'cmap', 'maxp'];
 
     public readonly int $unitsPerEm;
     public readonly float $ascent;
     public readonly float $descent;
+    public readonly float $lineGap;
+    public readonly float $xHeight;
+    public readonly float $averageWidth;
+    public readonly float $maximumWidth;
     /** @var array<int,int> */
     private readonly array $glyphsByCodepoint;
     private readonly BinaryReader $horizontalMetrics;
@@ -33,8 +39,14 @@ final class OpenTypeFile
         $head = new BinaryReader($tables['head']);
         $horizontalHeader = new BinaryReader($tables['hhea']);
         $this->unitsPerEm = max(1, $head->uint16At(18));
-        $this->ascent = $horizontalHeader->int16At(4) / $this->unitsPerEm;
-        $this->descent = -$horizontalHeader->int16At(6) / $this->unitsPerEm;
+        $windowsMetrics = new BinaryReader($tables['OS/2'] ?? '');
+        [$vertical, $offset] = $windowsMetrics->uint16At(62) & self::USES_TYPOGRAPHIC_METRICS ? [$windowsMetrics, 68] : [$horizontalHeader, 4];
+        $this->ascent = $vertical->int16At($offset) / $this->unitsPerEm;
+        $this->descent = -$vertical->int16At($offset + 2) / $this->unitsPerEm;
+        $this->lineGap = max(0, $vertical->int16At($offset + 4)) / $this->unitsPerEm;
+        $this->xHeight = $windowsMetrics->uint16At(0) >= 2 && $windowsMetrics->int16At(86) > 0 ? $windowsMetrics->int16At(86) / $this->unitsPerEm : self::DEFAULT_X_HEIGHT;
+        $this->averageWidth = $windowsMetrics->int16At(2) / $this->unitsPerEm;
+        $this->maximumWidth = ($head->int16At(40) - $head->int16At(36)) / $this->unitsPerEm;
         $this->horizontalMetricCount = max(1, $horizontalHeader->uint16At(34));
         $this->horizontalMetrics = new BinaryReader($tables['hmtx']);
         $this->glyphsByCodepoint = CharacterMap::parse($tables['cmap']);
