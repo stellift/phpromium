@@ -216,6 +216,7 @@ $settle = static function () use ($shell, &$time, $display): int {
 $canvas = new Canvas($shell->viewportWidth, $shell->viewportHeight);
 $shell->presentPage($canvas);
 $shell->attach($display);
+$shell->tick();
 $settle();
 $display->take();
 $shell->tick();
@@ -251,6 +252,7 @@ $isDelayed = $shell->viewportWidth === $width;
 $settle();
 $check('the page is laid out once, after the sidebar stops', $isDelayed && $shell->viewportWidth === 1000 - ShellLayout::RAIL_WIDTH - 8);
 $shell->startLoading($shell->tabs->active, 'https://slow.example/');
+$shell->tick();
 $time += 1;
 $display->take();
 $shell->tick();
