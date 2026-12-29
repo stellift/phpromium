@@ -31,6 +31,21 @@ final class ImageSource
             : self::choose(self::parseCandidates($candidates, $descriptor->attribute('sizes') ?? ''), $picture === null ? $source : '') ?? new self($source, 1.0);
     }
 
+    /** @return list<string> other references for the same picture, for when the chosen one cannot be decoded */
+    public static function alternatives(Node $image): array
+    {
+        $chosen = self::of($image)->reference;
+        $references = [trim($image->attribute('src') ?? '')];
+        $sources = $image->parent?->tag === 'picture' ? array_filter($image->parent->children, static fn(Node $child) => $child->tag === 'source') : [];
+        foreach ([$image, ...$sources] as $descriptor) {
+            foreach (self::parseCandidates($descriptor->attribute('srcset') ?? '', $descriptor->attribute('sizes') ?? '') as [$reference]) {
+                $references[] = $reference;
+            }
+        }
+
+        return array_values(array_diff(array_unique($references), [$chosen, '']));
+    }
+
     private static function pictureSource(Node $picture, Node $image): ?Node
     {
         foreach ($picture->children as $child) {

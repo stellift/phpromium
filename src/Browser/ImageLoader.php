@@ -20,6 +20,7 @@ final class ImageLoader
 {
     private const TIMEOUT = 10;
     private const MAX_PARALLEL = 8;
+    private const MAX_ALTERNATIVES = 3;
 
     /** @var array<string,array> */
     public array $images = [];
@@ -37,6 +38,10 @@ final class ImageLoader
     private array $queue = [];
     /** @var array<string,true> */
     private array $undecoded = [];
+    /** @var array<string,list<string>> */
+    private array $alternatives = [];
+    /** @var array<string,array{int,int}> */
+    private array $declaredSizes = [];
     /** @var WeakMap<Node,string> */
     private WeakMap $watched;
     /** @var WeakMap<Node,string> */
@@ -65,7 +70,7 @@ final class ImageLoader
             $this->resources->poll($this->undecoded === [] ? $wait : 0);
         }
         $this->collectFinished();
-        $this->decodeNext();
+        $this->decodeNext($baseUrl);
         $this->notify();
 
         return $this->queue !== [] || $this->undecoded !== [] || $this->active !== [];
@@ -117,7 +122,7 @@ final class ImageLoader
     {
         $response = ($this->transfers[$reference] ?? null)?->response;
 
-        return $response === null ? null : ImageDecoder::decode($response->body, $width, $height);
+        return $response === null ? null : $this->declareSize($reference, ImageDecoder::decode($response->body, $width, $height));
     }
 
     private function scan(Node $document, LayoutEngine $layout, float $scroll): void
@@ -188,7 +193,7 @@ final class ImageLoader
         }
     }
 
-    private function decodeNext(): void
+    private function decodeNext(string $baseUrl): void
     {
         $reference = array_key_first($this->undecoded);
         if ($reference === null) {
@@ -196,12 +201,51 @@ final class ImageLoader
         }
         unset($this->undecoded[$reference]);
         try {
-            $this->images[$reference] = $this->decode((string) $reference, $this->transfers[$reference]->result()->body);
+            $this->images[$reference] = $this->declareSize((string) $reference, $this->decode((string) $reference, $this->transfers[$reference]->result()->body));
             $this->requests[$reference] = ImageRequest::Loaded;
             $this->hasNewImages = true;
         } catch (RuntimeException) {
-            $this->requests[$reference] = ImageRequest::Failed;
+            $this->startAlternative($baseUrl, (string) $reference);
         }
+    }
+
+    private function startAlternative(string $baseUrl, string $reference): void
+    {
+        $this->alternatives[$reference] ??= array_slice($this->alternativesTo($reference), 0, self::MAX_ALTERNATIVES);
+        $alternative = array_shift($this->alternatives[$reference]);
+        if ($alternative === null) {
+            $this->requests[$reference] = ImageRequest::Failed;
+            return;
+        }
+        $size = UndecodableImage::size($this->transfers[$reference]->result()->body);
+        if ($size !== null) {
+            $this->declaredSizes[$reference] ??= $size;
+        }
+        $this->active[$reference] = true;
+        $this->transfers[$reference] = $this->resources->start($baseUrl, $alternative, self::TIMEOUT);
+    }
+
+    /** @return list<string> */
+    private function alternativesTo(string $reference): array
+    {
+        foreach ($this->watched as $image => $watched) {
+            if ($watched === $reference) {
+                return ImageSource::alternatives($image);
+            }
+        }
+
+        return [];
+    }
+
+    /**
+     * @param array{w:int,h:int,rows:list<string>,alpha:bool,naturalWidth?:int,naturalHeight?:int,svg?:Node} $image
+     * @return array{w:int,h:int,rows:list<string>,alpha:bool,naturalWidth?:int,naturalHeight?:int,svg?:Node}
+     */
+    private function declareSize(string $reference, array $image): array
+    {
+        [$width, $height] = $this->declaredSizes[$reference] ?? [null, null];
+
+        return $width === null ? $image : ['naturalWidth' => $width, 'naturalHeight' => $height] + $image;
     }
 
     /** @return array{w:int,h:int,rows:list<string>,alpha:bool,naturalWidth?:int,naturalHeight?:int,svg?:Node} */
