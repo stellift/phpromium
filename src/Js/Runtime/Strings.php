@@ -9,6 +9,7 @@ final class Strings
     private static string $lastText = '';
     private static bool $lastIsAscii = true;
     private static ?string $lastUtf16 = null;
+    private static ?UnitOffsets $lastOffsets = null;
 
     public static function fromCodePoint(int $code): string
     {
@@ -25,7 +26,7 @@ final class Strings
         if ($text !== self::$lastText) {
             self::$lastText = $text;
             self::$lastIsAscii = !preg_match('/[\x80-\xff]/', $text);
-            self::$lastUtf16 = null;
+            self::$lastUtf16 = self::$lastOffsets = null;
         }
 
         return self::$lastIsAscii;
@@ -61,7 +62,7 @@ final class Strings
 
     public static function length(string $text): int
     {
-        return self::isAscii($text) ? strlen($text) : strlen(self::utf16($text)) >> 1;
+        return self::isAscii($text) ? strlen($text) : self::offsets($text)->length();
     }
 
     public static function at(string $text, int $index): ?string
@@ -119,12 +120,12 @@ final class Strings
 
     public static function toByteOffset(string $text, int $units): int
     {
-        return self::isAscii($text) ? $units : strlen(self::slice($text, 0, $units));
+        return self::isAscii($text) ? $units : self::offsets($text)->toBytes($units);
     }
 
     public static function toUnitOffset(string $text, int $bytes): int
     {
-        return self::isAscii($text) ? $bytes : self::length(substr($text, 0, $bytes));
+        return self::isAscii($text) ? $bytes : self::offsets($text)->toUnits($bytes);
     }
 
     /** @return list<string> */
@@ -153,6 +154,11 @@ final class Strings
         }
 
         return $code;
+    }
+
+    private static function offsets(string $text): UnitOffsets
+    {
+        return self::$lastOffsets ??= new UnitOffsets($text);
     }
 
     private static function utf16(string $text): string

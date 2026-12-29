@@ -10,6 +10,11 @@ async function transcript(name, body, expected) {
   expected.forEach((line, index) => check(`${name} ${index + 1}`, lines[index], line));
   check(`${name} length`, lines.length, expected.length);
 }
+{
+  const text = 'é😀a€'.repeat(40), sticky = /😀a/y, found = [];
+  for (let at = 0; at < text.length; at++) { sticky.lastIndex = at; if (sticky.test(text)) found.push(at, sticky.lastIndex); }
+  check('offsets in text with wide characters', [text.length, found.length, found.slice(0, 4), found.slice(-2), text.search(/€$/), text.lastIndexOf('é'), text.indexOf('a', 150)], [200, 80, [1, 4, 6, 9], [196, 199], 199, 195, 153]);
+}
 check('proxy as a prototype', (() => {
   const target = {}, kept = [];
   function Wrapper() {}
