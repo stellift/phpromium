@@ -4,110 +4,123 @@ declare(strict_types=1);
 
 namespace Phpromium\Layout;
 
-use Phpromium\Dom\Node;
-use Phpromium\Layout\Inline\InlineFormatter;
+use Phpromium\Layout\Fragment\BoxFragment;
 
 final class BlockFormatter extends Formatter
 {
-    /** @var list<Node> */
-    private array $inlineRun = [];
-    private float $pendingMargin = 0.0;
+    private float $y = 0.0;
+    private CollapsedMargin $margin;
+    private bool $isAtTop;
 
     public function format(): float
     {
-        $style = $this->container->style;
-        if ($style['display'] === 'list-item' && $style['list-style-type'] !== 'none') {
-            $this->context->display->add(ListMarker::create($this->container, $this->x, $this->y));
-        }
-        if (!BoxType::hasBlock($this->container)) {
-            return $this->formatInline($this->container->children, $this->y);
-        }
-        $top = $this->y;
-        $this->placeChildren($this->container->children);
-        $this->flushInlineRun();
-
-        return $this->y + $this->pendingMargin - $top;
-    }
-
-    /** @param list<Node> $nodes */
-    private function formatInline(array $nodes, float $y): float
-    {
-        return (new InlineFormatter($this->context, $this->boxes, $this->container, $this->x, $y, $this->width))->format($nodes);
-    }
-
-    /** @param list<Node> $children */
-    private function placeChildren(array $children): void
-    {
-        foreach ($children as $child) {
-            if (BoxType::isHidden($child)) {
-                continue;
+        $this->margin = new CollapsedMargin();
+        $this->isAtTop = MarginCollapser::escapesTop($this->box, $this->context->tree, $this->space->width);
+        foreach ($this->context->tree->children($this->box) as $child) {
+            if ($this->context->lineClamp?->isExhausted()) {
+                break;
             }
-            if (BoxType::isOutOfFlow($child)) {
-                $this->inlineRun[] = $child;
-            } elseif (!BoxType::isInlineLevel($child)) {
-                $this->flushInlineRun();
-                $this->placeBlock($child);
-            } elseif (BoxType::isTransparent($child) && BoxType::hasBlock($child)) {
-                $this->flushInlineRun();
-                $this->placeChildren($child->children);
-                $this->flushInlineRun();
-            } else {
-                $this->inlineRun[] = $child;
-            }
+            match (true) {
+                $child->isAbsolute => $this->addOutOfFlow($child, $this->x, $this->top + $this->y + $this->pendingMargin()),
+                $child->isFloating => $this->placeFloating($child, $this->top + $this->y + $this->pendingMargin()),
+                default => $this->placeBlock($child),
+            };
         }
+        if (MarginCollapser::escapesBottom($this->box, $this->space, $this->fragment->edges)) {
+            $this->isAtTop || $this->fragment->marginAfter->merge($this->margin);
+
+            return $this->y;
+        }
+
+        return max(0.0, $this->y + $this->pendingMargin());
     }
 
-    private function flushInlineRun(): void
+    private function pendingMargin(): float
     {
-        $run = $this->inlineRun;
-        $this->inlineRun = [];
-        if (!array_any($run, self::isMeaningful(...))) {
+        return $this->isAtTop ? 0.0 : $this->margin->value();
+    }
+
+    private function placeBlock(Box $child): void
+    {
+        $this->margin->merge(MarginCollapser::before($child, $this->context->tree, $this->space->width));
+        $y = $this->y + $this->pendingMargin();
+        $originY = $this->context->originY + $this->top;
+        $cleared = $this->context->floats->clear($child, $y + $originY) - $originY;
+        if ($cleared > $y) {
+            $y = $cleared;
+            $this->isAtTop = false;
+        }
+        [$x, $available] = [$this->x, $this->space->width];
+        if ($child->isIsolated && !$this->context->floats->isEmpty()) {
+            [$y, $x, $available] = $this->findRoomBesideFloats($child, $y);
+        }
+        $fragment = $this->layoutChild($child, $x, $y, $available);
+        $fragment = $fragment->moveTo($x + $this->horizontalOffset($child, $fragment, $available), $this->top + $y);
+        $this->fragment->add($fragment);
+        if ($this->isCollapsedThrough($fragment)) {
+            $this->margin->merge($fragment->marginAfter);
             return;
         }
-        $height = $this->formatInline($run, $this->y + $this->pendingMargin);
-        if ($height > 0) {
-            $this->y += $this->pendingMargin + $height;
-            $this->pendingMargin = 0.0;
+        $this->fragment->noteBaselines(
+            $fragment->firstBaseline === null ? null : $fragment->y + $fragment->firstBaseline,
+            $fragment->lastBaseline === null ? null : $fragment->y + $fragment->lastBaseline,
+        );
+        $this->y = $y + $fragment->height;
+        $this->margin = $fragment->marginAfter;
+        $this->isAtTop = false;
+    }
+
+    private function isCollapsedThrough(BoxFragment $fragment): bool
+    {
+        return $fragment->height <= 0.0 && !$fragment->box->isIsolated && $fragment->edges->vertical <= 0.0;
+    }
+
+    private function layoutChild(Box $child, float $x, float $y, float $available): BoxFragment
+    {
+        $context = $this->context;
+        [$originX, $originY] = [$context->originX, $context->originY];
+        $context->originX += $x + $child->margin('left', $this->space->width);
+        $context->originY += $this->top + $y;
+        $forced = $available < $this->space->width && !$child->isReplaced && !isset($child->style['width']) && $child->display !== 'table'
+            ? $available - $child->margin('left', $this->space->width) - $child->margin('right', $this->space->width)
+            : null;
+        $fragment = $this->boxes->layout($child, new Constraints($this->space->width, $this->space->percentageHeight, $forced));
+        [$context->originX, $context->originY] = [$originX, $originY];
+        $fragment->marginAfter = clone $fragment->marginAfter;
+
+        return $fragment;
+    }
+
+    private function horizontalOffset(Box $child, BoxFragment $fragment, float $available): float
+    {
+        $left = $child->margin('left', $this->space->width);
+        $free = max(0.0, $available - $fragment->width - $left - $child->margin('right', $this->space->width));
+        $isRightAuto = $child->hasAutoMargin('right');
+        if ($child->hasAutoMargin('left')) {
+            return $isRightAuto ? $free / 2 : $free;
         }
+
+        return $left + match ($this->box->style['text-align'] ?? 'left') {
+            '-webkit-center' => $isRightAuto ? 0.0 : $free / 2,
+            '-webkit-right' => $isRightAuto ? 0.0 : $free,
+            default => 0.0,
+        };
     }
 
-    private static function isMeaningful(Node $node): bool
-    {
-        return $node->tag !== Node::TEXT || trim($node->text, " \t\r\n\f") !== '';
-    }
-
-    private function placeBlock(Node $node): void
-    {
-        $marginTop = BoxMetrics::lengthOrZero($node, 'margin-top', $this->width);
-        $this->y += $marginTop < 0 ? $this->pendingMargin + $marginTop : max($this->pendingMargin, $marginTop);
-        $this->y = $this->context->floats->clear($node, $this->y);
-        $x = $this->x;
-        $width = $this->width;
-        if ($this->avoidsFloats($node)) {
-            [$x, $right] = $this->findRoomBesideFloats($node);
-            $width = $right - $x;
-        }
-        $this->y += $this->boxes->place($node, $x, $this->y, $width)->height;
-        $this->pendingMargin = BoxMetrics::lengthOrZero($node, 'margin-bottom', $this->width);
-    }
-
-    private function avoidsFloats(Node $node): bool
-    {
-        return !$this->context->floats->isEmpty()
-            && (!in_array($node->style['display'], ['block', 'list-item'], true) || ($node->style['overflow'] ?? 'visible') !== 'visible');
-    }
-
-    /** @return array{float,float} */
-    private function findRoomBesideFloats(Node $node): array
+    /** @return array{float,float,float} */
+    private function findRoomBesideFloats(Box $child, float $y): array
     {
         $floats = $this->context->floats;
-        [$left, $right] = $floats->freeRange($this->y, 1, $this->x, $this->width);
-        $needed = min($this->width, $this->context->intrinsic->measure($node)[0]);
-        while ($right - $left < $needed && ($next = $floats->nextBottom($this->y)) !== null) {
-            $this->y = $next;
-            [$left, $right] = $floats->freeRange($this->y, 1, $this->x, $this->width);
+        $originX = $this->context->originX;
+        $originY = $this->context->originY + $this->top;
+        $width = $this->space->width;
+        $needed = min($width, $this->context->intrinsic->outerSizes($child)[0]);
+        [$left, $right] = $floats->freeRange($y + $originY, 1, $originX + $this->x, $width);
+        while ($right - $left < $needed && ($next = $floats->nextBottom($y + $originY)) !== null) {
+            $y = $next - $originY;
+            [$left, $right] = $floats->freeRange($next, 1, $originX + $this->x, $width);
         }
 
-        return [$left, $right];
+        return [$y, $left - $originX, $right - $left];
     }
 }

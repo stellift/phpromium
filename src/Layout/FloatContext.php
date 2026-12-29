@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Phpromium\Layout;
 
-use Phpromium\Dom\Node;
-
 final class FloatContext
 {
+    private const TOLERANCE = 0.001;
+
     /** @var list<FloatingBox> */
     private array $boxes = [];
 
@@ -27,7 +27,7 @@ final class FloatContext
         $left = $x;
         $right = $x + $width;
         foreach ($this->boxes as $box) {
-            if ($y >= $box->bottom || $y + $height <= $box->top) {
+            if ($y >= $box->bottom - self::TOLERANCE || $y + $height <= $box->top) {
                 continue;
             }
             if ($box->side === 'left') {
@@ -44,7 +44,7 @@ final class FloatContext
     {
         $next = INF;
         foreach ($this->boxes as $box) {
-            if ($box->bottom > $y) {
+            if ($box->bottom - self::TOLERANCE > $y) {
                 $next = min($next, $box->bottom);
             }
         }
@@ -62,15 +62,20 @@ final class FloatContext
         return $lowest;
     }
 
-    public function clear(Node $node, float $y): float
+    public function lastTop(): float
     {
-        $side = $node->style['clear'] ?? 'none';
+        return $this->boxes === [] ? -INF : end($this->boxes)->top;
+    }
+
+    public function clear(Box $box, float $y): float
+    {
+        $side = $box->style['clear'] ?? 'none';
         if ($side === 'none') {
             return $y;
         }
-        foreach ($this->boxes as $box) {
-            if ($side === 'both' || $side === $box->side) {
-                $y = max($y, $box->bottom);
+        foreach ($this->boxes as $floating) {
+            if ($side === 'both' || $side === $floating->side) {
+                $y = max($y, $floating->bottom);
             }
         }
 
