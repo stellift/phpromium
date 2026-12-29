@@ -91,6 +91,9 @@ foreach ([true, false] as $hasPhpTier) {
 TierManager::$isPhpEnabled = true;
 
 $check('interpreter numbers opcodes like the compiler', (new ReflectionClass(Interpreter::class))->getConstants() == (new ReflectionClass(Op::class))->getConstants());
+CodeCache::shared()->flush();
+$check('stores small scripts', count($files()) > 0);
+array_map(unlink(...), $files());
 $first = $run(20);
 $check('runs without a stored copy', str_contains($first, '"TypeError"'));
 $check('stores one file', count($files()) === 1);
@@ -124,6 +127,41 @@ $runModule = static function (): mixed {
     return $module->namespace->get('total');
 };
 $check('runs a module from the stored copy', $runModule() === 823 && count($files()) === 1 && $runModule() === 823);
+
+array_map(unlink(...), $files());
+$padding = implode("\n", array_map(static fn(int $index) => "function p$index() { return $index; }", range(0, 2500)));
+$runVariant = static function (string $flags, string $names, string $extra = '') use ($padding): string {
+    $output = '';
+    $engine = new Engine(static function (string $level, string $message) use (&$output): void {
+        $output .= $message;
+    });
+    $engine->evaluate(<<<JS
+        (function () {
+        var table = {}; var index = 5; var letters = ['x', 'y', 'z', 'u', 'v', 'w', 't'];
+        $padding
+        function lists() { table.flags=[0x0, $flags, 7]; table.names=[["a", '$names'],["b"]]; table.text="$names and more".split(' ');$extra
+        return table; }
+        function unused() { return [98765]; }
+        console.log(JSON.stringify(lists()), lists.toString().split('\\n')[0], p7() + p2500());
+        })();
+        JS);
+    CodeCache::shared()->flush();
+
+    return $output;
+};
+$expect = static fn(string $flags, int $number, string $names, string $extra = ''): string => sprintf(
+    '{"flags":[0,%1$d,7],"names":[["a","%2$s"],["b"]],"text":["%2$s","and","more"]} function lists() { table.flags=[0x0, %3$s, 7]; table.names=[["a", \'%2$s\'],["b"]]; table.text="%2$s and more".split(\' \');%4$s 2507', $number, $names, $flags, $extra);
+$check('runs a large script', $runVariant('0x2000', 'one') === $expect('0x2000', 8192, 'one') && count($files()) === 2);
+$modified = $files();
+$check('reuses the code of a script with other lists', $runVariant('0x20000', 'another') === $expect('0x20000', 131072, 'another') && $files() === $modified);
+$runCopies = static fn(string $second): string => $runVariant('0x2000', 'one', "\ntable.first=[3, 'copy'];\ntable.second=$second;\nfor (const copy of [[4, 'loop']]) table.third=copy;");
+$copies = $runCopies("[3, 'copy']");
+$modified = $files();
+$check('changes the right one of equal lists', str_contains($copies, '"first":[3,"copy"],"second":[3,"copy"]') && str_contains($runCopies("[8, 'other']"), '"first":[3,"copy"],"second":[8,"other"]') && $files() === $modified);
+$check('keeps the stored script unchanged', $runVariant('0x2000', 'one') === $expect('0x2000', 8192, 'one') && $files() === $modified);
+$check('compiles a script with other code', $runVariant('0x2000', 'one', ' p1();') === $expect('0x2000', 8192, 'one', ' p1();') && count($files()) > count($modified));
+$check('compiles a script with another index', $runVariant('0x2000', 'one', ' letters[3];') === $expect('0x2000', 8192, 'one', ' letters[3];')
+    && $runVariant('0x2000', 'one', ' letters[4];') === $expect('0x2000', 8192, 'one', ' letters[4];'));
 
 array_map(unlink(...), $files());
 rmdir("$directory/phpromium/code");
