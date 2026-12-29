@@ -97,7 +97,7 @@ final class PaletteControl
             $this->showSelected();
         }
 
-        return true;
+        return $this->palette->isOpen;
     }
 
     private function submit(): void
