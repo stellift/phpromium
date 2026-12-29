@@ -109,6 +109,10 @@ async function checkObservers(check) {
   scroller.scrollTop = 9999; const bottom = scroller.scrollTop; scroller.scrollTo({ left: 20, top: 30 }); scroller.scrollBy(5, 5); await settle(80);
   check('inner scrolling', [scroller.scrollHeight > 400, scroller.scrollWidth, bottom === scroller.scrollHeight - scroller.clientHeight, scroller.scrollLeft, scroller.scrollTop, scrolls > 0], [true, 300, true, 25, 35, true]);
   $('deep').scrollIntoView(); check('scrollIntoView', scroller.scrollTop > 35, true); scroller.parentNode.remove();
+  const frame = make('<div style="position:relative;width:100px;height:100px;overflow:auto;border:5px solid"><div style="height:300px"></div><p style="height:20px;margin:0">x</p><div style="height:300px"></div></div>').firstChild, row = frame.children[1];
+  const aligned = option => { frame.scrollTop = 0; row.scrollIntoView(option); return frame.scrollTop; };
+  check('scroll alignment', [aligned(), aligned(false), aligned({ block: 'center' }), aligned({ block: 'nearest' }), aligned({ block: 'end' }), row.offsetTop, frame.clientTop], [300, 220, 260, 220, 220, 300, 5]);
+  frame.style.fontFamily = '"Some Font", monospace'; check('computed font family', getComputedStyle(frame).fontFamily, '"Some Font", monospace'); frame.parentNode.remove(); window.scrollTo(0, 0);
 }
 
 async function checkStreamsAndMessages(check) {

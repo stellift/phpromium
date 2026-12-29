@@ -28,8 +28,9 @@ final class GeometryBindings extends Bindings
             $this->getter($element, "client$dimension", fn(JsNode $self) => $this->clientLength($self->node, $index));
             $this->getter($element, "scroll$dimension", fn(JsNode $self) => $this->scrollLength($self->node, $index));
         }
-        $this->getter($element, 'clientLeft', static fn() => 0);
-        $this->getter($element, 'clientTop', static fn() => 0);
+        foreach (['clientLeft', 'clientTop'] as $index => $name) {
+            $this->getter($element, $name, fn(JsNode $self) => (int) round($this->clientOrigin($self->node)[$index]));
+        }
         $html = $this->prototype('HTMLElement');
         foreach (['offsetLeft' => 0, 'offsetTop' => 1, 'offsetWidth' => 2, 'offsetHeight' => 3] as $name => $index) {
             $this->getter($html, $name, fn(JsNode $self) => (int) round($this->offset($self->node, $index)));
@@ -81,8 +82,33 @@ final class GeometryBindings extends Bindings
     {
         $bounds = $this->host->bounds($node);
         $parent = $index < 2 ? $this->offsetParent($node) : null;
+        if ($parent === null || $parent->tag === 'body') {
+            return $bounds[$index] + ($index < 2 ? $this->innerScroll($node, null, $index) : 0);
+        }
 
-        return $bounds[$index] - ($parent === null || $parent->tag === 'body' ? 0 : $this->host->bounds($parent)[$index]);
+        return $bounds[$index] - $this->host->bounds($parent)[$index] - $this->clientOrigin($parent)[$index] + $this->innerScroll($node, $parent, $index);
+    }
+
+    private function innerScroll(Node $node, ?Node $last, int $index): float
+    {
+        $scroll = 0.0;
+        while ($node !== $last && ($node->style['position'] ?? '') !== 'fixed') {
+            $node = $node->renderedParent();
+            if ($node === null || $node->tag === 'html') {
+                break;
+            }
+            $scroll += $index === 0 ? $node->scrollX : $node->scrollY;
+        }
+
+        return $scroll;
+    }
+
+    /** @return array{float,float} */
+    private function clientOrigin(Node $node): array
+    {
+        $this->host->refreshLayout();
+
+        return $this->host->page->layout->clientOrigin($node) ?? [0.0, 0.0];
     }
 
     private function clientLength(Node $node, int $index): int
@@ -124,9 +150,14 @@ final class GeometryBindings extends Bindings
                 $this->scroll($self->node, $x === null ? null : (float) $this->number($x), $y === null ? null : (float) $this->number($y), $isRelative);
             });
         }
-        foreach (['scrollIntoView', 'scrollIntoViewIfNeeded'] as $name) {
-            $this->method($element, $name, 0, fn(JsNode $self) => $this->reveal($self->node));
-        }
+        $revealer = new ElementRevealer($this->host);
+        $this->method($element, 'scrollIntoView', 0, function (JsNode $self, array $arguments) use ($revealer): void {
+            $option = $arguments[0] ?? true;
+            $block = $option instanceof JsObject ? $this->alignment($option->get('block'), ScrollAlignment::Start) : ($option === false ? ScrollAlignment::End : ScrollAlignment::Start);
+            $inline = $option instanceof JsObject ? $this->alignment($option->get('inline'), ScrollAlignment::Nearest) : ScrollAlignment::Nearest;
+            $revealer->reveal($self->node, $block, $inline);
+        });
+        $this->method($element, 'scrollIntoViewIfNeeded', 0, static fn(JsNode $self) => $revealer->reveal($self->node, ScrollAlignment::Nearest, ScrollAlignment::Nearest));
     }
 
     private function scroll(Node $node, ?float $x, ?float $y, bool $isRelative): void
@@ -143,13 +174,14 @@ final class GeometryBindings extends Bindings
         }
     }
 
-    private function reveal(Node $node): void
+    private function alignment(mixed $value, ScrollAlignment $default): ScrollAlignment
     {
-        for ($parent = $node->renderedParent(); $parent !== null && $parent->isElement() && $parent->tag !== 'html'; $parent = $parent->renderedParent()) {
-            $offset = $this->host->bounds($node)[1] - $this->host->bounds($parent)[1];
-            $this->scroll($parent, null, $offset, true);
+        if ($value === null) {
+            return $default;
         }
-        $this->host->requestScroll($this->host->bounds($node)[1]);
+        $name = $this->string($value);
+
+        return ScrollAlignment::tryFrom($name) ?? $this->fail('TypeError', "The provided value '$name' is not a valid enum value of type ScrollLogicalPosition.");
     }
 
     private function elementAt(array $arguments): ?Node

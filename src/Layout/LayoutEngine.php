@@ -134,6 +134,19 @@ final class LayoutEngine
         return $fragment === null ? null : [$fragment->scrollableWidth(), $fragment->scrollableHeight()];
     }
 
+    public function isScrollContainer(Node $element): bool
+    {
+        return ($this->index->of($element)[0] ?? null)?->box->isScrollContainer() ?? false;
+    }
+
+    /** @return ?array{float,float} */
+    public function clientOrigin(Node $element): ?array
+    {
+        $edges = ($this->index->of($element)[0] ?? null)?->edges;
+
+        return $edges === null ? null : [$edges->borderLeft, $edges->borderTop];
+    }
+
     /** @return ?array{float,float} */
     public function clientSize(Node $element): ?array
     {

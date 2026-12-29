@@ -79,6 +79,9 @@ final class JsStyle extends JsObject
         if ($color !== null) {
             return $color;
         }
+        if ($name === 'font-family' && isset($style['font-families'])) {
+            return $style['font-families'];
+        }
         $value = $style[$name] ?? $style[PropertyNames::normalize($name) ?? ''] ?? '';
 
         return match (true) {
