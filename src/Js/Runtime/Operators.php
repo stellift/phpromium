@@ -203,8 +203,8 @@ final class Operators
         if ($this->strictEquals($left, $right)) {
             return true;
         }
-        $leftIsNullish = $left === null || $left === JsNull::Null;
-        $rightIsNullish = $right === null || $right === JsNull::Null;
+        $leftIsNullish = $left === null || $left === JsNull::Null || $left instanceof UndetectableObject;
+        $rightIsNullish = $right === null || $right === JsNull::Null || $right instanceof UndetectableObject;
         if ($leftIsNullish || $rightIsNullish) {
             return $leftIsNullish && $rightIsNullish;
         }
@@ -269,6 +269,7 @@ final class Operators
             is_string($value) => 'string',
             is_int($value), is_float($value) => 'number',
             is_bool($value) => 'boolean',
+            $value instanceof UndetectableObject => 'undefined',
             $value instanceof JsFunction => 'function',
             $value instanceof JsSymbol => 'symbol',
             $value instanceof JsBigInt => 'bigint',

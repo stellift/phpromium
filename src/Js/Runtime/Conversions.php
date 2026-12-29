@@ -21,7 +21,7 @@ final class Conversions
             is_string($value) => $value !== '',
             is_int($value) => $value !== 0,
             is_float($value) => $value != 0 && !is_nan($value),
-            default => $value !== null && $value !== JsNull::Null && !($value instanceof JsBigInt && $value->isZero()),
+            default => $value !== null && $value !== JsNull::Null && !($value instanceof JsBigInt && $value->isZero()) && !$value instanceof UndetectableObject,
         };
     }
 
