@@ -7,4 +7,5 @@ namespace Phpromium\Js\Runtime;
 enum Hole
 {
     case Uninitialized;
+    case Absent;
 }

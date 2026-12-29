@@ -10,6 +10,9 @@ class JsArray extends JsObject
 
     public bool $frozen = false;
 
+    /** @var array<int,true> */
+    private array $holes = [];
+
     /** @param list<mixed> $items */
     public function __construct(?JsObject $prototype, public array $items = [], private readonly string $className = 'Array')
     {
@@ -23,7 +26,68 @@ class JsArray extends JsObject
 
     public function get(string|int $key, mixed $receiver = null): mixed
     {
-        return $this->items[$key] ?? ($key === 'length' ? count($this->items) : parent::get($key, $receiver));
+        if (isset($this->items[$key])) {
+            return $this->items[$key];
+        }
+        if ($key === 'length') {
+            return count($this->items);
+        }
+
+        return $this->hasElement($key) ? null : parent::get($key, $receiver);
+    }
+
+    public function isHoley(): bool
+    {
+        return $this->holes !== [];
+    }
+
+    private function hasElement(string|int $key): bool
+    {
+        return array_key_exists($key, $this->items) && !isset($this->holes[$key]);
+    }
+
+    /** @return list<mixed> */
+    public function elements(): array
+    {
+        return $this->holes === [] ? $this->items : array_replace($this->items, array_fill_keys(array_keys($this->holes), Hole::Absent), $this->inheritedElements());
+    }
+
+    /** @return list<mixed> */
+    public function values(): array
+    {
+        return $this->holes === [] ? $this->items : array_replace($this->items, $this->inheritedElements());
+    }
+
+    /** @return array<int,mixed> */
+    private function inheritedElements(): array
+    {
+        $inherited = [];
+        for ($object = $this->prototype; $object !== null; $object = $object->getPrototype()) {
+            foreach (array_filter($object->ownKeys(), 'is_int') as $index) {
+                if (isset($this->holes[$index])) {
+                    $inherited[$index] = $this->get($index);
+                }
+            }
+        }
+
+        return $inherited;
+    }
+
+    /** @param list<mixed> $elements */
+    public function replaceElements(array $elements): void
+    {
+        $absent = array_keys($elements, Hole::Absent, true);
+        $this->holes = $absent === [] ? [] : array_fill_keys($absent, true);
+        $this->items = $absent === [] ? $elements : array_replace($elements, array_fill_keys($absent, null));
+    }
+
+    public function appendHoles(int $count): void
+    {
+        if ($count > 0) {
+            $length = count($this->items);
+            $this->holes += array_fill($length, $count, true);
+            $this->items = $length === 0 ? array_fill(0, $count, null) : array_pad($this->items, $length + $count, null);
+        }
     }
 
     public function set(string|int $key, mixed $value): bool
@@ -33,14 +97,17 @@ class JsArray extends JsObject
             return $key === 'length' ? $this->setLength((int) $value) : parent::set($key, $value);
         }
         $length = count($this->items);
-        if ($this->frozen || ($index >= $length && !$this->extensible)) {
+        $isHole = isset($this->holes[$index]);
+        if ($this->frozen || (!$this->extensible && ($isHole || $index >= $length))) {
             return false;
         }
         if ($index > $length + self::MAX_GAP) {
             return parent::set($key, $value);
         }
-        for (; $length < $index; $length++) {
-            $this->items[] = null;
+        if ($isHole) {
+            unset($this->holes[$index]);
+        } elseif ($index > $length) {
+            $this->appendHoles($index - $length);
         }
         $this->items[$index] = $value;
 
@@ -63,25 +130,29 @@ class JsArray extends JsObject
             return false;
         }
         $current = count($this->items);
-        $this->items = $length <= $current
-            ? array_slice($this->items, 0, $length)
-            : array_pad($this->items, min($length, $current + self::MAX_GAP), null);
+        if ($length > $current) {
+            $this->appendHoles(min($length - $current, self::MAX_GAP));
+        } else {
+            $this->items = array_slice($this->items, 0, $length);
+            $this->holes = array_intersect_key($this->holes, $this->items);
+        }
 
         return true;
     }
 
     public function hasOwn(string|int $key): bool
     {
-        return $key === 'length' || array_key_exists($key, $this->items) || parent::hasOwn($key);
+        return $key === 'length' || $this->hasElement($key) || parent::hasOwn($key);
     }
 
     public function delete(string|int $key): bool
     {
-        if (!array_key_exists($key, $this->items)) {
+        if (!$this->hasElement($key)) {
             return parent::delete($key);
         }
         if (!$this->frozen) {
             $this->items[$key] = null;
+            $this->holes[(int) $key] = true;
         }
 
         return !$this->frozen;
@@ -98,7 +169,7 @@ class JsArray extends JsObject
 
     public function ownKeys(): array
     {
-        return [...array_keys($this->items), ...parent::ownKeys()];
+        return [...array_keys($this->holes === [] ? $this->items : array_diff_key($this->items, $this->holes)), ...parent::ownKeys()];
     }
 
     public function freeze(): void
@@ -106,6 +177,12 @@ class JsArray extends JsObject
         parent::freeze();
         $this->flags = array_diff_key($this->flags, $this->items);
         $this->frozen = true;
+    }
+
+    public function seal(): void
+    {
+        parent::seal();
+        $this->flags = array_diff_key($this->flags, $this->items);
     }
 
     public function isFrozen(): bool

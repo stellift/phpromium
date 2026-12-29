@@ -13,7 +13,8 @@ final class ArrayIteratorRecord extends IteratorRecord
     public function advance(): bool
     {
         $exists = $this->index < count($this->array->items);
-        $this->value = $exists ? $this->array->items[$this->index++] : null;
+        $this->value = $exists ? $this->array->items[$this->index] ?? $this->array->get($this->index) : null;
+        $this->index++;
 
         return $exists;
     }
