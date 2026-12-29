@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<title>Interação</title>
+<p><button id="button">Contar</button> <span id="count">0</span></p>
+<p><input id="field"> <span id="echo"></span></p>
+<p><input id="check" type="checkbox"> <span id="state"></span></p>
+<p><a id="link" href="https://example.com/">link</a></p>
+<form action="https://example.com/"><button id="send">Enviar</button></form>
+<p><button id="push">Rota</button> <button id="go">Ir</button></p>
+<script>
+const $ = id => document.getElementById(id);
+$('button').onclick = () => $('count').textContent++;
+$('field').addEventListener('input', e => { $('echo').textContent = e.target.value.toUpperCase(); });
+$('check').addEventListener('change', e => { $('state').textContent = e.target.checked; });
+$('link').addEventListener('click', e => e.preventDefault());
+document.querySelector('form').addEventListener('submit', e => { e.preventDefault(); $('state').textContent = 'enviado'; });
+$('push').onclick = () => history.pushState({}, '', '#rota');
+$('go').onclick = () => { location.href = 'about:phpromium'; };
+</script>

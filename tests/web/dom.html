@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html><head><title>DOM</title><style>.on { background: #def } .hide { display: none } #out { font-family: monospace }</style></head>
+<body>
+<h1 id="title" class="a b" data-user-id="7">Título</h1>
+<ul id="list"><li>um</li><li class="x">dois</li><li>três</li></ul>
+<button id="button" onclick="window.inline = (window.inline || 0) + 1">Contar: <span id="count">0</span></button>
+<form id="form" action="https://example.com/"><input id="field" name="field" value="abc"><input id="check" name="check" type="checkbox"><select id="select"><option value="1">A</option><option value="2" selected>B</option></select></form>
+<div id="box" style="width: 120px; height: 40px; background: #fc0"></div>
+<noscript>SEM JS</noscript>
+<pre id="out"></pre>
+<script>document.write('<p id="written">escrito</p>')</script>
+<script>
+let passed = 0; const failures = [];
+function check(name, actual, expected) {
+  const a = JSON.stringify(actual), e = JSON.stringify(expected);
+  a === e ? passed++ : failures.push(`${name}: ${a} != ${e}`);
+}
+const $ = id => document.getElementById(id);
+check('query', [document.querySelector('ul > li.x').textContent, document.querySelectorAll('li').length, $('nope'), $('title').matches('h1.a'), $('list').children[1].closest('ul').id], ['dois', 3, null, true, 'list']);
+check('invalid selector', (() => { try { document.querySelector('li:first'); } catch (e) { return e.name; } })(), 'SyntaxError');
+check('interfaces', [document.createElement('input') instanceof HTMLInputElement, document.body instanceof HTMLInputElement, 'onclick' in document.body], [true, false, true]);
+const svg = document.createElement('div'); svg.innerHTML = '<svg><path d="M0"/><g><rect/></g></svg><b>x</b>'; check('svg', [svg.children.length, svg.querySelectorAll('svg *').length], [2, 3]);
+check('identity', [$('title') === document.querySelector('h1'), window === globalThis, document.body.parentNode === document.documentElement, $('title') instanceof HTMLElement, $('title') instanceof Node], [true, true, true, true, true]);
+check('attributes', [$('title').dataset.userId, $('title').className, $('title').getAttribute('zz'), $('title').tagName, 'userId' in $('title').dataset], ['7', 'a b', null, 'H1', true]);
+$('title').classList.add('c'); $('title').classList.toggle('a'); check('classList', [$('title').className, $('title').classList.contains('b')], ['b c', true]);
+const item = document.createElement('li'); item.append('quatro ', document.createElement('b')); $('list').insertBefore(item, $('list').firstChild); $('list').lastElementChild.remove();
+check('mutation', $('list').innerHTML, '<li>quatro <b></b></li><li>um</li><li class="x">dois</li>');
+const box = document.createElement('div'); box.innerHTML = '<p class="k">a &amp; b<br><i>c</i></p>'; check('innerHTML', [box.innerHTML, box.firstChild.childNodes.length, box.textContent], ['<p class="k">a &amp; b<br><i>c</i></p>', 3, 'a & bc']);
+const fragment = document.createDocumentFragment(); fragment.append(document.createElement('i'), 'x'); box.append(fragment); check('fragment', [box.childNodes.length, fragment.childNodes.length], [3, 0]);
+let cycle = ''; try { $('list').firstChild.appendChild($('list')); } catch (e) { cycle = e.name; } check('cycle rejected', cycle, 'Error');
+$('box').style.width = '200px'; $('box').style.setProperty('height', '50px'); check('style', [$('box').style.width, $('box').getAttribute('style').includes('width: 200px'), $('box').style.backgroundColor], ['200px', true, '']);
+const rect = $('box').getBoundingClientRect(); check('layout', [rect.width, rect.height, $('box').offsetWidth], [200, 50, 200]);
+check('computed', getComputedStyle($('title')).display, 'block');
+const log = []; const li = $('list').firstChild;
+document.addEventListener('click', e => log.push('document ' + e.target.tagName), true);
+$('list').addEventListener('click', e => { log.push('list ' + (e.currentTarget === $('list'))); e.stopPropagation(); });
+li.addEventListener('click', function (e) { log.push('li ' + (this === li)); }, { once: true });
+document.body.addEventListener('click', () => log.push('body'));
+li.click(); li.click(); check('events', log, ['document LI', 'li true', 'list true', 'document LI', 'list true']);
+const custom = new CustomEvent('ping', { detail: 5, cancelable: true }); window.addEventListener('ping', e => { e.preventDefault(); log.push(e.detail); }); check('custom', [window.dispatchEvent(custom), log.at(-1)], [false, 5]);
+check('forms', [$('field').value, $('select').value, $('select').selectedIndex, $('check').checked], ['abc', '2', 1, false]);
+$('field').value = 'novo'; $('select').value = '1'; $('check').click(); check('forms 2', [$('field').value, $('select').value, $('check').checked], ['novo', '1', true]);
+check('url', (() => { const u = new URL('../x?a=1&b=2#h', 'https://e.com:443/p/q/'); u.searchParams.set('a', 'ç d'); return [u.href, u.host, u.searchParams.get('b')]; })(), ['https://e.com/p/x?a=%C3%A7+d&b=2#h', 'e.com', '2']);
+localStorage.setItem('k', 1); check('storage', [localStorage.getItem('k'), localStorage.getItem('z')], ['1', null]);
+document.cookie = 'a=1; path=/'; check('cookie', document.cookie, 'a=1');
+check('written', $('written').textContent, 'escrito'); check('noscript', document.querySelector('noscript').textContent, '');
+check('media', [matchMedia('(min-width: 10px)').matches, matchMedia('(min-width: 99999px)').matches], [true, false]);
+document.title = 'Novo título'; check('title', document.title, 'Novo título');
+$('button').addEventListener('click', () => { $('count').textContent = Number($('count').textContent) + 1; });
+const steps = []; document.addEventListener('DOMContentLoaded', () => steps.push('ready')); window.onload = () => steps.push('load');
+setTimeout(() => steps.push('t10'), 10); setTimeout(x => steps.push('t0' + x), 0, '!'); let ticks = 0; const timer = setInterval(() => { if (++ticks === 3) clearInterval(timer); }, 5); requestAnimationFrame(() => steps.push('raf'));
+const dynamic = document.createElement('script'); dynamic.textContent = 'window.dynamicRan = true'; document.body.appendChild(dynamic);
+const inert = document.createElement('div'); inert.innerHTML = '<script>window.inertRan = true<\/script>'; document.body.appendChild(inert);
+(async () => {
+  let blocked = ''; try { await fetch('file:///etc/passwd'); } catch (e) { blocked = e.name + ': ' + e.message.includes('Blocked'); }
+  check('file:// blocked', blocked, 'TypeError: true');
+  check('data fetch', await (await fetch('data:application/json,{"a":1}')).json(), { a: 1 });
+  await new Promise(r => setTimeout(r, 60));
+  check('order', steps.sort(), ['load', 'raf', 'ready', 't0!', 't10']); check('interval', ticks, 3);
+  check('dynamic script', [window.dynamicRan, window.inertRan], [true, undefined]);
+  $('out').textContent = failures.length ? failures.join('\n') : `dom: ok (${passed})`;
+  console.log(failures.length ? failures.join('\n') : `dom: ok (${passed})`);
+})();
+</script></body></html>

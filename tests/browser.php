@@ -1,0 +1,78 @@
+<?php
+
+declare(strict_types=1);
+
+use Phpromium\Browser\Browser;
+use Phpromium\Css\Length;
+use Phpromium\Net\Request;
+use Phpromium\Net\Url;
+
+require __DIR__ . '/../src/autoload.php';
+
+$browser = new Browser(1100, 760, true);
+$call = static fn(string $method, mixed ...$arguments) => (new ReflectionMethod($browser, $method))->invoke($browser, ...$arguments);
+$read = static fn(string $property) => (new ReflectionProperty($browser, $property))->getValue($browser);
+$press = static fn(int $symbol, int $modifiers = 0) => $call('pressKey', new Phpromium\Browser\Key($symbol, $modifiers));
+$type = static fn(string $text) => array_map(static fn(string $character) => $press(ord($character)), str_split($text));
+$failures = 0;
+$check = static function (string $name, bool $isOk) use (&$failures): void {
+    $failures += $isOk ? 0 : 1;
+    echo $isOk ? 'ok    ' : 'FALHA ', $name, "\n";
+};
+$center = static function (string $selector) use ($read): array {
+    $page = $read('page');
+    $test = Phpromium\Css\Selector::parseList($selector)[0];
+    $node = array_find($page->document->descendants(), static fn($node) => $node->isElement() && $test->matches($node));
+    [$x, $y, $width, $height] = Phpromium\Layout\HitTester::bounds($page->layout->items, $node);
+
+    return [(int) ($x + $width / 2), (int) ($y + $height / 2 + 42 - $read('scroll'))];
+};
+$click = static fn(string $selector) => $call('click', 1, ...$center($selector));
+$node = static fn(string $id) => array_find($read('page')->document->descendants(), static fn($node) => $node->attribute('id') === $id);
+
+$call('navigate', new Request('about:phpromium'));
+$click('input[name=q]');
+$type('php');
+$press(0xe7);
+$press(0xff08);
+$check('digitar em campo', $read('focused')?->attribute('value') === 'php');
+$click('a[href="https://example.com"]');
+$check('clique em link', str_starts_with($read('page')->url, 'https://example.com'));
+$press(0xff51, 8);
+$check('voltar', $read('page')->url === 'about:phpromium');
+$press(0xff53, 8);
+$check('avançar', str_starts_with($read('page')->url, 'https://example.com'));
+$press(ord('l'), 4);
+$type('about:phpromium');
+$press(0xff0d);
+$check('barra de endereço', $read('page')->url === 'about:phpromium');
+$call('navigate', new Request('https://nao-existe.invalid/'));
+$check('network error becomes a page', str_contains($read('page')->document->textContent(), 'Something went wrong'));
+
+$call('navigate', new Request('file://' . __DIR__ . '/web/interaction.html'));
+$click('#button');
+$click('#button');
+$check('clique chama o script e atualiza a tela', $node('count')->textContent() === '2');
+$click('#field');
+$type('oi');
+$check('evento input', $node('echo')->textContent() === 'OI');
+$click('#check');
+$check('evento change da caixa', $node('state')->textContent() === 'true');
+$click('#link');
+$check('preventDefault segura o link', str_ends_with($read('page')->url, 'interaction.html'));
+$click('#send');
+$check('preventDefault segura o formulário', $node('state')->textContent() === 'enviado');
+$click('#push');
+$check('pushState muda o endereço', str_ends_with($read('page')->url, 'interaction.html#rota'));
+$click('#go');
+$call('followScriptNavigation');
+$check('location navega', $read('page')->url === 'about:phpromium');
+
+foreach ([['http://a/b/c', '../d', 'http://a/d'], ['http://a/b/c', '?x', 'http://a/b/c?x'], ['http://a', 'x', 'http://a/x'], ['https://a/b/', '//c/d', 'https://c/d'], ['http://a/b/c', '.', 'http://a/b/']] as [$base, $reference, $expected]) {
+    $check("resolve $reference", Url::resolve($base, $reference) === $expected);
+}
+$check('calc', Length::resolve('calc(100% - 2*10px)', 16, 200) === 180.0);
+$check('clamp', Length::resolve('clamp(1rem, 5vw, 30px)', 16, 0) === 30.0);
+$press(ord('q'), 4);
+$check('ctrl+q', $read('isRunning') === false);
+exit($failures === 0 ? 0 : 1);
