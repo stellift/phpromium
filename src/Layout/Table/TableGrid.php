@@ -4,19 +4,20 @@ declare(strict_types=1);
 
 namespace Phpromium\Layout\Table;
 
-use Phpromium\Dom\Node;
-use Phpromium\Layout\BoxMetrics;
-use Phpromium\Layout\BoxType;
+use Phpromium\Layout\Box;
+use Phpromium\Layout\BoxTree;
 use Phpromium\Layout\IntrinsicSizer;
 
 final class TableGrid
 {
     private const MAX_COLUMN_SPAN = 100;
 
-    /** @var list<Node> */
+    /** @var list<list<Box>> */
     public private(set) array $rows = [];
-    /** @var list<Node> */
+    /** @var list<Box> */
     public private(set) array $captions = [];
+    /** @var list<?Box> */
+    public private(set) array $rowBoxes = [];
     /** @var array<int,list<TableCell>> */
     public private(set) array $cells = [];
     /** @var array<int,float> */
@@ -30,9 +31,9 @@ final class TableGrid
     private array $spanningWidths = [];
     private int $columnCount = 0;
 
-    public function __construct(private readonly IntrinsicSizer $intrinsic, Node $table, private readonly float $width)
+    public function __construct(private readonly IntrinsicSizer $intrinsic, private readonly BoxTree $tree, Box $table, private readonly float $width)
     {
-        $this->spacing = $table->style['border-collapse'] === 'collapse' ? 0 : BoxMetrics::lengthOrZero($table, 'border-spacing');
+        $this->spacing = $table->style['border-collapse'] === 'collapse' ? 0 : $table->length('border-spacing', 0) ?? 0.0;
         $this->collectRows($table);
         foreach ($this->rows as $index => $row) {
             $this->addRow($row, $index);
@@ -52,37 +53,62 @@ final class TableGrid
         return $this->columnCount;
     }
 
-    private function collectRows(Node $parent): void
+    private function collectRows(Box $parent): void
     {
-        foreach ($parent->children as $child) {
-            if ($child->tag === Node::TEXT || BoxType::isHidden($child)) {
+        $looseCells = [];
+        foreach ($this->tree->children($parent) as $child) {
+            if ($child->isAbsolute) {
                 continue;
             }
-            if ($child->style['display'] === 'table-row') {
-                $this->rows[] = $child;
-            } elseif ($child->tag === 'caption') {
-                $this->captions[] = $child;
-            } else {
-                $this->collectRows($child);
+            if ($child->node->tag === 'caption' || $child->display === 'table-row' || $child->display === 'table-row-group'
+                || $child->display === 'table-header-group' || $child->display === 'table-footer-group') {
+                $this->addLooseRow($looseCells);
+                $this->collectPart($child);
+            } elseif ($child->node->tag !== 'colgroup' && $child->node->tag !== 'col') {
+                $looseCells[] = $child;
             }
+        }
+        $this->addLooseRow($looseCells);
+    }
+
+    private function collectPart(Box $part): void
+    {
+        if ($part->node->tag === 'caption') {
+            $this->captions[] = $part;
+        } elseif ($part->display === 'table-row') {
+            $this->rows[] = $this->tree->children($part);
+            $this->rowBoxes[] = $part;
+        } else {
+            $this->collectRows($part);
         }
     }
 
-    private function addRow(Node $row, int $rowIndex): void
+    /** @param list<Box> $cells */
+    private function addLooseRow(array &$cells): void
+    {
+        if ($cells !== []) {
+            $this->rows[] = $cells;
+            $this->rowBoxes[] = null;
+        }
+        $cells = [];
+    }
+
+    /** @param list<Box> $cells */
+    private function addRow(array $cells, int $rowIndex): void
     {
         $column = 0;
-        foreach ($row->children as $node) {
-            if ($node->tag === Node::TEXT || BoxType::isHidden($node)) {
+        foreach ($cells as $box) {
+            if ($box->isAbsolute) {
                 continue;
             }
             while (isset($this->occupied[$rowIndex][$column])) {
                 $column++;
             }
             $cell = new TableCell(
-                $node,
+                $box,
                 $column,
-                self::span($node, 'colspan', self::MAX_COLUMN_SPAN),
-                self::span($node, 'rowspan', count($this->rows) - $rowIndex),
+                self::span($box, 'colspan', self::MAX_COLUMN_SPAN),
+                self::span($box, 'rowspan', count($this->rows) - $rowIndex),
             );
             $this->cells[$rowIndex][] = $cell;
             $this->occupy($cell, $rowIndex);
@@ -92,9 +118,9 @@ final class TableGrid
         }
     }
 
-    private static function span(Node $node, string $attribute, int $limit): int
+    private static function span(Box $box, string $attribute, int $limit): int
     {
-        return max(1, min($limit, (int) ($node->attribute($attribute) ?? 1)));
+        return max(1, min($limit, (int) ($box->node->attribute($attribute) ?? 1)));
     }
 
     private function occupy(TableCell $cell, int $rowIndex): void
@@ -108,9 +134,9 @@ final class TableGrid
 
     private function measureCell(TableCell $cell): void
     {
-        [$minimum, $maximum] = $this->intrinsic->measure($cell->node);
-        if ($this->width && str_ends_with($cell->node->style['width'] ?? '', '%')) {
-            $maximum = max($maximum, BoxMetrics::lengthOrZero($cell->node, 'width', $this->width));
+        [$minimum, $maximum] = $this->intrinsic->outerSizes($cell->box);
+        if ($this->width && str_ends_with($cell->box->style['width'] ?? '', '%')) {
+            $maximum = max($maximum, $cell->box->length('width', $this->width) ?? 0.0);
         }
         if ($cell->columnSpan > 1) {
             $this->spanningWidths[] = [$cell, $minimum, $maximum];

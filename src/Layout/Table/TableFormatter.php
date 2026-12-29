@@ -4,104 +4,143 @@ declare(strict_types=1);
 
 namespace Phpromium\Layout\Table;
 
-use Phpromium\Css\Color;
-use Phpromium\Dom\Node;
-use Phpromium\Layout\BoxMetrics;
-use Phpromium\Layout\Display\RectangleItem;
+use Phpromium\Layout\Box;
+use Phpromium\Layout\BoxEdges;
+use Phpromium\Layout\Constraints;
 use Phpromium\Layout\Formatter;
-use Phpromium\Layout\PlacedItem;
+use Phpromium\Layout\Fragment\BoxFragment;
 
 final class TableFormatter extends Formatter
 {
     private TableGrid $grid;
     /** @var list<float> */
     private array $positions;
-    /** @var array<int,list<PlacedItem>> */
-    private array $spanningCells = [];
+    /** @var array<int,float> */
+    private array $heights = [];
+    /** @var array<int,array<int,BoxFragment>> */
+    private array $cells = [];
 
     public function format(): float
     {
-        $top = $this->y;
-        $this->grid = new TableGrid($this->context->intrinsic, $this->container, $this->width);
-        foreach ($this->grid->captions as $caption) {
-            $this->y += $this->boxes->place($caption, $this->x, $this->y, $this->width)->height;
-        }
-        if ($this->grid->columnCount() === 0) {
-            return $this->y - $top;
-        }
-        $this->positions = $this->grid->columnPositions($this->x);
-        $this->y += $this->grid->spacing;
-        foreach ($this->grid->rows as $index => $row) {
-            $this->y += $this->placeRow($row, $index) + $this->grid->spacing;
-        }
-
-        return $this->y - $top;
-    }
-
-    private function placeRow(Node $row, int $rowIndex): float
-    {
-        $background = $this->addRowBackground($row);
-        $this->context->recordAnchor($row, $this->y);
-        $height = BoxMetrics::lengthOrZero($row, 'height');
-        $placedCells = [];
-        foreach ($this->grid->cells[$rowIndex] ?? [] as $cell) {
-            $placed = $this->placeCell($cell);
-            if ($cell->rowSpan === 1) {
-                $height = max($height, $placed->height);
-                $placedCells[] = $placed;
-            } else {
-                $this->spanningCells[$rowIndex + $cell->rowSpan - 1][] = $placed;
+        $this->grid = new TableGrid($this->context->intrinsic, $this->context->tree, $this->box, $this->space->width);
+        $y = $this->placeCaptions();
+        foreach ($this->context->tree->children($this->box) as $child) {
+            if ($child->isAbsolute) {
+                $this->addOutOfFlow($child, $this->x, $this->top);
             }
         }
-        $height = $this->finishSpanningCells($rowIndex, $height);
-        foreach ($placedCells as $placed) {
-            $this->alignCell($placed, $row, $height);
+        if ($this->grid->columnCount() === 0) {
+            return $y;
+        }
+        $this->positions = $this->grid->columnPositions(0.0);
+        foreach (array_keys($this->grid->rows) as $index) {
+            $this->measureRow($index);
+        }
+        $this->growForSpanningCells();
+        $this->distributeExtraHeight($y);
+        $y += $this->grid->spacing;
+        foreach (array_keys($this->grid->rows) as $index) {
+            $this->placeRow($index, $y);
+            $y += $this->heights[$index] + $this->grid->spacing;
         }
 
-        return $background->height = $height;
+        return $y;
     }
 
-    private function addRowBackground(Node $row): RectangleItem
+    private function placeCaptions(): float
+    {
+        $y = 0.0;
+        foreach ($this->grid->captions as $caption) {
+            $fragment = $this->boxes->layout($caption, new Constraints($this->space->width));
+            $this->fragment->add($fragment->moveTo($this->x, $this->top + $y));
+            $y += $fragment->height;
+        }
+
+        return $y;
+    }
+
+    private function measureRow(int $index): void
+    {
+        $height = $this->grid->rowBoxes[$index]?->length('height', null) ?? 0.0;
+        foreach ($this->grid->cells[$index] ?? [] as $cell) {
+            $width = $this->positions[$cell->column + $cell->columnSpan] - $this->positions[$cell->column] - $this->grid->spacing;
+            $fragment = $this->boxes->layout($cell->box, new Constraints($width, null, $width));
+            $this->cells[$index][] = $fragment;
+            if ($cell->rowSpan === 1) {
+                $height = max($height, $fragment->height);
+            }
+        }
+        $this->heights[$index] = $height;
+    }
+
+    private function growForSpanningCells(): void
+    {
+        foreach ($this->grid->cells as $index => $cells) {
+            foreach ($cells as $position => $cell) {
+                $missing = $cell->rowSpan === 1 ? 0.0 : $this->cells[$index][$position]->height - $this->spannedHeight($index, $cell->rowSpan);
+                if ($missing > 0) {
+                    $this->heights[$index + $cell->rowSpan - 1] += $missing;
+                }
+            }
+        }
+    }
+
+    private function spannedHeight(int $row, int $span): float
+    {
+        return array_sum(array_slice($this->heights, $row, $span)) + $this->grid->spacing * ($span - 1);
+    }
+
+    private function distributeExtraHeight(float $captionHeight): void
+    {
+        $count = count($this->heights);
+        $wanted = max($this->space->height ?? 0.0, $this->space->minHeight);
+        $extra = $wanted - $captionHeight - array_sum($this->heights) - $this->grid->spacing * ($count + 1);
+        if ($extra <= 0) {
+            return;
+        }
+        foreach ($this->heights as $index => $height) {
+            $this->heights[$index] = $height + $extra / $count;
+        }
+    }
+
+    private function placeRow(int $index, float $y): void
     {
         $spacing = $this->grid->spacing;
-        $width = $this->positions[$this->grid->columnCount()] - $this->x - 2 * $spacing;
-        $color = isset($row->style['background-color']) ? Color::parse($row->style['background-color']) : null;
-        $background = new RectangleItem($this->x + $spacing, $this->y, $width, 0, $color, $row);
-        $this->context->display->add($background);
-
-        return $background;
-    }
-
-    private function placeCell(TableCell $cell): PlacedItem
-    {
-        $left = $this->positions[$cell->column];
-        $width = $this->positions[$cell->column + $cell->columnSpan] - $left - $this->grid->spacing;
-
-        return $this->placeItem($cell->node, $left, $this->y, $width, $width);
-    }
-
-    private function finishSpanningCells(int $rowIndex, float $height): float
-    {
-        $endingCells = $this->spanningCells[$rowIndex] ?? [];
-        foreach ($endingCells as $placed) {
-            $height = max($height, $placed->height - ($this->y - $placed->top));
+        $left = $this->x + $spacing;
+        $row = $this->grid->rowBoxes[$index];
+        $container = $this->fragment;
+        $originX = $this->x;
+        $originY = $this->top + $y;
+        if ($row !== null) {
+            $width = $this->positions[$this->grid->columnCount()] - 2 * $spacing;
+            $container = new BoxFragment($row, $width, $this->heights[$index], BoxEdges::none());
+            $container->moveTo($left, $originY);
+            $originX = -$spacing;
+            $originY = 0.0;
         }
-        foreach ($endingCells as $placed) {
-            $placed->background->height = $this->y + $height - $placed->top;
+        foreach ($this->grid->cells[$index] ?? [] as $position => $cell) {
+            $height = $this->spannedHeight($index, $cell->rowSpan);
+            $fragment = $this->finishCell($this->cells[$index][$position], $cell->box, $row, $height);
+            $container->add($fragment->moveTo($originX + $this->positions[$cell->column], $originY));
+            $this->fragment->noteBaselines($fragment->firstBaseline === null ? null : $this->top + $y + $fragment->firstBaseline, null);
         }
-
-        return $height;
+        if ($row !== null) {
+            $this->fragment->add($container);
+        }
     }
 
-    private function alignCell(PlacedItem $placed, Node $row, float $rowHeight): void
+    private function finishCell(BoxFragment $measured, Box $cell, ?Box $row, float $height): BoxFragment
     {
-        $placed->background->height = $rowHeight;
-        $alignment = $placed->node->style['vertical-align'] ?? $placed->node->attribute('valign') ?? $row->attribute('valign') ?? 'middle';
-        $offset = match ($alignment) {
-            'middle' => ($rowHeight - $placed->height) / 2,
-            'bottom' => $rowHeight - $placed->height,
-            default => 0,
-        };
-        $this->context->display->shift($placed->start + 1, 0, $offset, $placed->end);
+        $fragment = $measured->withHeight($height);
+        $alignment = $cell->style['vertical-align'] ?? $cell->node->attribute('valign') ?? $row?->node->attribute('valign')
+            ?? ($cell->node->tag === 'td' || $cell->node->tag === 'th' ? 'middle' : 'top');
+        $free = max(0.0, $height - max($measured->height, 0.0));
+        $fragment->shiftContents(match ($alignment) {
+            'middle' => $free / 2,
+            'bottom' => $free,
+            default => 0.0,
+        });
+
+        return $fragment;
     }
 }
