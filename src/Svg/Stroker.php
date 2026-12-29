@@ -7,7 +7,7 @@ namespace Phpromium\Svg;
 final class Stroker
 {
     private const NEGLIGIBLE_LENGTH = 1e-6;
-    private const TOLERANCE = 0.04;
+    private const TOLERANCE = 0.02;
     private const SMOOTH_TURN = 0.99;
 
     /** @var list<list<array{float,float}>> */
@@ -162,7 +162,7 @@ final class Stroker
     /** @param array{float,float} $center */
     private function addCircle(array $center): void
     {
-        $steps = (int) max(8, ceil(M_PI / acos(1 - min(1, self::TOLERANCE / max(self::TOLERANCE, $this->radius)))));
+        $steps = 8 * (int) max(1, ceil(M_PI / acos(1 - min(1, self::TOLERANCE / max(self::TOLERANCE, $this->radius))) / 8));
         $points = [];
         for ($step = 0; $step < $steps; $step++) {
             $angle = 2 * M_PI * $step / $steps;
