@@ -4,48 +4,90 @@ declare(strict_types=1);
 
 namespace Phpromium\Css;
 
-use Phpromium\Dom\Node;
-
 final class RuleIndex
 {
-    /** @var array<string,array<int,StyleRule>> */
-    private array $rulesByKey = [];
-    private int $count = 0;
+    private const ID = '/#((?:[\w-]|\\\\[0-9a-f]{1,6}\s?|\\\\.|[^\x00-\x7f])+)/i';
+    private const SELECTOR_BITS = 12;
+    private const MAX_SELECTORS = 1 << self::SELECTOR_BITS;
 
-    public function add(StyleRule $rule): void
-    {
-        $this->rulesByKey[$rule->selector->indexKey()][$this->count++] = $rule;
-    }
+    /** @var list<StyleBlock> */
+    private array $blocks = [];
+    /** @var array<string,true> */
+    public private(set) array $mentionedIds = [];
+    /** @var array<string,list<int>> */
+    private array $entriesByKey = [];
 
-    /** @return list<StyleRule> */
-    public function match(Node $node): array
+    public function add(StyleBlock $block, string $prelude): void
     {
-        $matched = [];
-        foreach (self::keysOf($node) as $key) {
-            foreach ($this->rulesByKey[$key] ?? [] as $order => $rule) {
-                if ($rule->selector->matches($node)) {
-                    $matched[$order] = $rule;
-                }
+        $position = count($this->blocks) << self::SELECTOR_BITS;
+        $this->blocks[] = $block;
+        if (str_contains($prelude, '#')) {
+            $this->recordIds($prelude);
+        }
+        $selectors = str_contains($prelude, '\\') ? self::parsedKeys($block) : SelectorKeys::of($prelude);
+        foreach ($selectors as $index => $keys) {
+            if ($index < self::MAX_SELECTORS) {
+                $this->entriesByKey[$this->rarest($keys)][] = $position | $index;
             }
         }
-        ksort($matched);
-        usort($matched, static fn(StyleRule $first, StyleRule $second) => $first->specificity <=> $second->specificity);
-
-        return $matched;
     }
 
-    /** @return list<string> */
-    private static function keysOf(Node $node): array
+    private function recordIds(string $prelude): void
     {
-        $keys = [$node->tag, '*'];
-        $id = $node->attribute('id');
-        if ($id !== null) {
-            $keys[] = "#$id";
+        preg_match_all(self::ID, $prelude, $matches);
+        foreach ($matches[1] as $id) {
+            $this->mentionedIds[CssString::unescape($id)] = true;
         }
-        foreach ($node->classes() as $class => $_) {
-            $keys[] = ".$class";
+    }
+
+    /** @return list<list<string>> */
+    private static function parsedKeys(StyleBlock $block): array
+    {
+        $keys = [];
+        for ($index = 0; ($selector = $block->selector($index)) !== null; $index++) {
+            $keys[] = $selector->indexKeys();
         }
 
         return $keys;
+    }
+
+    /** @param non-empty-list<string> $keys */
+    private function rarest(array $keys): string
+    {
+        $chosen = $keys[0];
+        if (!isset($keys[1])) {
+            return $chosen;
+        }
+        $smallest = PHP_INT_MAX;
+        foreach ($keys as $key) {
+            $size = isset($this->entriesByKey[$key]) ? count($this->entriesByKey[$key]) : 0;
+            if ($size < $smallest) {
+                $smallest = $size;
+                $chosen = $key;
+            }
+        }
+
+        return $chosen;
+    }
+
+    /**
+     * @param list<string> $keys
+     * @return list<array{int,StyleBlock,Selector}> position in the sheet, block and selector
+     */
+    public function lookUp(array $keys): array
+    {
+        $found = [];
+        foreach ($keys as $key) {
+            foreach ($this->entriesByKey[$key] ?? [] as $entry) {
+                $position = $entry >> self::SELECTOR_BITS;
+                $block = $this->blocks[$position];
+                $selector = $block->selector($entry & self::MAX_SELECTORS - 1);
+                if ($selector !== null) {
+                    $found[] = [$position, $block, $selector];
+                }
+            }
+        }
+
+        return $found;
     }
 }

@@ -1,0 +1,46 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Phpromium\Css;
+
+use Phpromium\Dom\Node;
+
+final class RuleSelection
+{
+    /** @var list<StyleRule> in cascade order */
+    public readonly array $rules;
+    public readonly string $key;
+    /** @var array<string,RuleSelection> */
+    private array $subsets = [];
+
+    /**
+     * @param list<StyleRule> $rules
+     * @param array<int,true> $undecided positions of the rules that still depend on the node itself
+     */
+    public function __construct(array $rules, private readonly array $undecided = [])
+    {
+        $this->rules = $rules;
+        $this->key = implode(',', array_map(static fn(StyleRule $rule) => $rule->block->id, $rules));
+    }
+
+    public function match(Node $node): self
+    {
+        if ($this->undecided === []) {
+            return $this;
+        }
+        $rejected = [];
+        foreach ($this->undecided as $position => $isUndecided) {
+            if (!$this->rules[$position]->selector->matchesBeyondNames($node)) {
+                $rejected[$position] = true;
+            }
+        }
+
+        return $this->subsets[implode(',', array_keys($rejected))] ??= new self(array_values(array_diff_key($this->rules, $rejected)));
+    }
+
+    public function append(self $other): self
+    {
+        return $other->rules === [] ? $this : ($this->rules === [] ? $other : new self([...$this->rules, ...$other->rules]));
+    }
+}
