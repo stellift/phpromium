@@ -131,4 +131,26 @@ check('division inside a sum keeps the fraction', fraction(3, 3000), 3);
 function unsignedSum(a, n) { let r = 0; for (let i = 0; i < n; i++) r = ((a >>> 0) + (a >>> 0)) | 0; return r; }
 unsignedSum(1, 3000); check('truncated unsigned sum', unsignedSum(-1, 3000), -2);
 
+(() => {
+  const count = a => { let n = 0; for (let i = 0; i < a.length; i++) if (i in a) n++; return n; };
+  const total = a => { let s = 0; for (let i = 0; i < a.length; i++) { const v = a[i]; s += v === undefined ? 1000 : v; } return s; };
+  const add = a => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i]; return s; };
+  const store = (a, n) => { for (let i = 0; i < n; i += 2) a[i] = i; return a; };
+  const packed = Array.from({ length: 3000 }, (_, i) => i);
+  check('packed total', total(packed), 4498500); check('packed count', count(packed), 3000); check('packed add', add(packed), 4498500);
+  delete packed[10]; delete packed[2999];
+  check('holey total after optimisation', total(packed), 4497491); check('holey count after optimisation', count(packed), 2998); check('holey add after optimisation', add(packed), NaN);
+  packed[10] = 10; packed[2999] = 2999;
+  check('refilled add', add(packed), 4498500); check('refilled count', count(packed), 3000);
+  packed.length = 3002; check('grown count', count(packed), 3000); check('grown total', total(packed), 4500500);
+  const sparse = store(Array(4000), 4000);
+  check('sparse count', count(sparse), 2000); check('sparse total', total(sparse), 5998000);
+  const gaps = store([], 4000); check('gap count', count(gaps), 2000); check('gap length', gaps.length, 3999);
+  Array.prototype[1] = 7;
+  try { check('inherited element in hot loop', total(sparse), 5997007); } finally { delete Array.prototype[1]; }
+  const literal = n => { let s = 0; for (let i = 0; i < n; i++) { const a = [i, , 1]; s += (1 in a) ? 1000 : a.length; } return s; };
+  check('holey literal in hot loop', literal(4000), 12000);
+  let visited = 0; for (let i = 0; i < 2000; i++) [, i, , i].forEach(() => visited++); check('callbacks skip holes', visited, 4000);
+})();
+
 console.log(failures ? `${failures} failures` : 'maglev: ok'); });

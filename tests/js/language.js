@@ -3,6 +3,13 @@ function check(name, actual, expected) {
   const a = JSON.stringify(actual), e = JSON.stringify(expected);
   if (a !== e) { failures++; console.log(`FAIL ${name}: ${a} != ${e}`); }
 }
+const show = value => typeof value === 'string' ? value : typeof value === 'bigint' ? `${value}n` : typeof value === 'symbol' || value === undefined ? String(value) : JSON.stringify(value);
+async function transcript(name, body, expected) {
+  const lines = [];
+  await body((...values) => lines.push(values.map(show).join(' ')));
+  expected.forEach((line, index) => check(`${name} ${index + 1}`, lines[index], line));
+  check(`${name} length`, lines.length, expected.length);
+}
 function thrown(f) { try { f(); return 'none'; } catch (e) { return e.name; } }
 
 check('precedence', [1 + 2 * 3, 2 ** 3 ** 2, (1, 2), -7 % 3, 7 / 2], [7, 512, 2, -1, 3.5]);
@@ -111,6 +118,107 @@ async function setup() {
   order.push((await Promise.allSettled([Promise.reject(1), 2])).map(x => x.status));
   order.push(await Promise.race([new Promise(() => { }), 'fast']));
   check('async', order, ['a', 'b', 'c', 5, 'x', [1, 2, 3], ['rejected', 'fulfilled'], 'fast']);
+  await transcript('legacy syntax', async p => {
+    with ({ x: 1, f() { return this.x; } }) { p(x, f(), typeof x, typeof zz); x = 5; var q = x; p(q, (() => x)()); }
+    p([010, 0o17, 1_000], '\x41\101\0'.length, ((a) => a.raw[0])`\u{41}\n`, ((a) => a[0] === undefined)`\unicode`);
+    var \u0061bc = 3; p(abc, { \u{62}: 1 }.b, Object(Symbol.iterator).description, Symbol.keyFor(Symbol.for('k')));
+  }, [
+    "1 1 number undefined",
+    "5 5",
+    "[8,15,1000] 3 \\u{41}\\n true",
+    "3 1 Symbol.iterator k",
+  ]);
+  await transcript('iteration', async p => {
+    const it = (n, tag) => ({ [Symbol.iterator]() { let i = 0; return { next: () => ({ value: i, done: i++ >= n }), return() { p(tag + ' closed'); return {}; } }; } });
+    for (const x of it(3, 'a')) if (x === 1) break;
+    try { for (const x of it(3, 'b')) throw new Error('t'); } catch (e) { p(e.message); }
+    for (const x of it(2, 'c'));
+    (() => { for (const x of it(2, 'd')) { try { return x; } finally { p('fin'); } } })();
+    const [z] = it(5, 'e'); const [...r] = it(3, 'f'); p(z, r);
+    function* g() { try { const a = yield 1; p('got', a); yield* h(); yield 9; } catch (e) { p('caught', e); yield 7; } finally { p('cleanup'); } }
+    function* h() { const b = yield 2; p('inner', b); return 5; }
+    let q = g(); p(q.next(), q.next('A'), q.next('B'), q.return('R'), q.next());
+    q = g(); q.next(); p(q.throw('T'), q.next(), q.next());
+    q = g(); for (const v of q) { p('v', v); break; } p(q.next());
+    outer: for (const a of it(3, 'g')) { for (const b of it(3, 'h')) { if (b) continue outer; } if (a) break; }
+    function delay(v) { return new Promise(r => r(v)); }
+    async function* ag() { try { yield 1; yield delay(2); const x = yield 3; p('x', x); yield* [4, delay(5)]; yield* ag2(); return 'end'; } finally { p('ag cleanup'); } }
+    async function* ag2() { yield 'i1'; yield 'i2'; }
+    await (async () => {
+      for await (const v of ag()) p('for', v);
+      for await (const v of [1, delay(2), 3]) p('sync', v);
+      for await (const v of ag()) { p('brk', v); break; }
+      const k = ag(); p(await Promise.all([k.next(), k.next(), k.next(), k.next('X'), k.return('E'), k.next()]));
+      try { for await (const v of (async function* () { yield 1; throw new Error('boom'); })()) p(v); } catch (e) { p(e.message); }
+      const o = { async *m() { yield this.v; }, v: 42 }; p(await o.m().next());
+      class K { static async *s() { yield 's'; } } for await (const s of K.s()) p(s);
+      p(Object.prototype.toString.call(ag()), Object.prototype.toString.call(g()));
+    })();
+    {
+      let calls = 0; const src = { [Symbol.iterator]() { return { next() { calls++; return { done: true }; }, return() { p('no'); } }; } };
+      const [a, b, c] = src; p(a, b, c, calls);
+      function* gg() { try { yield 1; yield 2; } finally { p('gen closed'); } }
+      const [first] = gg(); p(first); const [...all] = gg(); p(all.length);
+    }
+  }, [
+    "a closed",
+    "b closed",
+    "t",
+    "fin",
+    "d closed",
+    "e closed",
+    "0 [0,1,2]",
+    "got A",
+    "inner B",
+    "cleanup",
+    "{\"value\":1,\"done\":false} {\"value\":2,\"done\":false} {\"value\":9,\"done\":false} {\"value\":\"R\",\"done\":true} {\"done\":true}",
+    "caught T",
+    "cleanup",
+    "{\"value\":7,\"done\":false} {\"done\":true} {\"done\":true}",
+    "v 1",
+    "cleanup",
+    "{\"done\":true}",
+    "h closed",
+    "h closed",
+    "h closed",
+    "for 1",
+    "for 2",
+    "for 3",
+    "x undefined",
+    "for 4",
+    "for 5",
+    "for i1",
+    "for i2",
+    "ag cleanup",
+    "sync 1",
+    "sync 2",
+    "sync 3",
+    "brk 1",
+    "ag cleanup",
+    "x X",
+    "ag cleanup",
+    "[{\"value\":1,\"done\":false},{\"value\":2,\"done\":false},{\"value\":3,\"done\":false},{\"value\":4,\"done\":false},{\"value\":\"E\",\"done\":true},{\"done\":true}]",
+    "1",
+    "boom",
+    "{\"value\":42,\"done\":false}",
+    "s",
+    "[object AsyncGenerator] [object Generator]",
+    "undefined undefined undefined 1",
+    "gen closed",
+    "1",
+    "gen closed",
+    "2",
+  ]);
+  await transcript('deferred parsing', async p => {
+    let source = 'var total = 0;';
+    for (let index = 0; index < 400; index++) source += `function f${index}(a, { b = ${index} } = {}) { const inner = () => { total += a + b; return x => x + total; }; return inner()(1); }\n`;
+    source += 'for (let index = 0; index < 3; index++) f399(index); class C { #v = 1; get v() { return this.#v + total; } static s = f1.length; } [total, new C().v, C.s, f2.toString().length, typeof f3]';
+    p(source.length > 20000, (0, eval)(source));
+    p(eval('1+1'), eval('if (true) { 5 }'), eval('({ a: 1 })').a);
+  }, [
+    "true [1200,1201,1,117,\"function\"]",
+    "2 5 1",
+  ]);
   console.log(failures ? `${failures} failures` : 'language: ok');
 }
 order.push('b');
