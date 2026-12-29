@@ -1,0 +1,58 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Phpromium\Browser;
+
+use Phpromium\Html\Text;
+use Phpromium\Net\HttpClient;
+use Phpromium\Net\Request;
+use Phpromium\Net\Response;
+use Phpromium\Net\Url;
+use RuntimeException;
+
+final class PageLoader
+{
+    public const HOME_URL = 'about:phpromium';
+
+    public function __construct(private readonly HttpClient $client, private readonly bool $isScripting) {}
+
+    public function load(Request $request, int $width): Page
+    {
+        $requested = $request->url;
+        try {
+            [$url, $markup] = $this->fetchMarkup($request);
+        } catch (RuntimeException $error) {
+            $url = $requested;
+            $markup = '<title>Error</title><body style="font-family:sans-serif;margin:60px"><h1>Something went wrong</h1><p>' . htmlspecialchars($error->getMessage());
+        }
+        $fragment = Url::fragment($requested);
+        if ($fragment !== '' && !str_contains($url, '#')) {
+            $url .= "#$fragment";
+        }
+
+        return new Page($this->client, $url, $markup, $width, $this->isScripting);
+    }
+
+    /** @return array{string,string} */
+    private function fetchMarkup(Request $request): array
+    {
+        if (Url::withoutFragment($request->url) === self::HOME_URL) {
+            return [$request->url, file_get_contents(__DIR__ . '/home.html')];
+        }
+        $response = $this->client->fetch($request);
+
+        return [$response->url, self::toMarkup($response)];
+    }
+
+    private static function toMarkup(Response $response): string
+    {
+        if (str_starts_with($response->type(), 'image/')) {
+            return '<body><img src="' . htmlspecialchars($response->url) . '">';
+        }
+        $body = Text::toUtf8($response->body);
+        $isMarkup = $response->type() === '' || preg_match('/html|xml/i', $response->type());
+
+        return $isMarkup ? $body : '<body><pre>' . htmlspecialchars($body) . '</pre>';
+    }
+}
