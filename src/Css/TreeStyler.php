@@ -54,7 +54,7 @@ final class TreeStyler
         }
         if (isset($node->attributes['placeholder']) && $candidates->rulesFor(self::PLACEHOLDER) !== []) {
             $selection = $this->selectAuthorRules($node, $path, $candidates, self::PLACEHOLDER);
-            $node->placeholderStyle = $selection->rules === [] ? null : $this->computer->compute($record, [], null, $selection->rules, null)->style;
+            $node->placeholderStyle = $selection->rules === [] ? null : $this->computer->compute($record, [], null, $selection->rules, null, new ContainerUnits($this->containers, $node))->style;
         }
         $this->counters->update($record->style, $depth);
         [$before, $after] = $this->resolvePseudoElements($node, $record, $path, $defaults, $candidates);
