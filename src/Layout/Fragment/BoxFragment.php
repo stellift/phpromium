@@ -1,0 +1,111 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Phpromium\Layout\Fragment;
+
+use Phpromium\Layout\Box;
+use Phpromium\Layout\BoxEdges;
+use Phpromium\Layout\BoxGeometry;
+use Phpromium\Layout\CollapsedMargin;
+use Phpromium\Layout\Grid\GridAreaLocator;
+
+final class BoxFragment extends Fragment
+{
+    /** @var list<Fragment> */
+    public array $children = [];
+    public float $naturalHeight = 0.0;
+    public ?float $firstBaseline = null;
+    public ?float $lastBaseline = null;
+    public bool $usesContainerHeight = false;
+    public bool $usesOwnHeight = false;
+    public bool $hasRelativeHeights = false;
+    public bool $hasOutOfFlow = false;
+    public CollapsedMargin $marginAfter;
+    public ?GridAreaLocator $gridAreas = null;
+    public float $overflowLeft = 0.0;
+    public float $overflowTop = 0.0;
+    public float $overflowRight = 0.0;
+    public float $overflowBottom = 0.0;
+
+    public function __construct(Box $box, float $width, float $height, public readonly BoxEdges $edges)
+    {
+        parent::__construct($box, $width, $height);
+        $this->marginAfter = new CollapsedMargin();
+    }
+
+    public function add(Fragment $child): void
+    {
+        $this->children[] = $child;
+        if ($child instanceof OutOfFlowFragment || ($child instanceof self && $child->hasOutOfFlow)) {
+            $this->hasOutOfFlow = true;
+        }
+    }
+
+    public function withHeight(float $height): self
+    {
+        $copy = clone $this;
+        $copy->height = $height;
+
+        return $copy;
+    }
+
+    public function noteBaselines(?float $first, ?float $last): void
+    {
+        $this->firstBaseline ??= $first;
+        $this->lastBaseline = $last ?? $this->lastBaseline;
+    }
+
+    public function shiftContents(float $dy): void
+    {
+        foreach ($this->children as $index => $child) {
+            $moved = clone $child;
+            $moved->y += $dy;
+            $this->children[$index] = $moved;
+        }
+        $this->firstBaseline = $this->firstBaseline === null ? null : $this->firstBaseline + $dy;
+        $this->lastBaseline = $this->lastBaseline === null ? null : $this->lastBaseline + $dy;
+    }
+
+    public function scrollableWidth(): float
+    {
+        return max($this->width - $this->edges->borderLeft - $this->edges->borderRight, $this->overflowRight - $this->edges->borderLeft);
+    }
+
+    public function scrollableHeight(): float
+    {
+        $borders = $this->edges->borderTop + $this->edges->borderBottom;
+
+        return max(max($this->height, $this->naturalHeight) - $borders, $this->overflowBottom - $this->edges->borderTop);
+    }
+
+    public function visibleWidth(): float
+    {
+        return max(0.0, $this->width - $this->edges->borderLeft - $this->edges->borderRight);
+    }
+
+    public function visibleHeight(): float
+    {
+        return max(0.0, $this->height - $this->edges->borderTop - $this->edges->borderBottom);
+    }
+
+    public function geometry(): BoxGeometry
+    {
+        $edges = $this->edges;
+
+        return new BoxGeometry(
+            x: $this->pageX,
+            y: $this->pageY,
+            width: $this->width,
+            outerWidth: $this->width,
+            contentX: $this->pageX + $edges->left,
+            contentY: $this->pageY + $edges->top,
+            contentWidth: max(0, $this->width - $edges->horizontal),
+            verticalEdges: $edges->vertical,
+            borderTop: $edges->borderTop,
+            borderRight: $edges->borderRight,
+            borderBottom: $edges->borderBottom,
+            borderLeft: $edges->borderLeft,
+        );
+    }
+}
