@@ -43,7 +43,7 @@ final class BoxDecorationPainter
             $paintColor = fn() => $this->canvas->fillRounded($this->insetShape($shape, $decoration->insets($decoration->colorClip)), $item->color);
             $decoration->colorClip === 'text' ? $this->paintThroughText($shape, $paintColor, $paintText) : $paintColor();
         }
-        $this->paintLayers($decoration, $shape, $area, $paintText);
+        $this->paintLayers($decoration, $shape, $area, $paintText, $item->node->style['color-scheme'] ?? 'normal');
         foreach (array_reverse($decoration->shadows) as $shadow) {
             if ($shadow->isInset) {
                 $this->paintInsetShadow($shadow, $this->insetShape($shape, $decoration->borders));
@@ -55,13 +55,13 @@ final class BoxDecorationPainter
      * @param array{float,float,float,float} $area
      * @param ?Closure(Canvas): void $paintText
      */
-    public function paintLayers(BoxDecoration $decoration, RoundedRectangle $shape, array $area, ?Closure $paintText = null): void
+    public function paintLayers(BoxDecoration $decoration, RoundedRectangle $shape, array $area, ?Closure $paintText = null, string $colorScheme = 'normal'): void
     {
         foreach (array_reverse($decoration->layers) as $layer) {
             [$top, $right, $bottom, $left] = $decoration->insets($layer->origin);
             $clip = $this->insetShape($shape, $decoration->insets($layer->clip));
             $positioningArea = [$area[0] + $left, $area[1] + $top, $area[2] - $left - $right, $area[3] - $top - $bottom];
-            $paintLayer = fn() => $this->backgrounds->paint($layer, $clip, $positioningArea, $decoration->fontSize);
+            $paintLayer = fn() => $this->backgrounds->paint($layer, $clip, $positioningArea, $decoration->fontSize, $colorScheme);
             $layer->clip === 'text' ? $this->paintThroughText($shape, $paintLayer, $paintText) : $paintLayer();
         }
     }

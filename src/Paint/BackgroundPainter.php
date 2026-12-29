@@ -16,6 +16,7 @@ use Phpromium\Graphics\TiledSource;
 use Phpromium\Layout\NaturalSize;
 use Phpromium\Paint\Style\BackgroundLayer;
 use Phpromium\Svg\Document;
+use Phpromium\Svg\SchemeStyles;
 
 final class BackgroundPainter
 {
@@ -28,7 +29,7 @@ final class BackgroundPainter
      * @param RoundedRectangle $clip in device pixels
      * @param array{float,float,float,float} $area left, top, width and height before the canvas transform
      */
-    public function paint(BackgroundLayer $layer, RoundedRectangle $clip, array $area, float $fontSize): void
+    public function paint(BackgroundLayer $layer, RoundedRectangle $clip, array $area, float $fontSize, string $colorScheme): void
     {
         [$left, $top, $areaWidth, $areaHeight] = $area;
         $image = $layer->url === null ? null : $this->images[$layer->url] ?? null;
@@ -50,18 +51,21 @@ final class BackgroundPainter
         if ($deviceWidth < 1 || $deviceHeight < 1) {
             return;
         }
-        $tile = $this->createTile($layer, $image, $deviceWidth, $deviceHeight, $scale, $fontSize);
+        $tile = $this->createTile($layer, $image, $deviceWidth, $deviceHeight, $scale, $fontSize, $colorScheme);
         $tile = $this->isMask ? new AlphaSource($tile) : $tile;
         $periodX = $layer->repeatX === 'no-repeat' ? null : max(1, (int) round(($width + $gapX) * $scale));
         $periodY = $layer->repeatY === 'no-repeat' ? null : max(1, (int) round(($height + $gapY) * $scale));
         $this->canvas->clipped($clip, fn() => $this->drawTiles($tile, $deviceLeft, $deviceTop, $periodX, $periodY));
     }
 
-    private function createTile(BackgroundLayer $layer, ?array $image, int $width, int $height, float $scale, float $fontSize): PixelSource
+    private function createTile(BackgroundLayer $layer, ?array $image, int $width, int $height, float $scale, float $fontSize, string $colorScheme): PixelSource
     {
-        return $image === null
-            ? PixelSourceCache::get("$layer->image:$width:$height:$scale:$fontSize", static fn() => $layer->gradient->createSource($width, $height, $scale, $fontSize))
-            : PixelSourceCache::get(md5($this->imageNamespace . $layer->url) . ":{$image['w']}:{$image['h']}:$width:$height", static fn() => self::scaleImage($image, $width, $height));
+        if ($image === null) {
+            return PixelSourceCache::get("$layer->image:$width:$height:$scale:$fontSize", static fn() => $layer->gradient->createSource($width, $height, $scale, $fontSize));
+        }
+        $scheme = isset($image['svg']) ? SchemeStyles::adapt($image['svg'], $colorScheme) : '';
+
+        return PixelSourceCache::get(md5($this->imageNamespace . $layer->url) . ":{$image['w']}:{$image['h']}:$width:$height:$scheme", static fn() => self::scaleImage($image, $width, $height));
     }
 
     private static function scaleImage(array $image, int $width, int $height): PixelSource

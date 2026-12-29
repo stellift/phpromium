@@ -4,9 +4,6 @@ declare(strict_types=1);
 
 namespace Phpromium\Svg;
 
-use Phpromium\Css\SheetParser;
-use Phpromium\Css\Stylesheet;
-use Phpromium\Css\Viewport;
 use Phpromium\Dom\Node;
 use Phpromium\Graphics\Canvas;
 use Phpromium\Graphics\DecodedImage;
@@ -42,17 +39,7 @@ final class Document
         if ($width !== null && $height !== null && ViewBox::of($root) === null) {
             $root->setAttribute('viewbox', "0 0 $width $height");
         }
-        $sheets = [];
-        foreach ($root->descendants() as $node) {
-            if ($node->tag === 'style') {
-                $sheets[] = SheetParser::parse($node->textContent());
-            }
-        }
-        $pageFontSize = Viewport::$rootFontSize;
-        $stylesheet = new Stylesheet();
-        $stylesheet->replaceSheets($sheets, [], '');
-        $stylesheet->apply($root);
-        Viewport::$rootFontSize = $pageFontSize;
+        SchemeStyles::applyTo($root);
 
         return new self($root);
     }
