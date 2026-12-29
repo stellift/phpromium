@@ -17,7 +17,8 @@ final class Theme
      * @param array{int,int,int,float} $muted
      * @param array{int,int,int,float} $accent
      * @param array{int,int,int,float} $hover
-     * @param array{int,int,int,float} $shadow
+     * @param array{int,int,int,float} $shadow the edge around the page: a shadow in the light, a glow in the dark
+     * @param array{int,int,int,float} $veil what the page fades to behind the palette
      */
     private function __construct(
         public readonly string $name,
@@ -32,6 +33,7 @@ final class Theme
         public readonly array $accent,
         public readonly array $hover,
         public readonly array $shadow,
+        public readonly array $veil,
         public readonly int $irisDensity,
     ) {}
 
@@ -53,17 +55,18 @@ final class Theme
     {
         return new self(
             'light',
-            ground: [223, 232, 241, 1.0],
-            haze: [194, 214, 234, 1.0],
+            ground: [221, 231, 242, 1.0],
+            haze: [193, 213, 235, 1.0],
             spark: self::IRIS,
             paper: [255, 255, 255, 1.0],
-            field: [241, 246, 251, 1.0],
-            line: [179, 197, 217, 1.0],
+            field: [242, 247, 252, 1.0],
+            line: [158, 181, 208, 1.0],
             ink: [13, 21, 38, 1.0],
-            muted: [70, 86, 111, 1.0],
-            accent: [8, 86, 160, 1.0],
-            hover: [16, 84, 170, 0.1],
-            shadow: [146, 170, 198, 1.0],
+            muted: [66, 82, 107, 1.0],
+            accent: [8, 80, 168, 1.0],
+            hover: [30, 91, 255, 0.08],
+            shadow: [139, 165, 197, 1.0],
+            veil: [160, 187, 219, 0.56],
             irisDensity: 24,
         );
     }
@@ -72,17 +75,18 @@ final class Theme
     {
         return new self(
             'dark',
-            ground: [10, 15, 28, 1.0],
-            haze: [21, 35, 63, 1.0],
-            spark: [40, 88, 138, 1.0],
-            paper: [27, 40, 68, 1.0],
-            field: [20, 30, 52, 1.0],
-            line: [38, 54, 87, 1.0],
-            ink: [233, 241, 251, 1.0],
-            muted: [154, 172, 203, 1.0],
-            accent: [116, 212, 255, 1.0],
-            hover: [150, 200, 255, 0.1],
-            shadow: [2, 4, 10, 1.0],
+            ground: [19, 28, 54, 1.0],
+            haze: [31, 49, 98, 1.0],
+            spark: [56, 108, 196, 1.0],
+            paper: [48, 67, 116, 1.0],
+            field: [31, 43, 78, 1.0],
+            line: [74, 97, 152, 1.0],
+            ink: [238, 244, 252, 1.0],
+            muted: [178, 193, 221, 1.0],
+            accent: [124, 214, 255, 1.0],
+            hover: [150, 190, 255, 0.12],
+            shadow: [62, 86, 150, 1.0],
+            veil: [14, 30, 82, 0.72],
             irisDensity: 22,
         );
     }

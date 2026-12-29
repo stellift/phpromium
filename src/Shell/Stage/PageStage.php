@@ -13,13 +13,11 @@ final class PageStage
 {
     public const DISSOLVE = 'dissolve';
     public const VEIL = 'veil';
-    private const NIGHT_TINT = [0, 4, 16, 1.0];
-    private const VEIL_DARKNESS = 0.45;
-    private const DARKNESS_STEPS = 32;
+    private const VEIL_STEPS = 24;
     private const CELL = 2;
 
-    /** @var array<int,array{string,string}> */
-    private static array $darkenings = [];
+    /** @var array<string,list<string>> */
+    private static array $fades = [];
     /** @var list<string> */
     private array $current = [];
     /** @var list<string> */
@@ -107,7 +105,7 @@ final class PageStage
         }
         $this->coveredKey = $isDissolving ? '' : $key;
 
-        return $this->covered = self::cover($rows, $veil);
+        return $this->covered = self::cover($rows, $veil, $theme->veil);
     }
 
     /**
@@ -145,27 +143,32 @@ final class PageStage
         return $rows;
     }
 
-    /** @return array{string,string} */
-    private static function darkening(int $step): array
+    /**
+     * @param array{int,int,int,float} $veil
+     * @return list<string> what each byte turns into, for blue, green and red
+     */
+    private static function fade(int $step, array $veil): array
     {
-        $remaining = 1 - self::VEIL_DARKNESS * $step / self::DARKNESS_STEPS;
+        $share = $veil[3] * $step / self::VEIL_STEPS;
+        $fade = static fn(int $target) => implode('', array_map(static fn(int $value) => chr((int) round($value + ($target - $value) * $share)), range(0, 255)));
 
-        return self::$darkenings[$step] ??= [
-            implode('', array_map(chr(...), range(0, 255))),
-            implode('', array_map(static fn(int $value) => chr((int) ($value * $remaining)), range(0, 255))),
-        ];
+        return self::$fades[implode(',', [$step, ...$veil])] ??= [$fade($veil[2]), $fade($veil[1]), $fade($veil[0])];
     }
 
     /**
      * @param list<string> $rows
+     * @param array{int,int,int,float} $veil
      * @return list<string>
      */
-    private static function cover(array $rows, float $share): array
+    private static function cover(array $rows, float $share, array $veil): array
     {
-        [$bytes, $darkened] = self::darkening((int) round($share * self::DARKNESS_STEPS));
-        $tint = Theme::pixels(self::NIGHT_TINT, intdiv(strlen($rows[0]), 4));
+        [$blue, $green, $red] = self::fade((int) round($share * self::VEIL_STEPS), $veil);
+        $bytes = implode('', array_map(chr(...), range(0, 255)));
+        $count = intdiv(strlen($rows[0]), 4);
+        [$blueMask, $greenMask, $redMask] = [str_repeat("\xff\0\0\0", $count), str_repeat("\0\xff\0\0", $count), str_repeat("\0\0\xff\0", $count)];
+        $known = [];
         foreach ($rows as $y => $row) {
-            $rows[$y] = strtr($row, $bytes, $darkened) | $tint;
+            $rows[$y] = $known[$row] ??= strtr($row, $bytes, $blue) & $blueMask | strtr($row, $bytes, $green) & $greenMask | strtr($row, $bytes, $red) & $redMask;
         }
 
         return $rows;

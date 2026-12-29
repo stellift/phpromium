@@ -31,7 +31,8 @@ final class PalettePainter
     {
         $width = $layout->panel->right - $layout->panel->left;
         $canvas = new Canvas($width, $layout->panel->bottom - $layout->panel->top);
-        $canvas->fillRect(0, 0, $width, $canvas->height, $theme->paper);
+        $canvas->fillRect(0, 0, $width, $canvas->height, $theme->line);
+        TabRow::round($canvas, new PixelBounds(1, 1, $width - 1, $canvas->height - 1), $theme->paper, PaletteLayout::RADIUS - 1);
         $this->paintInput($canvas, $palette->field, $theme);
         if ($palette->suggestions !== []) {
             for ($x = 14; $x < $width - 14; $x += 4) {
