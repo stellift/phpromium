@@ -52,8 +52,8 @@ const plugins = Object.assign([], { item: () => null, namedItem: () => null, ref
 const permissions = new Permissions();
 const clipboard = new Clipboard();
 class Navigator {
-  get userAgent() { return 'Mozilla/5.0 (X11; Linux) phpromium/0.2'; }
-  get appVersion() { return '5.0 (X11; Linux) phpromium/0.2'; }
+  get userAgent() { return `Mozilla/${native.browserVersion()}`; }
+  get appVersion() { return native.browserVersion(); }
   get appName() { return 'Netscape'; }
   get appCodeName() { return 'Mozilla'; }
   get product() { return 'Gecko'; }

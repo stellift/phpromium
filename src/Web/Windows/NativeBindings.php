@@ -8,6 +8,7 @@ use Phpromium\Css\MediaQuery;
 use Phpromium\Graphics\Font;
 use Phpromium\Js\Runtime\Conversions;
 use Phpromium\Js\Runtime\JsObject;
+use Phpromium\Net\UserAgent;
 use Phpromium\Web\Bindings;
 
 final class NativeBindings extends Bindings
@@ -26,6 +27,7 @@ final class NativeBindings extends Bindings
         $this->method($native, 'clearResources', 0, static function () use ($timings): void {
             $timings->resources = [];
         });
+        $this->method($native, 'browserVersion', 0, static fn() => UserAgent::PRODUCT);
         $this->method($native, 'matchesMedia', 1, fn(mixed $self, array $arguments) => MediaQuery::matches($this->string($arguments[0])));
         $this->method($native, 'textWidth', 3, fn(mixed $self, array $arguments) => $this->textWidth($this->string($arguments[0]), $this->string($arguments[1]), (float) $this->number($arguments[2])));
     }

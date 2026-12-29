@@ -45,7 +45,7 @@ final class Exchange
         $hasBody = $this->request->body !== '' || !in_array($this->request->method, ['GET', 'HEAD', 'OPTIONS'], true);
         $headers = [
             'host' => $authority,
-            'user-agent' => 'Mozilla/5.0 (X11; Linux) phpromium/0.2',
+            'user-agent' => UserAgent::VALUE,
             'accept' => 'text/html,text/css,image/png,*/*;q=0.5',
             'accept-language' => 'pt-BR,pt;q=0.9,en;q=0.8',
             'accept-encoding' => 'gzip',
