@@ -28,16 +28,21 @@ final class WebFontRegistry
         return self::$families === [];
     }
 
+    public static function has(string $family): bool
+    {
+        return isset(self::$families[self::normalize($family)]);
+    }
+
     /** @return list<WebFace> */
-    public static function select(string $family, int $weight, bool $isItalic): array
+    public static function select(string $family, int $weight, bool $isItalic, float $stretch): array
     {
         $faces = self::$families[self::normalize($family)] ?? [];
         if ($faces === []) {
             return [];
         }
-        $best = min(array_map(static fn(WebFace $face) => $face->traits->distance($weight, $isItalic), $faces));
+        $best = min(array_map(static fn(WebFace $face) => $face->traits->distance($weight, $isItalic, $stretch), $faces));
 
-        return array_values(array_filter($faces, static fn(WebFace $face) => $face->traits->distance($weight, $isItalic) === $best));
+        return array_values(array_filter($faces, static fn(WebFace $face) => $face->traits->distance($weight, $isItalic, $stretch) === $best));
     }
 
     public static function normalize(string $family): string

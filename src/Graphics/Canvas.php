@@ -108,7 +108,7 @@ final class Canvas
     {
         [$x, $baseline] = $this->transform->apply($x, $baseline);
         $scale = $this->transform->d;
-        TextRenderer::draw($this, $x, (int) round($baseline), $text, $font, $size * $scale, $color, $letterSpacing * $scale);
+        TextRenderer::draw($this, $x, (int) floor($baseline + 0.5), $text, $font, $size * $scale, $color, $letterSpacing * $scale);
     }
 
     /** @param array{w:int,h:int,rows:list<string>,alpha:bool} $image */

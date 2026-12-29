@@ -5,6 +5,14 @@ declare(strict_types=1);
 namespace Phpromium\Graphics;
 
 use Phpromium\Graphics\Cff\CffOutlines;
+use Phpromium\Graphics\Hinting\Autohinter;
+use Phpromium\Graphics\Shaping\Kerning;
+use Phpromium\Graphics\Shaping\LegacyKerning;
+use Phpromium\Graphics\Shaping\PairPositioning;
+use Phpromium\Graphics\Variation\AdvanceVariations;
+use Phpromium\Graphics\Variation\GlyphVariations;
+use Phpromium\Graphics\Variation\ItemVariationStore;
+use Phpromium\Graphics\Variation\VariationAxes;
 use Phpromium\Graphics\Woff\TransformedOutlines;
 use Phpromium\Graphics\Woff\Woff2File;
 use RuntimeException;
@@ -14,6 +22,8 @@ final class OpenTypeFile
     private const USES_TYPOGRAPHIC_METRICS = 0x80;
     private const DEFAULT_X_HEIGHT = 0.52;
     private const REQUIRED_TABLES = ['head', 'hhea', 'hmtx', 'cmap', 'maxp'];
+    private const OPTIONAL_TABLES = ['GPOS' => true, 'GDEF' => true, 'kern' => true, 'gvar' => true, 'HVAR' => true, 'GSUB' => true, 'COLR' => true, 'CPAL' => true];
+    private const VARIATION_STORE_VERSION = 0x00010003;
 
     public readonly int $unitsPerEm;
     public readonly float $ascent;
@@ -22,11 +32,23 @@ final class OpenTypeFile
     public readonly float $xHeight;
     public readonly float $averageWidth;
     public readonly float $maximumWidth;
+    public private(set) string $identity;
     /** @var array<int,int> */
     private readonly array $glyphsByCodepoint;
     private readonly BinaryReader $horizontalMetrics;
     private readonly int $horizontalMetricCount;
-    private readonly OutlineSource $outlines;
+    private readonly ?VariationAxes $axes;
+    private OutlineSource $outlines;
+    private ?AdvanceVariations $advanceVariations = null;
+    private ?Kerning $kerning = null;
+    private bool $hasLoadedKerning = false;
+    private ?Autohinter $hinter = null;
+    /** @var array<string,self> */
+    private array $instances = [];
+    /** @var list<float> */
+    private array $coordinates = [];
+    /** @var array<string,string> */
+    private readonly array $tables;
 
     public function __construct(string $data)
     {
@@ -36,6 +58,7 @@ final class OpenTypeFile
                 throw new RuntimeException("Font without the $tag table");
             }
         }
+        $this->identity = hash('xxh128', $tables['head'] . $tables['maxp'] . $tables['hmtx'] . strlen($data));
         $head = new BinaryReader($tables['head']);
         $horizontalHeader = new BinaryReader($tables['hhea']);
         $this->unitsPerEm = max(1, $head->uint16At(18));
@@ -51,6 +74,8 @@ final class OpenTypeFile
         $this->horizontalMetrics = new BinaryReader($tables['hmtx']);
         $this->glyphsByCodepoint = CharacterMap::parse($tables['cmap']);
         $this->outlines = self::createOutlines($tables, $head->uint16At(50) !== 0);
+        $this->axes = isset($tables['fvar']) ? VariationAxes::parse($tables['fvar'], $tables['avar'] ?? null) : null;
+        $this->tables = array_intersect_key($tables, self::OPTIONAL_TABLES);
     }
 
     /** @param array<string,string> $tables */
@@ -75,6 +100,11 @@ final class OpenTypeFile
         );
     }
 
+    public function hasAxis(string $tag): bool
+    {
+        return $this->axes?->has($tag) ?? false;
+    }
+
     public function hasGlyph(int $codepoint): bool
     {
         return ($this->glyphsByCodepoint[$codepoint] ?? 0) !== 0;
@@ -82,18 +112,99 @@ final class OpenTypeFile
 
     public function advance(int $codepoint): float
     {
-        $metric = min($this->glyphIndex($codepoint), $this->horizontalMetricCount - 1);
+        return $this->glyphAdvance($this->glyphIndex($codepoint));
+    }
 
-        return $this->horizontalMetrics->uint16At(4 * $metric) / $this->unitsPerEm;
+    public function glyphAdvance(int $glyph): float
+    {
+        $metric = min($glyph, $this->horizontalMetricCount - 1);
+        $width = $this->horizontalMetrics->uint16At(4 * $metric) + ($this->advanceVariations?->delta($glyph) ?? 0);
+
+        return $width / $this->unitsPerEm;
     }
 
     /** @return list<list<array{int|float,int|float,bool}>> */
     public function contours(int $codepoint): array
     {
-        return $this->outlines->contours($this->glyphIndex($codepoint));
+        return $this->glyphContours($this->glyphIndex($codepoint));
     }
 
-    private function glyphIndex(int $codepoint): int
+    /** @return list<list<array{int|float,int|float,bool}>> */
+    public function glyphContours(int $glyph): array
+    {
+        return $this->outlines->contours($glyph);
+    }
+
+    /** @return list<list<array{int|float,int|float,bool}>> */
+    public function hintedContours(int $codepoint, float $size): array
+    {
+        if ($this->outlines instanceof CffOutlines) {
+            return $this->contours($codepoint);
+        }
+        $this->hinter ??= new Autohinter($this->contours(...), $this->unitsPerEm);
+
+        return $this->hinter->hint($this->contours($codepoint), $size);
+    }
+
+    public function kerning(int $left, int $right): float
+    {
+        if (!$this->hasLoadedKerning) {
+            $this->hasLoadedKerning = true;
+            $this->kerning = $this->loadKerning();
+        }
+
+        return $this->kerning === null ? 0.0 : $this->kerning->between($this->glyphIndex($left), $this->glyphIndex($right)) / $this->unitsPerEm;
+    }
+
+    private function loadKerning(): ?Kerning
+    {
+        $pairs = isset($this->tables['GPOS']) ? PairPositioning::fromTable($this->tables['GPOS'], $this->layoutVariations()) : null;
+
+        return $pairs ?? (isset($this->tables['kern']) ? new LegacyKerning($this->tables['kern']) : null);
+    }
+
+    private function layoutVariations(): ?ItemVariationStore
+    {
+        $definitions = new BinaryReader($this->tables['GDEF'] ?? '');
+        $offset = $definitions->uint32At(0) >= self::VARIATION_STORE_VERSION ? $definitions->uint32At(14) : 0;
+
+        return $offset === 0 || $this->coordinates === [] ? null : new ItemVariationStore($this->tables['GDEF'], $offset, $this->coordinates);
+    }
+
+    /** @param array<string,float> $settings axis values by tag */
+    public function instance(array $settings): self
+    {
+        $coordinates = $this->axes?->normalize($settings) ?? [];
+        if (array_filter($coordinates) === []) {
+            return $this;
+        }
+
+        return $this->instances[implode(',', $coordinates)] ??= $this->vary($coordinates);
+    }
+
+    /** @param list<float> $coordinates */
+    private function vary(array $coordinates): self
+    {
+        $instance = clone $this;
+        $instance->instances = [];
+        $instance->hinter = $instance->kerning = null;
+        $instance->hasLoadedKerning = false;
+        $instance->coordinates = $coordinates;
+        $instance->identity .= ',' . implode(',', $coordinates);
+        $instance->advanceVariations = isset($this->tables['HVAR']) ? new AdvanceVariations($this->tables['HVAR'], $coordinates) : null;
+        if (isset($this->tables['gvar'])) {
+            $instance->outlines = $this->outlines->varied(new GlyphVariations($this->tables['gvar'], $coordinates));
+        }
+
+        return $instance;
+    }
+
+    public function table(string $tag): ?string
+    {
+        return $this->tables[$tag] ?? null;
+    }
+
+    public function glyphIndex(int $codepoint): int
     {
         return $this->glyphsByCodepoint[$codepoint] ?? 0;
     }

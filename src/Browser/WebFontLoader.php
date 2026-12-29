@@ -9,6 +9,7 @@ use Phpromium\Css\UnicodeRanges;
 use Phpromium\Dom\Node;
 use Phpromium\Graphics\FaceTraits;
 use Phpromium\Graphics\Font;
+use Phpromium\Graphics\FontRequest;
 use Phpromium\Graphics\OpenTypeFile;
 use Phpromium\Graphics\WebFace;
 use Phpromium\Graphics\WebFontRegistry;
@@ -96,7 +97,7 @@ final class WebFontLoader
             if (!$transfer->hasSucceeded()) {
                 throw $transfer->error ?? new NetworkException("HTTP {$transfer->response->status} at {$transfer->response->url}");
             }
-            WebFontRegistry::add($face->family, new WebFace(new OpenTypeFile($transfer->response->body), FaceTraits::fromDescriptors($face->weight, $face->style)));
+            WebFontRegistry::add($face->family, new WebFace(new OpenTypeFile($transfer->response->body), FaceTraits::fromDescriptors($face->weight, $face->style, $face->stretch)));
 
             return true;
         } catch (RuntimeException $error) {
@@ -119,11 +120,11 @@ final class WebFontLoader
         $usages = $codepoints = [];
         self::collectUsage($document, $usages, $codepoints);
         $needed = [];
-        foreach ($usages as [$families, $weight, $slant]) {
+        foreach ($usages as [$families, $weight, $slant, $stretch]) {
             foreach (explode(',', $families) as $family) {
                 $candidates = $byFamily[WebFontRegistry::normalize($family)] ?? [];
                 if ($candidates !== []) {
-                    $needed += self::closestFaces($candidates, Font::numericWeight($weight), $slant !== 'normal');
+                    $needed += self::closestFaces($candidates, Font::numericWeight($weight), $slant !== 'normal', FontRequest::parseStretch($stretch));
                     break;
                 }
             }
@@ -136,9 +137,9 @@ final class WebFontLoader
      * @param list<FontFace> $faces
      * @return array<int,FontFace>
      */
-    private static function closestFaces(array $faces, int $weight, bool $isItalic): array
+    private static function closestFaces(array $faces, int $weight, bool $isItalic, float $stretch): array
     {
-        $distances = array_map(static fn(FontFace $face) => FaceTraits::fromDescriptors($face->weight, $face->style)->distance($weight, $isItalic), $faces);
+        $distances = array_map(static fn(FontFace $face) => FaceTraits::fromDescriptors($face->weight, $face->style, $face->stretch)->distance($weight, $isItalic, $stretch), $faces);
         $closest = [];
         foreach (array_keys($distances, min($distances), true) as $index) {
             $closest[spl_object_id($faces[$index])] = $faces[$index];
@@ -148,7 +149,7 @@ final class WebFontLoader
     }
 
     /**
-     * @param array<string,array{string,string,string}> $usages
+     * @param array<string,array{string,string,string,string}> $usages
      * @param array<int,true> $codepoints
      */
     private static function collectUsage(Node $document, array &$usages, array &$codepoints): void
@@ -160,7 +161,7 @@ final class WebFontLoader
                 if ($families === '') {
                     continue;
                 }
-                $usage = [$families, $styled->style['font-weight'], $styled->style['font-style']];
+                $usage = [$families, $styled->style['font-weight'], $styled->style['font-style'], $styled->style['font-stretch'] ?? 'normal'];
                 $usages[implode('|', $usage)] = $usage;
                 $texts[] = $styled === $node && $node->tag === Node::TEXT ? $node->text : ($styled === $node ? '' : $styled->textContent());
             }

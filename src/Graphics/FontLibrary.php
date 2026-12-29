@@ -16,6 +16,35 @@ final class FontLibrary
     /** @var array<string,string>|null */
     private static ?array $pathsByName = null;
 
+    /** @var array<string,string>|null */
+    private static ?array $pathsByStem = null;
+    /** @var array<string,OpenTypeFile> */
+    private static array $files = [];
+
+    public static function load(string $path): OpenTypeFile
+    {
+        return self::$files[$path] ??= new OpenTypeFile((string) file_get_contents($path));
+    }
+
+    public static function find(string $stem): ?string
+    {
+        self::$pathsByStem ??= self::indexByStem();
+
+        return self::$pathsByStem[strtolower($stem)] ?? null;
+    }
+
+    /** @return array<string,string> */
+    private static function indexByStem(): array
+    {
+        self::$pathsByName ??= self::indexInstalledFonts();
+        $paths = [];
+        foreach (self::$pathsByName as $name => $path) {
+            $paths[strtolower(substr($name, 0, strrpos($name, '.')))] ??= $path;
+        }
+
+        return $paths;
+    }
+
     public static function locate(string $family, bool $isBold, bool $isItalic): string
     {
         self::$pathsByName ??= self::indexInstalledFonts();
