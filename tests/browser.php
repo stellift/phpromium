@@ -112,6 +112,9 @@ $check('pushState muda o endereço', str_ends_with($read('page')->url, 'interact
 $click('#go');
 $check('location navega', $read('page')->url === 'about:phpromium');
 
+$call('navigate', new Request('file://' . __DIR__ . '/web/names.html'));
+$check('ids and names are globals', $node('result')->textContent() === 'DIV object true|IMG|undefined|own|undefined|2|undefined|DIV true false|gone');
+
 $call('navigate', new Request('file://' . __DIR__ . '/web/scroller.html'));
 $call('press', 5, 50, 60);
 $check('wheel scrolls the inner scroller', $node('inner')->scrollY === 70.0 && $read('scroll') === 0.0);

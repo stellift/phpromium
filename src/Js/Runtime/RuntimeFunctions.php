@@ -36,9 +36,12 @@ final class RuntimeFunctions
 
     public function declareGlobal(string $name): void
     {
-        if (!$this->global->has($name)) {
-            $this->global->set($name, null);
+        for ($object = $this->global; $object !== null; $object = $object->prototype) {
+            if ($object->hasOwn($name)) {
+                return;
+            }
         }
+        $this->global->set($name, null);
     }
 
     public function typeofGlobal(string $name): string

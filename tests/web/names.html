@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<div id="box"></div><img name="photo"><input name="field"><div id="taken"></div><div id="declared"></div><p class="t" id="twin"></p><p id="twin"></p><div id="toString2"></div>
+<div id="result"></div>
+<script>
+var results = [`${box.tagName} ${typeof box} ${'box' in window}`, window.photo.tagName, typeof field];
+taken = 'own';
+var declared;
+results.push(taken, typeof declared, twin.length, typeof missing);
+const added = document.createElement('div');
+added.id = 'later';
+const before = typeof later;
+document.body.append(added);
+results.push(`${later.tagName} ${before === 'undefined'} ${Object.hasOwn(window, 'later')}`);
+added.remove();
+results.push(typeof later === 'undefined' ? 'gone' : 'kept');
+document.getElementById('result').textContent = results.join('|');
+</script>

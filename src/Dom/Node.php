@@ -20,6 +20,8 @@ final class Node
     public const MATHML_NAMESPACE = 'http://www.w3.org/1998/Math/MathML';
 
     public static int $version = 0;
+    /** @var array<string,true> every id and name given to an element so far */
+    public static array $usedNames = [];
     private static ?Node $inertDocument = null;
 
     /** @var list<Node> */
@@ -53,6 +55,12 @@ final class Node
         public string $text = '',
         public readonly string $namespace = self::HTML_NAMESPACE,
     ) {
+        if (isset($attributes['id'])) {
+            self::$usedNames[$attributes['id']] = true;
+        }
+        if (isset($attributes['name'])) {
+            self::$usedNames[$attributes['name']] = true;
+        }
         if ($tag === 'template' && $namespace === self::HTML_NAMESPACE) {
             $this->content = new self(self::FRAGMENT);
             $this->content->ownerDocument = self::inertDocument();
@@ -205,6 +213,9 @@ final class Node
     public function setAttribute(string $name, string $value): void
     {
         $this->attributes[$name] = $value;
+        if ($name === 'id' || $name === 'name') {
+            self::$usedNames[$value] = true;
+        }
         $this->classes = null;
         self::$version++;
     }

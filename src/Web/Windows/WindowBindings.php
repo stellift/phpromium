@@ -6,6 +6,7 @@ namespace Phpromium\Web\Windows;
 
 use Phpromium\Css\Viewport;
 use Phpromium\Js\Runtime\Conversions;
+use Phpromium\Js\Runtime\FallbackObject;
 use Phpromium\Js\Runtime\JsNull;
 use Phpromium\Js\Runtime\JsObject;
 use Phpromium\Js\Runtime\NativeFunction;
@@ -16,7 +17,8 @@ final class WindowBindings extends Bindings
 {
     public function install(JsObject $global): void
     {
-        $global->prototype = $this->interface('Window', 'EventTarget');
+        $global->prototype = $window = $this->interface('Window', 'EventTarget');
+        $window->prototype = new FallbackObject($window->prototype, (new NamedElements($this->host))->find(...));
         foreach (['window', 'self', 'top', 'parent', 'frames'] as $name) {
             $this->getter($global, $name, static fn() => $global, static fn(mixed $self, mixed $value) => $global->define($name, $value));
         }
