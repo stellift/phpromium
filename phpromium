@@ -5,4 +5,5 @@ declare(strict_types=1);
 
 require __DIR__ . '/src/autoload.php';
 
+Phpromium\Platform\OpcodeCache::enable();
 exit(Phpromium\Cli::main(array_slice($argv, 1)));
