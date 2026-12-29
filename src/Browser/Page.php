@@ -4,31 +4,28 @@ declare(strict_types=1);
 
 namespace Phpromium\Browser;
 
-use Phpromium\Css\MediaQuery;
 use Phpromium\Css\Stylesheet;
 use Phpromium\Dom\Node;
-use Phpromium\Graphics\Png;
 use Phpromium\Html\Parser;
 use Phpromium\Layout\LayoutEngine;
 use Phpromium\Net\HttpClient;
+use Phpromium\Net\ParallelFetcher;
 use Phpromium\Net\Url;
-use RuntimeException;
 
 final class Page
 {
-    private const MAX_STYLESHEETS = 12;
-    private const STYLESHEET_TIMEOUT = 6;
-    private const IMAGE_TIMEOUT = 5;
-
     public readonly Node $document;
     public readonly ResourceLoader $resources;
     public LayoutEngine $layout;
+    public readonly ImageLoader $imageLoader;
     /** @var array<string,array> */
-    public array $images = [];
-    /** @var array<string,true> */
-    private array $requestedImages = [];
-    private Stylesheet $stylesheet;
-    private string $stylesheetSignature = '';
+    public array $images {
+        get => $this->imageLoader->images;
+    }
+    private bool $hasNewFonts = false;
+    public readonly Stylesheet $stylesheet;
+    private readonly StylesheetLoader $stylesheets;
+    private readonly WebFontLoader $fonts;
 
     public string $baseUrl {
         get {
@@ -46,6 +43,10 @@ final class Page
     {
         $this->document = Parser::parseDocument($markup, $isScripting);
         $this->resources = new ResourceLoader($client, $url);
+        $this->imageLoader = new ImageLoader($this->resources, new ParallelFetcher($client));
+        $this->stylesheet = new Stylesheet();
+        $this->stylesheets = new StylesheetLoader($this->resources);
+        $this->fonts = new WebFontLoader($this->resources);
         $this->refresh();
     }
 
@@ -57,82 +58,47 @@ final class Page
     public function resize(int $width): void
     {
         $this->width = $width;
-        $this->stylesheetSignature = '';
+        $this->stylesheets->forget();
         $this->refresh();
     }
 
     public function refresh(): void
     {
-        $this->loadStylesheets();
-        $this->stylesheet->apply($this->root(), []);
+        $this->stylesheets->load($this->document, $this->baseUrl, $this->stylesheet);
+        $this->stylesheet->apply($this->root());
+        $this->fonts->forgetPlan();
         $this->relayout();
     }
 
     public function relayout(): void
     {
-        foreach ($this->document->descendants() as $node) {
-            $node->intrinsic = null;
-        }
         $this->layout = new LayoutEngine($this->images, $this->width);
         $this->layout->run($this->root());
+        $this->imageLoader->fit($this->layout);
     }
 
-    private function loadStylesheets(): void
+    public function loadNextImage(float $scroll = 0): bool
     {
-        $sources = array_values(array_filter($this->document->descendants(), self::isStylesheet(...)));
-        $signature = md5(implode("\0", array_map(static fn(Node $node) => $node->attribute('href') ?? $node->textContent(), $sources)));
-        if ($signature === $this->stylesheetSignature) {
-            return;
-        }
-        $this->stylesheetSignature = $signature;
-        $this->stylesheet = new Stylesheet();
-        $remaining = self::MAX_STYLESHEETS;
-        foreach ($sources as $node) {
-            if ($node->tag === 'style') {
-                $this->stylesheet->parse($node->textContent());
-            } elseif ($remaining-- > 0) {
-                $this->loadLinkedStylesheet($node->attribute('href'));
-            }
-        }
-    }
-
-    private static function isStylesheet(Node $node): bool
-    {
-        $isLink = $node->tag === 'link' && $node->attribute('href')
-            && in_array('stylesheet', explode(' ', strtolower($node->attribute('rel') ?? '')), true);
-
-        return ($isLink || $node->tag === 'style') && MediaQuery::matches($node->attribute('media') ?? '');
-    }
-
-    private function loadLinkedStylesheet(string $reference): void
-    {
-        try {
-            $this->stylesheet->parse($this->resources->load($this->baseUrl, $reference, self::STYLESHEET_TIMEOUT)->body);
-        } catch (RuntimeException $error) {
-            fwrite(STDERR, "css: {$error->getMessage()}\n");
-        }
-    }
-
-    public function loadNextImage(): bool
-    {
-        foreach ($this->document->descendants() as $node) {
-            $source = $node->tag === 'img' ? (string) $node->attribute('src') : '';
-            if ($source !== '' && !isset($this->requestedImages[$source])) {
-                $this->requestedImages[$source] = true;
-                $this->loadImage($source);
-                return true;
-            }
+        if ($this->fonts->loadNext($this->stylesheet->fontFaces, $this->document, $this->baseUrl)) {
+            return $this->hasNewFonts = true;
         }
 
-        return false;
+        return $this->imageLoader->advance($this->document, $this->layout, $this->baseUrl, $scroll);
     }
 
-    private function loadImage(string $source): void
+    public function takeNewResources(): bool
     {
-        try {
-            $this->images[$source] = Png::decode($this->resources->load($this->baseUrl, $source, self::IMAGE_TIMEOUT)->body);
-        } catch (RuntimeException) {
-            unset($this->images[$source]);
+        $hasNewFonts = $this->hasNewFonts;
+        $this->hasNewFonts = false;
+
+        return $this->imageLoader->takeNewImages() || $hasNewFonts;
+    }
+
+    public function loadImages(float $deadline, float $scroll = 0): void
+    {
+        while ($this->loadNextImage($scroll) && microtime(true) < $deadline);
+        if ($this->takeNewResources()) {
+            $this->relayout();
         }
     }
 

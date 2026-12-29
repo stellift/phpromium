@@ -19,11 +19,29 @@ final class ResourceLoader
 
     public function load(string $baseUrl, string $reference, float $timeout): Response
     {
+        $request = $this->request($baseUrl, $reference, $timeout);
+
+        return $this->accept($request->url, $this->cache[$request->url] ?? $this->client->fetch($request));
+    }
+
+    public function request(string $baseUrl, string $reference, float $timeout): Request
+    {
         $url = Url::resolve($baseUrl, $reference);
         if (Url::isLocalFile($url) && !Url::isLocalFile($this->pageUrl)) {
             throw new NetworkException('Access to local file blocked');
         }
-        $response = $this->cache[$url] ??= $this->client->fetch(new Request($url, timeout: $timeout));
+
+        return new Request($url, timeout: $timeout);
+    }
+
+    public function cached(string $url): ?Response
+    {
+        return $this->cache[$url] ?? null;
+    }
+
+    public function accept(string $url, Response $response): Response
+    {
+        $this->cache[$url] = $response;
         if ($response->status >= 400) {
             throw new NetworkException("HTTP {$response->status} at $url");
         }
