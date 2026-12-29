@@ -9,8 +9,10 @@ use RuntimeException;
 
 final class MathExpression
 {
-    private const TOKEN = '/calc|min|max|clamp|(?<![\w%).])[+-]?[\d.]+[a-z%]*|[\d.]+[a-z%]*|[-+*\/(),]/i';
-    private const FUNCTIONS = ['calc', 'min', 'max', 'clamp'];
+    private const TOKEN = '/[a-z][a-z-]*(?=\()|(?<![\w%).])[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?[a-z%]*|[-+*\/(),]|[a-z][a-z-]*/i';
+    private const FUNCTIONS = ['calc', 'min', 'max', 'clamp', 'round', 'mod', 'rem', 'abs', 'sign', 'hypot', 'sqrt', 'pow'];
+    private const ROUNDING_STRATEGIES = ['nearest', 'up', 'down', 'to-zero'];
+    private const CONSTANTS = ['pi' => M_PI, 'e' => M_E, 'infinity' => INF];
 
     private int $position = 0;
 
@@ -62,12 +64,14 @@ final class MathExpression
         if ($token === '(') {
             return $this->evaluateArguments()[0];
         }
-        if (in_array($token, self::FUNCTIONS, true)) {
+        $name = strtolower($token);
+        if (in_array($name, self::FUNCTIONS, true)) {
             $this->position++;
-            return self::call($token, $this->evaluateArguments());
+            return $this->call($name);
         }
 
-        return Length::resolve($token, $this->fontSize, $this->percentageBase)
+        return self::CONSTANTS[$name]
+            ?? Length::resolve($token, $this->fontSize, $this->percentageBase)
             ?? throw new RuntimeException("Invalid operand: $token");
     }
 
@@ -83,14 +87,41 @@ final class MathExpression
         return $arguments;
     }
 
-    /** @param non-empty-list<float> $arguments */
-    private static function call(string $function, array $arguments): float
+    private function call(string $function): float
     {
+        $strategy = $function === 'round' ? $this->consumeOperator(...self::ROUNDING_STRATEGIES) : null;
+        if ($strategy !== null) {
+            $this->consumeOperator(',');
+        }
+        $arguments = $this->evaluateArguments();
+        $first = $arguments[0];
+        $second = $arguments[1] ?? 1.0;
+
         return match ($function) {
             'min' => min($arguments),
             'max' => max($arguments),
-            'clamp' => max($arguments[0], min($arguments[1] ?? INF, $arguments[2] ?? INF)),
-            default => $arguments[0],
+            'clamp' => max($first, min($arguments[1] ?? INF, $arguments[2] ?? INF)),
+            'round' => self::round($first, $second, $strategy ?? 'nearest'),
+            'mod' => $first - $second * floor($first / $second),
+            'rem' => fmod($first, $second),
+            'abs' => abs($first),
+            'sign' => (float) ($first <=> 0.0),
+            'hypot' => sqrt(array_sum(array_map(static fn(float $side) => $side * $side, $arguments))),
+            'sqrt' => sqrt($first),
+            'pow' => $first ** $second,
+            default => $first,
+        };
+    }
+
+    private static function round(float $value, float $step, string $strategy): float
+    {
+        $steps = $value / $step;
+
+        return $step * match ($strategy) {
+            'up' => ceil($steps),
+            'down' => floor($steps),
+            'to-zero' => $steps < 0 ? ceil($steps) : floor($steps),
+            default => floor($steps + .5),
         };
     }
 
