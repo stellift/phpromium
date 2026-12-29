@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Phpromium\Dom;
 
+use Phpromium\Net\Request;
+use Phpromium\Net\Url;
+
 final class FormControl
 {
     private const BUTTON_TYPES = ['submit', 'image', 'button', 'reset', 'file'];
@@ -12,6 +15,30 @@ final class FormControl
     public static function type(Node $control): string
     {
         return strtolower($control->attribute('type') ?? '');
+    }
+
+    public static function owner(Node $control): ?Node
+    {
+        $id = $control->attribute('form');
+        if ($id === null) {
+            return $control->closest('form');
+        }
+
+        return $control->root()->findDescendant(static fn(Node $node) => $node->tag === 'form' && $node->attribute('id') === $id);
+    }
+
+    public static function labelled(Node $label): ?Node
+    {
+        $id = $label->attribute('for');
+        $isLabelable = static fn(Node $node) => in_array($node->tag, ['button', 'input', 'meter', 'output', 'progress', 'select', 'textarea'], true);
+
+        return $id === null ? $label->findDescendant($isLabelable) : $label->root()->findDescendant(static fn(Node $node) => $node->attribute('id') === $id && $isLabelable($node));
+    }
+
+    /** @return list<Node> */
+    public static function labels(Node $control): array
+    {
+        return array_values(array_filter($control->root()->descendants(), static fn(Node $node) => $node->tag === 'label' && self::labelled($node) === $control));
     }
 
     public static function isTickable(Node $control): bool
@@ -81,23 +108,45 @@ final class FormControl
             return;
         }
         foreach ($root->descendants() as $other) {
-            if ($other->tag === 'input' && $other->attribute('name') === $control->attribute('name')) {
+            if (self::type($other) === 'radio' && $other->tag === 'input' && ($other === $control || ($control->attribute('name') !== null && $other->attribute('name') === $control->attribute('name') && self::owner($other) === self::owner($control)))) {
                 $other->removeAttribute('checked');
             }
         }
         $control->setAttribute('checked', '');
     }
 
-    public static function encodeForm(Node $form, ?Node $submitter): string
+    /** @return list<array{string,string}> */
+    public static function entries(Node $form, ?Node $submitter): array
     {
-        $pairs = [];
-        foreach ($form->descendants() as $control) {
-            if (self::isSuccessful($control, $submitter)) {
-                $pairs[] = urlencode($control->attribute('name')) . '=' . urlencode(self::value($control));
+        $entries = [];
+        foreach ($form->root()->descendants() as $control) {
+            if (self::isSuccessful($control, $submitter) && self::owner($control) === $form) {
+                $entries[] = [$control->attribute('name'), self::value($control)];
             }
         }
 
-        return implode('&', $pairs);
+        return $entries;
+    }
+
+    public static function encodeForm(Node $form, ?Node $submitter): string
+    {
+        return implode('&', array_map(static fn(array $entry) => urlencode($entry[0]) . '=' . urlencode($entry[1]), self::entries($form, $submitter)));
+    }
+
+    public static function submission(Node $form, ?Node $submitter, string $baseUrl): ?Request
+    {
+        $url = Url::resolve($baseUrl, $submitter?->attribute('formaction') ?? $form->attribute('action') ?? '');
+        $method = strtolower($submitter?->attribute('formmethod') ?? $form->attribute('method') ?? '');
+        if (!Url::isHttp($url) || $method === 'dialog') {
+            return null;
+        }
+        $encoding = strtolower($submitter?->attribute('formenctype') ?? $form->attribute('enctype') ?? '');
+
+        return match (true) {
+            $method !== 'post' => new Request(preg_replace('/[?#].*/s', '', $url) . '?' . self::encodeForm($form, $submitter)),
+            $encoding === 'multipart/form-data' => Request::multipart($url, self::entries($form, $submitter)),
+            default => Request::form($url, self::encodeForm($form, $submitter)),
+        };
     }
 
     private static function isSuccessful(Node $control, ?Node $submitter): bool
