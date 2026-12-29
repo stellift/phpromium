@@ -8,6 +8,8 @@ final class StyleComputer
 {
     private const WIDE_KEYWORDS = ['inherit' => true, 'initial' => true, 'unset' => true, 'revert' => true, 'revert-layer' => true];
 
+    public private(set) bool $usesFontUnits = false;
+
     /**
      * @param array<string,Keyframes> $keyframes
      * @param array<string,RegisteredProperty> $registeredProperties
@@ -170,7 +172,25 @@ final class StyleComputer
             $style['text-decoration'] = 'none';
         }
 
-        return ComputedValues::finish($style, $declared, $parent->style);
+        return $this->finish($style, $declared, $parent->style);
+    }
+
+    /**
+     * @param array<string,mixed> $style
+     * @param array<string,string> $declared
+     * @param array<string,mixed> $parentStyle
+     * @return array<string,mixed>
+     */
+    private function finish(array $style, array $declared, array $parentStyle): array
+    {
+        if (!FontUnits::areIn($declared)) {
+            return ComputedValues::finish($style, $declared, $parentStyle);
+        }
+        $this->usesFontUnits = true;
+        $declared = FontUnits::resolveFontSize($declared, $parentStyle);
+        $declared = FontUnits::resolve($declared, ComputedValues::finish($declared + $style, $declared, $parentStyle));
+
+        return ComputedValues::finish($declared + $style, $declared, $parentStyle);
     }
 
     /** @param array<string,mixed> $style */

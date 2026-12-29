@@ -93,6 +93,14 @@ final class Stylesheet
         $styler->apply($root, $this->root, $this->rules, $this->path);
     }
 
+    public function adoptNewFonts(Node $root): void
+    {
+        if ($this->computer->usesFontUnits) {
+            $this->root = $this->computer->createRoot();
+            $this->apply($root);
+        }
+    }
+
     private static function userAgentRules(bool $isQuirky): RuleSet
     {
         return self::$userAgentRules[(int) $isQuirky] ??= new RuleSet(array_map(

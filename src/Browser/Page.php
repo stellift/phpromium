@@ -137,6 +137,9 @@ final class Page
     {
         $hasNewFonts = $this->hasNewFonts;
         $this->hasNewFonts = false;
+        if ($hasNewFonts) {
+            $this->stylesheet->adoptNewFonts($this->root());
+        }
 
         return $this->imageLoader->takeNewImages() || $hasNewFonts;
     }
