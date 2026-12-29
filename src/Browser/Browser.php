@@ -69,6 +69,7 @@ final class Browser
     private bool $isRunning = false;
     private bool $isShellBusy = false;
     private bool $isFetching = false;
+    private bool $hasNewPage = false;
 
     public function __construct(private int $width, int $height, private readonly bool $isScripting, ?Shell $shell = null)
     {
@@ -133,6 +134,7 @@ final class Browser
         $this->tab = $this->shell->tabs->active;
         $this->tab->url = $url;
         $this->shell->attach($display);
+        Url::isHttp($url) || $this->shell->tick();
         $this->client->onWait = $this->keepShellAlive(...);
         $this->events = new EventQueue($this->window);
         $this->window->setTitle('phpromium');
@@ -148,6 +150,13 @@ final class Browser
             $this->nextBusyRepaint = max($this->nextBusyRepaint, microtime(true) + self::BUSY_REPAINT_INTERVAL);
             $this->scripts?->runDueTasks();
             $this->followScriptNavigation();
+            $this->obeyShell();
+            if ($this->page === null) {
+                $this->isRunning && $this->reload();
+                continue;
+            }
+            $hasInput = $hasInput || $this->hasNewPage;
+            $this->hasNewPage = false;
             $isDirty = ($hasInput || microtime(true) >= $this->nextRepaint) && $this->update() || $hasInput;
             if (!$isDirty) {
                 $hasPendingImages = $this->page->loadNextImage($this->scroll);
@@ -236,6 +245,7 @@ final class Browser
     {
         while ($this->isRunning || $this->window === null) {
             $command = $this->shell->takeCommand();
+            $this->hasNewPage = $this->hasNewPage || $command !== null || $this->isLeavingPage();
             if ($this->shell->tabs->active !== $this->tab) {
                 $this->switchTab($this->shell->tabs->active);
             } elseif ($command !== null) {
@@ -281,7 +291,6 @@ final class Browser
             $this->restoredScroll = $scroll;
             $this->scrollTo($scroll);
         }
-        $this->page === null || $this->paint();
     }
 
     private function stayResponsive(): void

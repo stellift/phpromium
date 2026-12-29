@@ -108,7 +108,6 @@ final class Shell
     public function attach(Display $display): void
     {
         $this->view->display = $display;
-        $this->view->flush();
     }
 
     /** @return bool whether tabs of a session that ended badly were brought back */
@@ -201,7 +200,6 @@ final class Shell
         $tab->url = $url;
         $this->isBare || $this->loading->start();
         $this->setStatus('');
-        $this->tick();
     }
 
     public function stopLoading(Tab $tab, string $url): void
@@ -321,7 +319,9 @@ final class Shell
 
     private function moveSidebar(): void
     {
-        $this->rearrange();
+        if ((int) round($this->motion->value(self::SIDEBAR)) !== $this->view->layout->sidebarWidth) {
+            $this->rearrange();
+        }
         if (!$this->motion->isMoving(self::SIDEBAR) && !$this->isResizing) {
             $this->viewportWidth = $this->view->layout->pageWidth();
         }
