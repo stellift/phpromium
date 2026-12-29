@@ -12,7 +12,7 @@ final class SelectorParser
         . '(?<tag>(?:(?:\*|[\w-]*)\|)?(?:\*|(?!-?\d)' . self::NAME . '))'
         . '|#(?<id>' . self::NAME . ')'
         . '|\.(?<class>(?!-?\d)' . self::NAME . ')'
-        . '|\[\s*(?:[\w*-]*\|)?(?<attribute>' . self::NAME . ')\s*(?:(?<operator>[~|^$*]?=)\s*(?<expected>"(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\'|[^\]\s]+)\s*(?<flag>[iIsS])?\s*)?\]'
+        . '|\[\s*(?:[\w*-]*\|)?(?<attribute>' . self::NAME . ')\s*(?:(?<operator>[~|^$*]?=)\s*(?<expected>"(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\'|(?:[^\]\s\\\\]|\\\\[0-9a-fA-F]{1,6}\s?|\\\\.)+)\s*(?<flag>[iIsS])?\s*)?\]'
         . '|(?<colons>::?)(?<pseudo>[\w-]+)(?<argument>\((?:[^()"\']++|"(?:[^"\\\\]|\\\\.)*+"|\'(?:[^\'\\\\]|\\\\.)*+\'|(?&argument))*+\))?'
         . ')/s';
     private const LEGACY_PSEUDO_ELEMENTS = ['before', 'after', 'first-letter', 'first-line'];
