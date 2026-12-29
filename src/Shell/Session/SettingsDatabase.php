@@ -13,6 +13,19 @@ final class SettingsDatabase
 
     private function __construct(private readonly string $data, private readonly int $items, private readonly int $count) {}
 
+    /** @return ?string where the settings of the user live */
+    public static function directory(): ?string
+    {
+        $config = (string) getenv('XDG_CONFIG_HOME');
+        $home = (string) getenv('HOME');
+
+        return match (true) {
+            str_starts_with($config, '/') => $config,
+            str_starts_with($home, '/') => "$home/.config",
+            default => null,
+        };
+    }
+
     public static function parse(string $data): ?self
     {
         if (strlen($data) < self::HEADER_SIZE || !str_starts_with($data, self::SIGNATURE)) {

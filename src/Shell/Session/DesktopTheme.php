@@ -17,14 +17,7 @@ final class DesktopTheme
 
     public static function locate(): self
     {
-        $config = (string) getenv('XDG_CONFIG_HOME');
-        $home = (string) getenv('HOME');
-
-        return new self(match (true) {
-            str_starts_with($config, '/') => $config,
-            str_starts_with($home, '/') => "$home/.config",
-            default => null,
-        });
+        return new self(SettingsDatabase::directory());
     }
 
     public function name(float $now): string
