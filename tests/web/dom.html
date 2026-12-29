@@ -9,6 +9,7 @@
 <noscript>SEM JS</noscript>
 <pre id="out"></pre>
 <script>document.write('<p id="written">escrito</p>')</script>
+<script src="platform.js"></script>
 <script>
 let passed = 0; const failures = [];
 function check(name, actual, expected) {
@@ -27,7 +28,7 @@ const item = document.createElement('li'); item.append('quatro ', document.creat
 check('mutation', $('list').innerHTML, '<li>quatro <b></b></li><li>um</li><li class="x">dois</li>');
 const box = document.createElement('div'); box.innerHTML = '<p class="k">a &amp; b<br><i>c</i></p>'; check('innerHTML', [box.innerHTML, box.firstChild.childNodes.length, box.textContent], ['<p class="k">a &amp; b<br><i>c</i></p>', 3, 'a & bc']);
 const fragment = document.createDocumentFragment(); fragment.append(document.createElement('i'), 'x'); box.append(fragment); check('fragment', [box.childNodes.length, fragment.childNodes.length], [3, 0]);
-let cycle = ''; try { $('list').firstChild.appendChild($('list')); } catch (e) { cycle = e.name; } check('cycle rejected', cycle, 'Error');
+let cycle = ''; try { $('list').firstChild.appendChild($('list')); } catch (e) { cycle = e.name; } check('cycle rejected', cycle, 'HierarchyRequestError');
 $('box').style.width = '200px'; $('box').style.setProperty('height', '50px'); check('style', [$('box').style.width, $('box').getAttribute('style').includes('width: 200px'), $('box').style.backgroundColor], ['200px', true, '']);
 const rect = $('box').getBoundingClientRect(); check('layout', [rect.width, rect.height, $('box').offsetWidth], [200, 50, 200]);
 check('computed', getComputedStyle($('title')).display, 'block');
@@ -58,6 +59,7 @@ const inert = document.createElement('div'); inert.innerHTML = '<script>window.i
   await new Promise(r => setTimeout(r, 60));
   check('order', steps.sort(), ['load', 'raf', 'ready', 't0!', 't10']); check('interval', ticks, 3);
   check('dynamic script', [window.dynamicRan, window.inertRan], [true, undefined]);
+  await checkPlatform(check);
   $('out').textContent = failures.length ? failures.join('\n') : `dom: ok (${passed})`;
   console.log(failures.length ? failures.join('\n') : `dom: ok (${passed})`);
 })();
