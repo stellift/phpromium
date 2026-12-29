@@ -56,7 +56,14 @@ $evaluate = static function (string $body): string {
 
     return $output;
 };
-$check('scans a superclass in parentheses', $evaluate('class A extends (globalThis.Missing || Array) { constructor() { super(3); } size() { return this.length; } } return new A().size();') === '3');
+$check('scans called and parenthesized superclasses', $evaluate(<<<'JS'
+    const mixin = Base => class extends (Base || Array) { size() { return this.length; } };
+    const pass = (Base, options) => Base;
+    class A extends (globalThis.Missing || Array) { constructor() { super(3); } size() { return this.length; } }
+    class B extends mixin(Array) { twice() { return this.size() * 2; } }
+    class C extends pass(class extends pass(B) { thrice() { return this.size() * 3; } }, { a() { return 1; } }) { constructor() { super(1, 2); } }
+    return [new A().size(), new B(1, 2, 3).twice(), new C().thrice(), new C().twice()];
+    JS) === '[3,6,6,4]');
 $check('scans variables named "of"', $evaluate(<<<'JS'
     const [a, b] = [() => 3, 0], c = () => 8, d = () => 2, e = () => 5;
     const size = () => { var of = a(), ready = !!of; of = 12 / of / 2; return [of, ready]; };

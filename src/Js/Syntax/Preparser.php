@@ -59,6 +59,8 @@ final class Preparser
     private int $functionStart = -1;
     private bool $expectsControlParen = false;
     private bool $isBalanced = true;
+    /** @var array<int,true> depths where a superclass is followed by the class body */
+    private array $superclassDepths = [];
     private PreparserFrame $frame;
 
     private function __construct(private readonly string $source)
@@ -242,7 +244,7 @@ final class Preparser
                 $frame->names += [ModuleSyntax::IMPORT => true, ModuleSyntax::META => true];
                 break;
             case 11:
-                $this->expectsControlParen = preg_match('~' . self::SPACE . '\(~As', $this->source, $match, 0, $this->offset) === 1;
+                $this->superclassDepths[$this->depth] = true;
         }
     }
 
@@ -291,7 +293,7 @@ final class Preparser
         $start = $this->offset - strlen($parameters) - strlen($tail) - 2;
         $start = strrpos($this->source, '(', $start - strlen($this->source));
         $isArrow = $tail[0] === '=';
-        $isAttached = $isArrow || $start === $this->functionStart || !$this->hasNewlineBetween(')', $this->offset);
+        $isAttached = $isArrow || !isset($this->superclassDepths[$this->depth]) && ($start === $this->functionStart || !$this->hasNewlineBetween(')', $this->offset));
         if ($this->expectsControlParen || !$isAttached) {
             $this->offset = $start + 1;
             $this->push($this->expectsControlParen ? self::CONTROL_PAREN : self::PAREN, $start);
@@ -330,6 +332,7 @@ final class Preparser
                 $this->push(self::BRACKET, $this->offset - 1);
                 break;
             case '{':
+                unset($this->superclassDepths[$this->depth]);
                 $this->push(self::BRACE, $this->offset - 1);
                 break;
             case ')':
@@ -418,7 +421,7 @@ final class Preparser
             $this->offset += strlen($match[0]) - ($isBlock ? 1 : 0);
             $this->isBalanced = $isArrow || $isBlock;
             $this->enterBody($isBlock);
-        } elseif ($isArrow || ($isBlock && !$this->hasNewlineBetween(')', $this->offset + strlen($match[0])))) {
+        } elseif ($isArrow || ($isBlock && !isset($this->superclassDepths[$this->depth]) && !$this->hasNewlineBetween(')', $this->offset + strlen($match[0])))) {
             $this->enterParameters($this->lastOpening, $isArrow);
         }
     }
