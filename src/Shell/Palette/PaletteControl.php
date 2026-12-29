@@ -6,8 +6,6 @@ namespace Phpromium\Shell\Palette;
 
 use Closure;
 use Phpromium\Browser\Key;
-use Phpromium\Browser\PageLoader;
-use Phpromium\Net\Url;
 use Phpromium\Shell\Motion\Motion;
 use Phpromium\Shell\ShellView;
 use Phpromium\Shell\Stage\PageStage;
@@ -20,7 +18,7 @@ final class PaletteControl
         get => $this->palette->isOpen;
     }
 
-    /** @param Closure(string,?int,bool): void $submit receives the address, the tab that already shows it and whether to open a tab */
+    /** @param Closure(string,?int): void $submit receives the address and the tab that already shows it */
     public function __construct(
         private readonly Palette $palette,
         private readonly ShellView $view,
@@ -29,19 +27,24 @@ final class PaletteControl
         private readonly Closure $submit,
     ) {}
 
-    public function toggle(bool $opensTab): bool
+    public function toggle(): bool
     {
-        if ($this->palette->isOpen && $this->palette->opensTab === $opensTab) {
+        if ($this->palette->isOpen) {
             return $this->close();
         }
         $this->palette->limit = PaletteLayout::rowLimit($this->view->layout->page);
-        $this->palette->open($opensTab ? '' : Address::editable($this->tabs->active->url), $opensTab);
+        $this->palette->open(Address::editable($this->tabs->active->url));
         $this->motion->place(ShellView::HIGHLIGHT, 0);
         $this->motion->animate(PageStage::VEIL, 1);
         $this->motion->animate(ShellView::PANEL, 1);
         $this->view->damagePage();
 
         return true;
+    }
+
+    public function dismiss(): void
+    {
+        $this->palette->isOpen && $this->close();
     }
 
     private function close(): bool
@@ -64,24 +67,11 @@ final class PaletteControl
             $key->symbol === Key::ESCAPE => $this->close(),
             $key->symbol === Key::UP, $key->symbol === Key::BACK_TAB => $this->palette->step(-1),
             $key->symbol === Key::DOWN, $key->symbol === Key::TAB => $this->palette->step(1),
-            $key->hasControl && $key->is('a') => $this->palette->field->selectAll(),
-            $key->hasControl && $key->is('v') => $this->view->display?->requestClipboard(),
-            $key->hasControl && $key->is('c') => $this->copySelection(),
-            $key->hasControl && $key->is('x') => $this->copySelection() && $this->palette->edit(new Key(Key::DELETE, 0)),
-            default => $this->palette->edit($key),
+            default => $this->palette->type($key, $this->view->display),
         };
         $this->showSelected();
 
         return true;
-    }
-
-    private function copySelection(): bool
-    {
-        if ($this->palette->field->hasSelection()) {
-            $this->view->display?->offerClipboard($this->palette->field->selectedText());
-        }
-
-        return $this->palette->field->hasSelection();
     }
 
     private function showSelected(): void
@@ -102,14 +92,10 @@ final class PaletteControl
 
     private function submit(): void
     {
-        $choice = $this->palette->choice();
-        $text = trim($this->palette->field->text);
-        $opensTab = $this->palette->opensTab;
+        $destination = $this->palette->destination();
         $this->close();
-        if ($choice !== null) {
-            ($this->submit)($choice->url, $choice->tab, $opensTab);
-        } elseif ($text !== '' || $opensTab) {
-            ($this->submit)($text === '' ? PageLoader::HOME_URL : Url::fromUserInput($text), null, $opensTab);
+        if ($destination !== null) {
+            ($this->submit)(...$destination);
         }
     }
 

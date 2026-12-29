@@ -21,4 +21,8 @@ enum Icon: string
     case Contrast = '<circle cx="8" cy="8" r="5.6"/><path d="M8 2.4v11.2M9.7 3v10M11.4 4v8M12.8 5.600v4.800"/>';
     case Moon = '<path d="M13 9.6A5.4 5.4 0 0 1 6.4 3a5.4 5.4 0 1 0 6.6 6.6z"/>';
     case Sun = '<circle cx="8" cy="8" r="2.8"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1"/>';
+    case Minimize = '<path stroke-width="1" d="M3.500 8.500h9"/>';
+    case Maximize = '<rect stroke-width="1" x="3.500" y="3.500" width="9" height="9" rx="2.200"/>';
+    case Restore = '<path stroke-width="1" d="M6 3.500h4.500a2 2 0 0 1 2 2V10"/><rect stroke-width="1" x="3.500" y="5.500" width="7" height="7" rx="1.800"/>';
+    case CloseWindow = '<path stroke-width="1.2" d="M4 4l8 8M12 4l-8 8"/>';
 }

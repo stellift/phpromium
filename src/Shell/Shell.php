@@ -12,6 +12,8 @@ use Phpromium\Graphics\Canvas;
 use Phpromium\Graphics\PixelBounds;
 use Phpromium\Platform\Cursor;
 use Phpromium\Platform\Display;
+use Phpromium\Platform\FrameLook;
+use Phpromium\Platform\ManagedWindow;
 use Phpromium\Shell\Icons\FaviconLoader;
 use Phpromium\Shell\Icons\IconStore;
 use Phpromium\Shell\Motion\Motion;
@@ -31,12 +33,23 @@ use Phpromium\Shell\Tabs\Address;
 use Phpromium\Shell\Tabs\Snapshot;
 use Phpromium\Shell\Tabs\Tab;
 use Phpromium\Shell\Tabs\TabList;
+use Phpromium\Shell\Toolbar\AddressBar;
+use Phpromium\Shell\Toolbar\ButtonLayout;
+use Phpromium\Shell\Toolbar\Toolbar;
+use Phpromium\Shell\Toolbar\ToolbarControl;
+use Phpromium\Shell\Toolbar\ToolbarLayout;
+use Phpromium\Shell\Toolbar\ToolbarState;
 
 final class Shell
 {
     private const SIDEBAR = 'sidebar';
     private const FRAME_TIME = 1 / 60;
     private const LOADING_FRAME_TIME = 1 / 30;
+    private const RESIZE_PAUSE = 0.12;
+    private const MIN_WIDTH = 200;
+    private const MIN_HEIGHT = 120;
+    private const FRAME_SHADOW = 0.4;
+    private const DARK_FRAME_SHADOW = 0.6;
     private const COLLAPSE_LIMIT = 120;
     private const WHEEL_STEP = 57;
     private const LEFT_BUTTON = 1;
@@ -53,6 +66,7 @@ final class Shell
     private readonly PaletteControl $palette;
     private readonly Visits $visits;
     private readonly Sidebar $sidebar;
+    private readonly Toolbar $toolbar;
     private readonly Loading $loading;
     private readonly FaviconLoader $favicons;
     private readonly Preferences $preferences;
@@ -65,14 +79,16 @@ final class Shell
     private bool $isGrabbing = false;
     private float $nextFrame = 0;
     private Cursor $cursor = Cursor::Arrow;
+    /** @var array<string,string|bool> */
+    private array $toolbarLooks = [];
+    private ?Theme $frameTheme = null;
+    private ?float $resizedAt = null;
 
     public PixelBounds $page {
         get => $this->view->layout->page;
     }
     public private(set) int $viewportWidth;
-    public int $viewportHeight {
-        get => $this->view->layout->pageHeight();
-    }
+    public private(set) int $viewportHeight;
 
     public function __construct(
         int $width,
@@ -82,6 +98,7 @@ final class Shell
         ?Preferences $preferences = null,
         private readonly ?SessionStore $session = null,
         ?IconStore $icons = null,
+        ?ButtonLayout $buttons = null,
     ) {
         $this->preferences = $preferences ?? Preferences::load(null);
         $this->tabs = new TabList(new Tab(PageLoader::HOME_URL));
@@ -92,13 +109,21 @@ final class Shell
         $this->loading = new Loading($motion);
         $this->stage = new PageStage($motion);
         $this->sidebar = new Sidebar($this->tabs, $motion);
-        $motion->place(self::SIDEBAR, $this->wantedSidebarWidth($width));
-        $layout = $this->layoutFor($width, $height);
-        $this->viewportWidth = $layout->pageWidth();
-        $this->view = new ShellView($layout, $this->stage, $palette, $this->sidebar->state, $this->loading, $motion, Theme::named($this->preferences->theme));
+        $state = new ToolbarState($this->tabs, $this->loading, new Palette($this->tabs, $this->visits), $buttons);
+        $layout = new ShellLayout($width, $height, $this->wantedSidebarWidth($width), $isBare);
+        $motion->place(self::SIDEBAR, $layout->sidebarWidth);
+        $this->view = new ShellView($layout, $this->stage, $palette, $this->sidebar->state, $this->loading, $motion, $state, Theme::named($this->preferences->theme));
+        $this->settleViewport();
         $this->sidebar->state->theme = $this->preferences->choice;
         ColorScheme::set($this->preferences->theme);
         $this->palette = new PaletteControl($palette, $this->view, $motion, $this->tabs, $this->submit(...));
+        $this->toolbar = new Toolbar($state, new AddressBar($state->address, $this->view, $motion, $this->tabs, $this->submit(...)), $motion);
+    }
+
+    private function settleViewport(): void
+    {
+        $this->viewportWidth = $this->view->layout->pageWidth();
+        $this->viewportHeight = $this->view->layout->pageHeight();
     }
 
     private function wantedSidebarWidth(int $windowWidth): int
@@ -112,12 +137,13 @@ final class Shell
 
     private function layoutFor(int $width, int $height): ShellLayout
     {
-        return new ShellLayout($width, $height, (int) round($this->motion->value(self::SIDEBAR)), $this->isBare);
+        return new ShellLayout($width, $height, (int) round($this->motion->value(self::SIDEBAR)), $this->isBare, $this->toolbar->state->isFullScreen);
     }
 
     public function attach(Display $display): void
     {
         $this->view->display = $display;
+        $this->toolbar->handle->window = $display instanceof ManagedWindow ? $display : null;
     }
 
     /** @return bool whether tabs of a session that ended badly were brought back */
@@ -140,12 +166,29 @@ final class Shell
         return true;
     }
 
-    public function resize(int $width, int $height): void
+    public function resize(int $width, int $height): bool
     {
-        $this->motion->place(self::SIDEBAR, $this->wantedSidebarWidth($width));
-        $this->rearrange($width, $height);
-        $this->viewportWidth = $this->view->layout->pageWidth();
+        $width = max(self::MIN_WIDTH, $width);
+        $this->motion->place(self::SIDEBAR, $this->toolbar->state->isFullScreen ? 0 : $this->wantedSidebarWidth($width));
+        $this->rearrange($width, max(self::MIN_HEIGHT, $height));
+        $this->resizedAt = $this->motion->now();
         $this->sidebar->scrollBy(0, $this->view->sidebarLayout());
+
+        return true;
+    }
+
+    private function followWindow(bool $isActive, bool $isMaximized, bool $isFullScreen): bool
+    {
+        $state = $this->toolbar->state;
+        $wasFullScreen = $state->isFullScreen;
+        [$state->isActive, $state->isMaximized, $state->isFullScreen] = [$isActive, $isMaximized, $isFullScreen];
+        if ($wasFullScreen !== $isFullScreen) {
+            $this->toolbar->address->blur();
+            $this->resize($this->view->layout->width, $this->view->layout->height);
+        }
+        $this->view->damageToolbar();
+
+        return true;
     }
 
     private function rearrange(?int $width = null, ?int $height = null): void
@@ -183,10 +226,11 @@ final class Shell
 
     private function showTabs(): void
     {
+        $this->toolbar->address->blur();
         $layout = $this->view->sidebarLayout();
         $this->sidebar->arrange();
         $this->sidebar->reveal($layout);
-        $this->view->damage(new PixelBounds(0, 0, $layout->width, $layout->height));
+        $this->view->damageSidebar();
         $this->remember();
     }
 
@@ -226,7 +270,7 @@ final class Shell
     {
         $tab->url = $url;
         $this->loading->finish();
-        $this->damageSidebar();
+        $this->view->damageSidebar();
     }
 
     public function finishLoading(Tab $tab, Page $page, string $status): void
@@ -252,19 +296,14 @@ final class Shell
         if ($tab->url !== $page->url || $tab->title !== $title) {
             $tab->url = $page->url;
             $tab->title = $title;
-            $this->damageSidebar();
+            $this->view->damageSidebar();
         }
     }
 
     public function setStatus(string $status): void
     {
         $this->sidebar->state->status = $status;
-        $this->damageSidebar();
-    }
-
-    private function damageSidebar(): void
-    {
-        $this->view->damage(new PixelBounds(0, 0, $this->view->layout->sidebarWidth, $this->view->layout->height));
+        $this->view->damageSidebar();
     }
 
     public function settle(Tab $tab, Page $page): void
@@ -272,7 +311,7 @@ final class Shell
         if ($this->loading->isRunning()) {
             $this->loading->finish();
             $this->favicons->request($tab, $page);
-            $this->damageSidebar();
+            $this->view->damageSidebar();
             $this->view->damage($this->view->layout->loadingArea());
         }
     }
@@ -280,7 +319,7 @@ final class Shell
     public function loadIcon(): bool
     {
         if ($this->favicons->advance()) {
-            $this->damageSidebar();
+            $this->view->damageSidebar();
         }
 
         return $this->favicons->isWaiting();
@@ -290,7 +329,7 @@ final class Shell
         get => $this->view->isRevealing;
     }
     public bool $isInTransition {
-        get => $this->view->isRevealing || $this->motion->isMoving(self::SIDEBAR) || $this->motion->isMoving(ShellView::PANEL);
+        get => $this->view->isRevealing || $this->resizedAt !== null || $this->motion->isMoving(self::SIDEBAR) || $this->motion->isMoving(ShellView::PANEL);
     }
 
     public function revealWithoutPage(): void
@@ -325,12 +364,16 @@ final class Shell
         $now = $this->motion->now();
         $wait = $this->motion->isMoving() || $this->loading->isRunning() ? max(0.0, $this->nextFrame - $now) : INF;
 
+        if ($this->resizedAt !== null) {
+            $wait = min($wait, max(0.0, $this->resizedAt + self::RESIZE_PAUSE - $now));
+        }
+
         return $this->canMoveGround() ? min($wait, $this->ground->timeUntilStep($now)) : $wait;
     }
 
     private function canMoveGround(): bool
     {
-        return $this->ground !== null && $this->isWatched && !$this->isInTransition && !$this->palette->isOpen && !$this->motion->isMoving(PageStage::DISSOLVE) && !$this->motion->isMoving(PageStage::VEIL);
+        return $this->ground !== null && $this->isWatched && !$this->isInTransition && !$this->palette->isOpen && !$this->toolbar->state->address->hasList() && !$this->motion->isMoving(PageStage::DISSOLVE) && !$this->motion->isMoving(PageStage::VEIL);
     }
 
     public function tick(): void
@@ -339,6 +382,11 @@ final class Shell
         if ($this->preferences->follow($now)) {
             $this->useTheme($this->appearanceCenter());
         }
+        if ($this->resizedAt !== null && $now - $this->resizedAt >= self::RESIZE_PAUSE) {
+            $this->resizedAt = null;
+            $this->settleViewport();
+        }
+        $this->followToolbar();
         if ($now >= $this->nextFrame && ($this->motion->isMoving() || $this->loading->isRunning())) {
             $this->nextFrame = $now + ($this->motion->isMoving() ? self::FRAME_TIME : self::LOADING_FRAME_TIME);
             if ($this->loading->isRunning()) {
@@ -351,11 +399,34 @@ final class Shell
             $this->loading->update();
         }
         $this->view->flush();
+        $this->dressFrame();
         if ($this->canMoveGround()) {
             foreach ($this->ground->step($now) as $top => $rows) {
                 $this->stage->replace($top, $rows);
                 $this->view->presentPart($top, $rows);
             }
+        }
+    }
+
+    private function followToolbar(): void
+    {
+        $looks = $this->toolbar->state->looks();
+        if ($looks === $this->toolbarLooks) {
+            return;
+        }
+        foreach (array_diff_assoc($looks, $this->toolbarLooks) as $control => $look) {
+            $this->view->damage($this->view->toolbarLayout()?->bounds(ToolbarControl::from($control)));
+        }
+        $this->toolbarLooks = $looks;
+        $this->toolbar->address->refresh();
+    }
+
+    private function dressFrame(): void
+    {
+        $theme = $this->view->theme;
+        if ($theme !== $this->frameTheme && !$this->view->isRevealing) {
+            $this->frameTheme = $theme;
+            $this->toolbar->handle->window?->dress(new FrameLook($theme->line, $theme->isDark ? self::DARK_FRAME_SHADOW : self::FRAME_SHADOW));
         }
     }
 
@@ -365,6 +436,7 @@ final class Shell
         match (explode(':', $name)[0]) {
             self::SIDEBAR => $this->moveSidebar(),
             'hover' => $this->damageHovered($name),
+            'toolbar' => $this->view->damage($this->view->toolbarLayout()?->bounds(ToolbarControl::from(explode(':', $name)[1]))),
             'tab', 'open', Sidebar::SELECTION => $this->view->damage($layout->list()),
             ShellView::HIGHLIGHT => $this->view->damagePanel(),
             ShellView::PANEL, PageStage::VEIL, PageStage::DISSOLVE => $this->view->damagePage(),
@@ -386,7 +458,7 @@ final class Shell
             $this->rearrange();
         }
         if (!$this->motion->isMoving(self::SIDEBAR) && !$this->isResizing) {
-            $this->viewportWidth = $this->view->layout->pageWidth();
+            $this->settleViewport();
         }
     }
 
@@ -401,7 +473,9 @@ final class Shell
             'move' => $this->movePointer($event[1], $event[2]),
             'leave' => $this->leavePointer(),
             'attention' => $this->watch($event[1]),
-            'paste' => $this->palette->paste($event[1]),
+            'paste' => $this->toolbar->address->paste($event[1]) || $this->palette->paste($event[1]),
+            'resize' => $this->resize($event[1], $event[2]),
+            'window' => $this->followWindow($event[1], $event[2], $event[3]),
             'quit' => $this->order(new Command(CommandKind::Quit)),
             default => false,
         };
@@ -433,7 +507,7 @@ final class Shell
     {
         $this->ground?->wake($this->motion->now());
 
-        return $this->pressShortcut($key) || $this->palette->type($key);
+        return $this->pressShortcut($key) || $this->toolbar->address->type($key) || $this->palette->type($key);
     }
 
     private function pressShortcut(Key $key): bool
@@ -441,11 +515,14 @@ final class Shell
         if ($key->hasAlt && !$key->hasControl && ($key->symbol === Key::LEFT || $key->symbol === Key::RIGHT)) {
             return $this->travel($key->symbol === Key::LEFT ? -1 : 1);
         }
-        if ($key->symbol === Key::F5) {
-            return $this->reload();
-        }
         if (!$key->hasControl) {
-            return false;
+            return match (true) {
+                $key->symbol === Key::F5 => $this->reload(),
+                $key->symbol === Key::F6, $key->hasAlt && $key->is('d') => $this->focusAddress(),
+                $key->symbol === Key::F11 => $this->toggleFullScreen(),
+                $key->symbol === Key::ESCAPE => !$this->isTyping() && $this->stop(),
+                default => false,
+            };
         }
 
         return match (true) {
@@ -454,14 +531,57 @@ final class Shell
             $key->is('T') => $this->reopenTab(),
             $key->is('B') => $this->toggleSidebar(),
             $key->is('D') => $this->switchTheme($this->appearanceCenter()),
-            $key->is('t') => $this->palette->toggle(true),
-            $key->is('l') => $this->palette->toggle(false),
-            $key->is('r') => $this->reload(),
+            $key->is('t') => $this->openNewTab(),
+            $key->is('l') => $this->focusAddress(),
+            $key->is('k') => $this->togglePalette(),
+            $key->is('r'), $key->is('R') => $this->reload(),
             $key->is('w') => $this->closeTab($this->tabs->active),
             $key->is('q') => $this->order(new Command(CommandKind::Quit)),
             preg_match('/^[1-9]$/', $key->text) === 1 => $this->activateNumber((int) $key->text),
             default => false,
         };
+    }
+
+    private function isTyping(): bool
+    {
+        return $this->palette->isOpen || $this->toolbar->address->isFocused;
+    }
+
+    private function focusAddress(): bool
+    {
+        if ($this->view->toolbarLayout() === null) {
+            return $this->togglePalette();
+        }
+        $this->palette->dismiss();
+        $this->toolbar->address->focus();
+
+        return true;
+    }
+
+    private function togglePalette(): bool
+    {
+        $this->toolbar->address->blur();
+
+        return $this->palette->toggle();
+    }
+
+    private function openNewTab(): bool
+    {
+        $this->open(new Tab(PageLoader::HOME_URL), true);
+
+        return $this->view->toolbarLayout() === null || $this->focusAddress();
+    }
+
+    private function toggleFullScreen(): bool
+    {
+        $this->toolbar->handle->window?->toggleFullScreen();
+
+        return true;
+    }
+
+    private function stop(): bool
+    {
+        return $this->loading->isPending() && $this->order(new Command(CommandKind::Stop));
     }
 
     private function travel(int $steps): bool
@@ -514,7 +634,7 @@ final class Shell
 
     private function toggleSidebar(): bool
     {
-        if (ShellLayout::allowsSidebar($this->view->layout->width)) {
+        if (!$this->toolbar->state->isFullScreen && ShellLayout::allowsSidebar($this->view->layout->width)) {
             $this->preferences->isCollapsed = !$this->preferences->isCollapsed;
             $this->preferences->save();
             $this->slideSidebar();
@@ -566,13 +686,11 @@ final class Shell
         $this->order(new Command(CommandKind::Restyle));
     }
 
-    private function submit(string $url, ?int $tab, bool $opensTab): void
+    private function submit(string $url, ?int $tab): void
     {
         $open = $tab === null ? null : $this->tabs->find($tab);
         if ($open !== null) {
             $this->activateTab($open);
-        } elseif ($opensTab) {
-            $this->open(new Tab($url), true);
         } else {
             $this->order(new Command(CommandKind::Open, $url));
         }
@@ -590,13 +708,22 @@ final class Shell
         if ($button === self::BACK_BUTTON || $button === self::FORWARD_BUTTON) {
             return $this->travel($button === self::BACK_BUTTON ? -1 : 1);
         }
+        $toolbar = $this->view->toolbarLayout();
+        if ($toolbar?->contains($x, $y)) {
+            return $this->pressToolbar($button, $x, $y, $toolbar);
+        }
+        if ($this->toolbar->address->pressList($button === self::LEFT_BUTTON, $x, $y)) {
+            return $this->isGrabbing = true;
+        }
+        $isWheel = $button === self::WHEEL_UP || $button === self::WHEEL_DOWN;
+        $isWheel || $this->toolbar->address->blur();
         if ($this->view->layout->isInPage($x, $y)) {
             $this->isGrabbing = $this->palette->isOpen;
             return $this->palette->press($button === self::LEFT_BUTTON, $x, $y);
         }
         $this->isGrabbing = true;
         $layout = $this->view->sidebarLayout();
-        if ($button === self::WHEEL_UP || $button === self::WHEEL_DOWN) {
+        if ($isWheel) {
             $this->sidebar->scrollBy($button === self::WHEEL_UP ? -self::WHEEL_STEP : self::WHEEL_STEP, $layout);
             $this->view->damage($layout->list());
             $this->isGrabbing = false;
@@ -610,21 +737,38 @@ final class Shell
         return true;
     }
 
+    private function pressToolbar(int $button, int $x, int $y, ToolbarLayout $layout): bool
+    {
+        $this->palette->dismiss();
+        $this->toolbar->press($button, $x, $y, $layout);
+
+        return $this->isGrabbing = true;
+    }
+
+    private function use(ToolbarControl $control): void
+    {
+        match ($control) {
+            ToolbarControl::Toggle => $this->toggleSidebar(),
+            ToolbarControl::Back => $this->travel(-1),
+            ToolbarControl::Forward => $this->travel(1),
+            ToolbarControl::Reload => $this->stop() || $this->reload(),
+            ToolbarControl::Address => $this->focusAddress(),
+            ToolbarControl::Minimize => $this->toolbar->handle->window?->minimize(),
+            ToolbarControl::Maximize => $this->toolbar->handle->window?->toggleMaximized(),
+            ToolbarControl::Close => $this->order(new Command(CommandKind::Quit)),
+        };
+    }
+
     private function hitAt(int $x, int $y): ?Hit
     {
-        return $this->isBare ? null : $this->view->sidebarLayout()->hit($x, $y, $this->tabs->tabs, $this->sidebar->state->scroll);
+        return !$this->view->layout->hasCard() ? null : $this->view->sidebarLayout()->hit($x, $y, $this->tabs->tabs, $this->sidebar->state->scroll);
     }
 
     private function pressControl(Hit $hit, int $y): void
     {
         $tab = $hit->tab === null ? null : $this->tabs->find($hit->tab);
         match ($hit->control) {
-            Control::Toggle => $this->toggleSidebar(),
-            Control::Back => $this->travel(-1),
-            Control::Forward => $this->travel(1),
-            Control::Reload => $this->reload(),
-            Control::Address => $this->palette->toggle(false),
-            Control::NewTab => $this->palette->toggle(true),
+            Control::NewTab => $this->openNewTab(),
             Control::Appearance => $this->switchTheme($this->pointer),
             Control::Edge => $this->isResizing = ShellLayout::allowsSidebar($this->view->layout->width),
             Control::CloseTab => $this->closeTab($tab),
@@ -642,6 +786,11 @@ final class Shell
     {
         $wasGrabbing = $this->isGrabbing;
         $this->isGrabbing = false;
+        $control = $this->toolbar->release(...[...$this->pointer, $this->view->toolbarLayout()]);
+        if ($control !== null) {
+            $this->view->damage($this->view->toolbarLayout()?->bounds($control));
+            $this->use($control);
+        }
         if ($this->isResizing) {
             $this->isResizing = false;
             $this->preferences->save();
@@ -657,6 +806,11 @@ final class Shell
 
     public function movePointer(int $x, int $y): bool
     {
+        $this->pointer = [$x, $y];
+        $toolbar = $this->view->toolbarLayout();
+        if ($this->toolbar->drag($x, $y, $toolbar)) {
+            return true;
+        }
         if ($this->isResizing) {
             $this->dragEdge($x);
             return true;
@@ -668,15 +822,17 @@ final class Shell
         $page = $this->view->layout->page;
         $isInPage = $this->view->layout->isInPage($x, $y);
         $isInPage ? $this->ground?->follow($x - $page->left, $y - $page->top, $this->motion->now()) : $this->ground?->leave();
-        $hit = $isInPage ? null : $this->hitAt($x, $y);
+        $control = $toolbar?->hit($x, $y);
+        $hit = $isInPage || $toolbar?->contains($x, $y) ? null : $this->hitAt($x, $y);
         $this->sidebar->hover($hit);
+        $this->toolbar->hover($control);
         $this->useCursor(match (true) {
-            $isInPage && $this->palette->isOverInput($x, $y) => Cursor::Text,
+            $control === ToolbarControl::Address, $isInPage && $this->palette->isOverInput($x, $y) => Cursor::Text,
             $hit?->control === Control::Edge && ShellLayout::allowsSidebar($this->view->layout->width) => Cursor::Resize,
             default => Cursor::Arrow,
         });
 
-        return !$isInPage || $this->palette->movePointer($x, $y);
+        return !$isInPage || $this->toolbar->address->movePointer($x, $y) || $this->palette->movePointer($x, $y);
     }
 
     private function dragEdge(int $x): void
@@ -701,6 +857,7 @@ final class Shell
     {
         $this->ground?->leave();
         $this->sidebar->isHolding() || $this->isResizing || $this->sidebar->hover(null);
+        $this->toolbar->hover(null);
 
         return true;
     }

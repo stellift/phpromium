@@ -5,12 +5,13 @@ declare(strict_types=1);
 namespace Phpromium\Shell;
 
 use Phpromium\Graphics\PixelBounds;
+use Phpromium\Shell\Toolbar\ToolbarLayout;
 
 final class ShellLayout
 {
     public const GUTTER = 8;
     public const CARD_RADIUS = 12;
-    public const RAIL_WIDTH = 56;
+    public const RAIL_WIDTH = 52;
     public const MIN_SIDEBAR = 184;
     public const DEFAULT_SIDEBAR = 240;
     public const MAX_SIDEBAR = 360;
@@ -21,12 +22,24 @@ final class ShellLayout
     public readonly PixelBounds $window;
     public readonly PixelBounds $page;
 
-    public function __construct(public readonly int $width, public readonly int $height, public readonly int $sidebarWidth, public readonly bool $isBare)
-    {
+    public function __construct(
+        public readonly int $width,
+        public readonly int $height,
+        public readonly int $sidebarWidth,
+        public readonly bool $isBare,
+        public readonly bool $isFullScreen = false,
+    ) {
         $this->window = new PixelBounds(0, 0, $width, $height);
-        $this->page = $isBare
-            ? new PixelBounds(0, self::BARE_STRIP, $width, $height)
-            : new PixelBounds($sidebarWidth, self::GUTTER, max($sidebarWidth + self::MIN_PAGE, $width - self::GUTTER), $height - self::GUTTER);
+        $this->page = match (true) {
+            $isFullScreen => $this->window,
+            $isBare => new PixelBounds(0, self::BARE_STRIP, $width, $height),
+            default => new PixelBounds($sidebarWidth, ToolbarLayout::HEIGHT, max($sidebarWidth + self::MIN_PAGE, $width - self::GUTTER), $height - self::GUTTER),
+        };
+    }
+
+    public function hasCard(): bool
+    {
+        return !$this->isBare && !$this->isFullScreen;
     }
 
     public static function allowsSidebar(int $windowWidth): bool
@@ -56,6 +69,8 @@ final class ShellLayout
 
     public function loadingArea(): PixelBounds
     {
-        return new PixelBounds($this->page->left + self::CARD_RADIUS, 1, $this->page->right - self::CARD_RADIUS, 1 + LoadingBar::HEIGHT);
+        $bottom = $this->page->top;
+
+        return new PixelBounds($this->page->left + self::CARD_RADIUS, $bottom - LoadingBar::HEIGHT, $this->page->right - self::CARD_RADIUS, $bottom);
     }
 }

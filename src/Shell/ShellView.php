@@ -18,6 +18,10 @@ use Phpromium\Shell\Sidebar\SidebarState;
 use Phpromium\Shell\Stage\Ground;
 use Phpromium\Shell\Stage\PageStage;
 use Phpromium\Shell\Stage\Reveal;
+use Phpromium\Shell\Toolbar\AddressPainter;
+use Phpromium\Shell\Toolbar\ToolbarLayout;
+use Phpromium\Shell\Toolbar\ToolbarPainter;
+use Phpromium\Shell\Toolbar\ToolbarState;
 
 final class ShellView
 {
@@ -32,6 +36,7 @@ final class ShellView
     private readonly Damage $damage;
     private readonly Ground $ground;
     private readonly PalettePainter $palettePainter;
+    private readonly AddressPainter $addressPainter;
     private bool $isPageDamaged = true;
     private bool $isPanelDamaged = false;
     /** @var list<string> */
@@ -52,11 +57,13 @@ final class ShellView
         private readonly SidebarState $sidebar,
         private readonly Loading $loading,
         private readonly Motion $motion,
+        private readonly ToolbarState $toolbar,
         Theme $theme,
     ) {
         $this->theme = $theme;
         $this->ground = new Ground();
         $this->palettePainter = new PalettePainter();
+        $this->addressPainter = new AddressPainter();
         $this->surface = new Canvas($layout->width, $layout->height);
         $this->damage = new Damage($layout->window);
         $this->damageAll();
@@ -81,7 +88,46 @@ final class ShellView
 
     public function paletteLayout(): PaletteLayout
     {
-        return new PaletteLayout($this->layout->page, count($this->palette->suggestions));
+        $page = $this->layout->page;
+        $toolbar = $this->toolbarLayout();
+
+        return $this->toolbar->address->hasList() && $toolbar !== null
+            ? PaletteLayout::below($toolbar->field, $page, count($this->toolbar->address->suggestions))
+            : PaletteLayout::centred($page, count($this->palette->suggestions));
+    }
+
+    private function shownPalette(): ?Palette
+    {
+        return match (true) {
+            $this->toolbar->address->hasList() => $this->toolbar->address,
+            $this->palette->isOpen => $this->palette,
+            default => null,
+        };
+    }
+
+    public function toolbarLayout(): ?ToolbarLayout
+    {
+        return $this->layout->hasCard() ? new ToolbarLayout($this->layout->width, $this->layout->sidebarWidth, $this->toolbar->buttons) : null;
+    }
+
+    public function damageSidebar(): void
+    {
+        $this->damage->add(new PixelBounds(0, $this->layout->page->top, $this->layout->page->left, $this->layout->window->bottom));
+    }
+
+    public function damageToolbar(): void
+    {
+        $this->damage($this->toolbarLayout()?->area);
+    }
+
+    public function damageAddress(): void
+    {
+        $this->damage($this->toolbarLayout()?->field);
+    }
+
+    public function addressCaretAt(int $x): int
+    {
+        return $this->addressPainter->caretAt($this->toolbar->address, $this->toolbarLayout()->field, $x);
     }
 
     public function damage(?PixelBounds $area): void
@@ -124,7 +170,10 @@ final class ShellView
     public function presentPart(int $top, array $rows): void
     {
         $page = $this->layout->page;
-        $this->display?->present(Corners::round($rows, $this->groundRows(), $page->left, $page->top, ShellLayout::CARD_RADIUS, $top, $this->layout->pageHeight()), $page->left, $page->top + $top);
+        if ($this->layout->hasCard()) {
+            $rows = Corners::round($rows, $this->groundRows(), $page->left, $page->top, ShellLayout::CARD_RADIUS, $top, $this->layout->pageHeight());
+        }
+        $this->display?->present($rows, $page->left, $page->top + $top);
     }
 
     public function damagePanel(): void
@@ -136,8 +185,8 @@ final class ShellView
     {
         $page = $this->layout->page;
         $window = $this->layout->window;
-        $this->damage->add(new PixelBounds(0, 0, $page->left, $window->bottom));
-        $this->damage->add(new PixelBounds($page->left, 0, $window->right, $page->top));
+        $this->damage->add(new PixelBounds(0, 0, $window->right, $page->top));
+        $this->damageSidebar();
         $this->damage->add(new PixelBounds($page->left, $page->bottom, $window->right, $window->bottom));
         $this->damage->add(new PixelBounds($page->right, $page->top, $window->right, $page->bottom));
         $this->isPageDamaged = true;
@@ -154,12 +203,13 @@ final class ShellView
         }
         foreach ($this->damage->take() as $area) {
             $this->paint($area);
+            $this->isPageDamaged = $this->isPageDamaged || !$area->intersect($this->layout->page)->isEmpty();
             $this->display->present(Pixels::slice($this->surface->rows, $area), $area->left, $area->top);
         }
         if ($this->isPageDamaged) {
             $this->display->present($this->pageRows(), $this->layout->page->left, $this->layout->page->top);
         } else {
-            $this->isPanelDamaged && $this->palette->isOpen && $this->panelLayout !== null && $this->presentPanel();
+            $this->isPanelDamaged && $this->shownPalette() !== null && $this->panelLayout !== null && $this->presentPanel();
         }
         $this->isPageDamaged = $this->isPanelDamaged = false;
     }
@@ -170,6 +220,7 @@ final class ShellView
         $isStarting = !$reveal->isReady();
         foreach ($areas as $area) {
             $this->paint($area);
+            $this->isPageDamaged = $this->isPageDamaged || !$area->intersect($this->layout->page)->isEmpty();
             $reveal->covers($area) || $display->present(Pixels::slice($this->surface->rows, $area), $area->left, $area->top);
         }
         if ($isStarting || $this->isPageDamaged || $this->isPanelDamaged) {
@@ -219,8 +270,8 @@ final class ShellView
 
     private function paint(PixelBounds $area): void
     {
-        if ($this->layout->isBare) {
-            $this->paintStrip();
+        if (!$this->layout->hasCard()) {
+            $this->layout->isBare && $this->paintStrip();
             return;
         }
         $ground = $this->groundRows();
@@ -234,6 +285,10 @@ final class ShellView
         if ($elapsed !== null && $area->overlaps($bar->left, $bar->top, $bar->right, $bar->bottom)) {
             $rows = LoadingBar::paint(Pixels::slice($ground, $bar), $elapsed, $this->motion->value(Loading::FINISH));
             Pixels::draw($this->surface, $rows, $bar->left, $bar->top);
+        }
+        $toolbar = $this->toolbarLayout();
+        if ($toolbar !== null && $area->top < $toolbar->area->bottom) {
+            (new ToolbarPainter($this->surface, $toolbar, $this->theme, $this->motion, $this->addressPainter))->paint($this->toolbar);
         }
         $this->surface->resetState();
     }
@@ -259,17 +314,15 @@ final class ShellView
     {
         $page = $this->layout->page;
         $this->staged = $this->stage->rows($this->layout->pageWidth(), $this->layout->pageHeight(), $this->theme);
-        if ($this->layout->isBare) {
-            return $this->staged;
-        }
+        $rows = $this->withPanel($this->staged);
 
-        return Corners::round($this->withPanel($this->staged), $this->groundRows(), $page->left, $page->top, ShellLayout::CARD_RADIUS);
+        return !$this->layout->hasCard() ? $rows : Corners::round($rows, $this->groundRows(), $page->left, $page->top, ShellLayout::CARD_RADIUS);
     }
 
     private function paintPanel(): void
     {
         $this->panelLayout = $this->paletteLayout();
-        $this->panel = $this->palettePainter->paint($this->palette, $this->panelLayout, $this->theme, $this->motion->value(self::HIGHLIGHT));
+        $this->panel = $this->palettePainter->paint($this->shownPalette(), $this->panelLayout, $this->theme, $this->motion->value(self::HIGHLIGHT));
     }
 
     /**
@@ -283,7 +336,7 @@ final class ShellView
             $this->panelLayout = null;
             return $rows;
         }
-        if ($this->palette->isOpen) {
+        if ($this->shownPalette() !== null) {
             $this->paintPanel();
         }
         if ($this->panelLayout === null) {
@@ -291,7 +344,8 @@ final class ShellView
         }
         $panel = $this->panelLayout->panel;
         $left = $panel->left - $this->layout->page->left;
-        $top = $panel->top - $this->layout->page->top - (int) round((1 - $presence) * self::PANEL_SLIDE);
+        $distance = $panel->top - $this->layout->page->top;
+        $top = $distance - (int) round((1 - $presence) * min(self::PANEL_SLIDE, $distance));
         $width = $panel->right - $panel->left;
         foreach (Corners::round($this->panel, $rows, $left, $top, PaletteLayout::RADIUS) as $y => $row) {
             if (!isset($rows[$top + $y])) {

@@ -38,6 +38,23 @@ final class Address
         return rtrim((string) preg_replace('~^(https?|file)://(www\.)?~i', '', $url), '/');
     }
 
+    /** @return array{string,string} the host and what follows it, as a person reads them */
+    public static function parts(string $url): array
+    {
+        if (preg_match('~^https?://(?:[^/@]*@)?(?:www\.)?([^/?#]+)(.*)$~is', $url, $match) !== 1) {
+            return ['', self::readable($url)];
+        }
+
+        return [strtolower($match[1]), $match[2] === '/' ? '' : self::readable($match[2])];
+    }
+
+    private static function readable(string $text): string
+    {
+        $decoded = rawurldecode($text);
+
+        return preg_match('/^[^\p{C}\p{Z}]*$/u', $decoded) === 1 ? $decoded : $text;
+    }
+
     public static function editable(string $url): string
     {
         return str_starts_with($url, PageLoader::HOME_URL) ? '' : self::wanted($url);

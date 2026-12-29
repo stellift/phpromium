@@ -37,6 +37,14 @@ final class TextField
         $this->caret = count($this->characters);
     }
 
+    public function selectWord(int $position): void
+    {
+        $this->place($position + 1);
+        $start = $this->wordStart();
+        $this->place($start);
+        $this->place($this->wordEnd(), true);
+    }
+
     /** @return array{int,int} */
     public function selection(): array
     {

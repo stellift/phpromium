@@ -47,6 +47,17 @@ final class Pixels
     }
 
     /**
+     * @param non-empty-list<string> $rows
+     * @return list<string>
+     */
+    public static function fit(array $rows, int $width, int $height): array
+    {
+        $rows = self::fitWidth(array_slice($rows, 0, $height), $width);
+
+        return count($rows) === $height ? $rows : array_pad($rows, $height, str_repeat(substr(end($rows), -self::BYTES), $width));
+    }
+
+    /**
      * @param list<string> $rows
      * @return list<string>
      */

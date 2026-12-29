@@ -49,6 +49,12 @@ final class Loading
         return $this->since !== null;
     }
 
+    /** @return bool whether a page is still on its way, long enough to show it */
+    public function isPending(): bool
+    {
+        return $this->since !== null && !$this->isFinishing && $this->isNoticeable();
+    }
+
     private function isNoticeable(): bool
     {
         return $this->motion->now() - (float) $this->since >= self::NOTICEABLE_TIME;

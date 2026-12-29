@@ -9,6 +9,7 @@ enum CommandKind
     case Open;
     case Travel;
     case Reload;
+    case Stop;
     case Restyle;
     case Quit;
 }

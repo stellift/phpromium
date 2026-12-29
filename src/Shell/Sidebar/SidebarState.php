@@ -15,13 +15,4 @@ final class SidebarState
     public ThemeChoice $theme = ThemeChoice::Light;
 
     public function __construct(public readonly TabList $tabs) {}
-
-    public function isEnabled(Control $control): bool
-    {
-        return match ($control) {
-            Control::Back => $this->tabs->active->history->canMove(-1),
-            Control::Forward => $this->tabs->active->history->canMove(1),
-            default => true,
-        };
-    }
 }

@@ -11,7 +11,6 @@ use Phpromium\Shell\Icons\IconPainter;
 use Phpromium\Shell\LoadingDots;
 use Phpromium\Shell\Motion\Motion;
 use Phpromium\Shell\Session\ThemeChoice;
-use Phpromium\Shell\Tabs\Address;
 use Phpromium\Shell\Tabs\Tab;
 use Phpromium\Shell\Tabs\TabList;
 use Phpromium\Shell\Text;
@@ -26,7 +25,6 @@ final class SidebarPainter
     private const TEXT_RIGHT = 10;
     private const SHORTCUT = 'Ctrl T';
     private const QUIET_MARGIN = 8;
-    private const DISABLED_OPACITY = 0.35;
 
     /** @param list<string> $ground */
     public function __construct(
@@ -40,10 +38,7 @@ final class SidebarPainter
     public function paint(SidebarState $state): void
     {
         $clip = $this->canvas->clip;
-        foreach (Control::buttons() as $control) {
-            $this->paintButton($control, $state->isEnabled($control), $state->theme);
-        }
-        $this->paintAddress($state->tabs->active->url);
+        $this->paintButton(Control::Appearance, $state->theme);
         $this->paintNewTab();
         $this->paintStatus($state->status);
         $this->canvas->clip = $clip->intersect($this->layout->list());
@@ -63,40 +58,17 @@ final class SidebarPainter
         return $this->motion->value($hit->key());
     }
 
-    private function paintButton(Control $control, bool $isEnabled, ThemeChoice $choice): void
+    private function paintButton(Control $control, ThemeChoice $choice): void
     {
         $area = $this->layout->bounds($control);
         if (!$this->isDamaged($area)) {
             return;
         }
-        $hover = $isEnabled ? $this->hover(new Hit($control)) : 0;
+        $hover = $this->hover(new Hit($control));
         TabRow::round($this->canvas, $area, $this->theme->ground, self::BUTTON_RADIUS);
         TabRow::round($this->canvas, $area, Theme::faded($this->theme->hover, $hover), self::BUTTON_RADIUS);
         $inset = intdiv($area->right - $area->left - self::ICON_SIZE, 2);
-        IconPainter::draw($this->canvas, $control->icon($choice), $area->left + $inset, $area->top + $inset, Theme::faded($this->theme->ink, $isEnabled ? 1 : self::DISABLED_OPACITY));
-    }
-
-    private function paintAddress(string $url): void
-    {
-        $url = Address::wanted($url);
-        $area = $this->layout->bounds(Control::Address);
-        if (!$this->isDamaged($area)) {
-            return;
-        }
-        $theme = $this->theme;
-        TabRow::round($this->canvas, $area, $theme->field);
-        TabRow::round($this->canvas, $area, Theme::faded($theme->hover, $this->hover(new Hit(Control::Address))));
-        $icon = match (true) {
-            str_starts_with($url, 'https:') => Icon::Lock,
-            str_starts_with($url, 'http:') => Icon::Globe,
-            str_starts_with($url, 'file:') => Icon::File,
-            default => Icon::Search,
-        };
-        IconPainter::draw($this->canvas, $icon, TabRow::iconLeft($area, $this->layout->isRail), $area->top + 10, $theme->muted);
-        if (!$this->layout->isRail) {
-            $address = Address::editable($url) === '' ? 'Search or enter address' : Address::describe($url);
-            Text::draw($this->canvas, $area->left + self::TEXT_LEFT, $area, $address, Address::editable($url) === '' ? $theme->muted : $theme->ink, $area->right - $area->left - self::TEXT_LEFT - 10);
-        }
+        IconPainter::draw($this->canvas, $control->icon($choice), $area->left + $inset, $area->top + $inset, $this->theme->ink);
     }
 
     private function paintNewTab(): void

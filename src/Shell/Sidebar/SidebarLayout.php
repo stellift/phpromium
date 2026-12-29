@@ -6,17 +6,18 @@ namespace Phpromium\Shell\Sidebar;
 
 use Phpromium\Graphics\PixelBounds;
 use Phpromium\Shell\Tabs\Tab;
+use Phpromium\Shell\Toolbar\ToolbarLayout;
 
 final class SidebarLayout
 {
     public const ROW = 38;
     public const ROW_HEIGHT = 36;
-    public const LIST_TOP = 136;
+    public const LIST_TOP = 90;
     private const PADDING = 8;
     private const DECORATED_FROM = 0.4;
     private const BUTTON = 30;
-    private const ADDRESS_TOP = 46;
-    private const NEW_TAB_TOP = 90;
+    public const BUTTON_LEFT = 11;
+    private const NEW_TAB_TOP = 44;
     private const EDGE_REACH = 4;
     private const RAIL_LIMIT = 132;
     private const CLOSE_SIZE = 22;
@@ -35,21 +36,11 @@ final class SidebarLayout
         $bottom = $this->height - self::PADDING - self::BUTTON;
 
         return match ($control) {
-            Control::Toggle => $this->button($this->isRail ? $this->railLeft() : self::PADDING, self::PADDING),
-            Control::Back => $this->isRail ? $this->button($this->railLeft(), $bottom - 3 * self::BUTTON) : $this->button($this->right - 3 * self::BUTTON, self::PADDING),
-            Control::Forward => $this->isRail ? $this->button($this->railLeft(), $bottom - 2 * self::BUTTON) : $this->button($this->right - 2 * self::BUTTON, self::PADDING),
-            Control::Reload => $this->isRail ? $this->button($this->railLeft(), $bottom - self::BUTTON) : $this->button($this->right - self::BUTTON, self::PADDING),
-            Control::Appearance => $this->button($this->isRail ? $this->railLeft() : self::PADDING, $bottom),
-            Control::Address => $this->row(self::ADDRESS_TOP),
+            Control::Appearance => $this->button(self::BUTTON_LEFT, $bottom),
             Control::NewTab => $this->row(self::NEW_TAB_TOP),
-            Control::Edge => new PixelBounds($this->width - self::EDGE_REACH, 0, $this->width, $this->height),
+            Control::Edge => new PixelBounds($this->width - self::EDGE_REACH, ToolbarLayout::HEIGHT, $this->width, $this->height),
             Control::Tab, Control::CloseTab => null,
         };
-    }
-
-    private function railLeft(): int
-    {
-        return intdiv($this->width - self::BUTTON, 2);
     }
 
     private function button(int $left, int $top): PixelBounds
@@ -64,16 +55,14 @@ final class SidebarLayout
 
     public function list(): PixelBounds
     {
-        $reserved = $this->isRail ? 4 * self::BUTTON : self::BUTTON;
-
-        return new PixelBounds(self::PADDING, self::LIST_TOP, $this->right, max(self::LIST_TOP + self::ROW, $this->height - $reserved - 2 * self::PADDING));
+        return new PixelBounds(self::PADDING, self::LIST_TOP, $this->right, max(self::LIST_TOP + self::ROW, $this->height - self::BUTTON - 2 * self::PADDING));
     }
 
     public function status(): PixelBounds
     {
         $bottom = $this->height - self::PADDING;
 
-        return new PixelBounds(self::PADDING + self::BUTTON, $bottom - self::BUTTON, $this->right, $bottom);
+        return new PixelBounds(self::BUTTON_LEFT + self::BUTTON, $bottom - self::BUTTON, $this->right, $bottom);
     }
 
     public function tab(float $position): PixelBounds
@@ -103,7 +92,7 @@ final class SidebarLayout
         if ($contains($this->bounds(Control::Edge))) {
             return new Hit(Control::Edge);
         }
-        foreach ([...Control::buttons(), Control::Address, Control::NewTab] as $control) {
+        foreach ([Control::Appearance, Control::NewTab] as $control) {
             if ($contains($this->bounds($control))) {
                 return new Hit($control);
             }

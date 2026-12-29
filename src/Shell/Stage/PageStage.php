@@ -77,11 +77,11 @@ final class PageStage
             return $this->covered;
         }
         $rows = match (true) {
-            count($this->current) !== $height => Sky::rows($width, $height, $theme),
+            $this->current === [] => Sky::rows($width, $height, $theme),
             $isDissolving => $this->dissolved(),
             default => $this->current,
         };
-        $rows = Pixels::fitWidth($rows, $width);
+        $rows = Pixels::fit($rows, $width, $height);
         if ($veil <= 0) {
             $this->covered = [];
             $this->coveredKey = '';
