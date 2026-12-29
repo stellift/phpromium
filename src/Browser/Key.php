@@ -18,6 +18,7 @@ final class Key
     public const PAGE_UP = 0xff55;
     public const PAGE_DOWN = 0xff56;
     public const END = 0xff57;
+    public const DELETE = 0xffff;
     public const F5 = 0xffc2;
     public const SPACE = 0x20;
 
@@ -29,9 +30,9 @@ final class Key
     private const NAMES = [
         self::BACKSPACE => 'Backspace', self::ENTER => 'Enter', self::KEYPAD_ENTER => 'Enter', self::ESCAPE => 'Escape', self::HOME => 'Home',
         self::LEFT => 'ArrowLeft', self::UP => 'ArrowUp', self::RIGHT => 'ArrowRight', self::DOWN => 'ArrowDown', self::PAGE_UP => 'PageUp',
-        self::PAGE_DOWN => 'PageDown', self::END => 'End', self::F5 => 'F5',
+        self::PAGE_DOWN => 'PageDown', self::END => 'End', self::DELETE => 'Delete', self::F5 => 'F5',
     ];
-    private const CODES = ['Backspace' => 8, 'Enter' => 13, 'Escape' => 27, 'PageUp' => 33, 'PageDown' => 34, 'End' => 35, 'Home' => 36, 'ArrowLeft' => 37, 'ArrowUp' => 38, 'ArrowRight' => 39, 'ArrowDown' => 40, 'F5' => 116];
+    private const CODES = ['Backspace' => 8, 'Enter' => 13, 'Escape' => 27, 'PageUp' => 33, 'PageDown' => 34, 'End' => 35, 'Home' => 36, 'ArrowLeft' => 37, 'ArrowUp' => 38, 'ArrowRight' => 39, 'ArrowDown' => 40, 'Delete' => 46, 'F5' => 116];
 
     public readonly string $text;
     public readonly bool $hasControl;
