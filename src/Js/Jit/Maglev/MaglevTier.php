@@ -141,6 +141,7 @@ final class MaglevTier implements Tier
     {
         $this->initialize();
         $code = $function->code;
+        $code->ensureBytecode();
         $start = hrtime(true);
         try {
             $info = new MaglevCompilationInfo($function, $osrOffset, $observedTypes, $engine->realm->global, $this->isolate->dispatchTable, $this->isCallable(...));
@@ -169,6 +170,8 @@ final class MaglevTier implements Tier
 
     private function isCallable(ScriptFunction $function): bool
     {
+        $function->code->ensureBytecode();
+
         return !$this->stateOf($function->code)->isDisabled;
     }
 
