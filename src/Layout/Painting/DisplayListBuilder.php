@@ -129,7 +129,7 @@ final class DisplayListBuilder
         $box = $fragment->box;
         if ($box->position === 'relative') {
             $width = $parent->width - $parent->edges->horizontal;
-            $height = $parent->height - $parent->edges->vertical;
+            $height = $parent->hasDefiniteHeight ? $parent->height - $parent->edges->vertical : null;
             $fragment->pageX += $box->length('left', $width) ?? -($box->length('right', $width) ?? 0.0);
             $fragment->pageY += $box->length('top', $height) ?? -($box->length('bottom', $height) ?? 0.0);
         } elseif ($box->position === 'sticky' && $scope->scroller !== null) {
@@ -241,7 +241,8 @@ final class DisplayListBuilder
         }
         $this->effects->switchTo($fragment->effects);
         $geometry = $fragment->geometry();
-        $this->painter->addBackground($box->node, $geometry)->height = $fragment->height;
+        $height = $fragment->decoratedHeight();
+        $this->painter->addBackground($box->node, $geometry)->height = $height;
         if (!$box->isVisible()) {
             return;
         }
@@ -250,7 +251,14 @@ final class DisplayListBuilder
             $this->replaced->render($box->node, $geometry, $fragment->height);
             $this->effects->switchTo($fragment->effects);
         }
-        $this->painter->addBorders($box->node, $geometry, $fragment->height);
+        $collapsed = $box->collapsedBorders;
+        if ($collapsed !== null) {
+            $this->painter->addBorders($collapsed->decorate($box->node), $collapsed->geometry($fragment), $collapsed->height($fragment));
+        } elseif (NativeControlBorder::appliesTo($box)) {
+            $this->painter->addBorders(NativeControlBorder::decorate($box->node), NativeControlBorder::geometry($geometry), $height);
+        } else {
+            $this->painter->addBorders($box->node, $geometry, $height);
+        }
         if ($box->display === 'list-item' && ($box->style['list-style-type'] ?? 'none') !== 'none') {
             $this->display->add(ListMarker::create($box->node, $geometry->contentX, $geometry->contentY));
         }

@@ -14,8 +14,9 @@ final class BoxTree
     private const DISPLAY_ALIASES = ['-webkit-flex' => 'flex', '-webkit-inline-flex' => 'inline-flex', 'flow-root' => 'flow-root', 'flow' => 'block'];
     private const KNOWN_DISPLAYS = [
         'inline', 'block', 'inline-block', 'list-item', 'flow-root', 'flex', 'inline-flex', 'grid', 'inline-grid',
-        'table', 'inline-table', 'table-row', 'table-row-group', 'table-header-group', 'table-footer-group', 'table-cell',
+        'table', 'inline-table', 'table-row', 'table-row-group', 'table-header-group', 'table-footer-group', 'table-cell', 'table-caption',
     ];
+    private const COLUMN_TAGS = ['col' => true, 'colgroup' => true];
     private const VIEWPORT_PROPERTIES = ['overflow-x' => true, 'overflow-y' => true];
     private const SPLIT_INLINE_IGNORES = [
         'width', 'height', 'min-width', 'max-width', 'min-height', 'max-height', 'margin-top', 'margin-bottom', 'margin-left', 'margin-right',
@@ -49,7 +50,7 @@ final class BoxTree
         return match ($box->display) {
             'flex', 'inline-flex', 'grid', 'inline-grid' => self::createItems($box, $nodes),
             'inline' => array_map(self::createInline(...), $nodes),
-            'table', 'inline-table', 'table-row', 'table-row-group', 'table-header-group', 'table-footer-group' => self::createTableParts($nodes),
+            'table', 'inline-table', 'table-row', 'table-row-group', 'table-header-group', 'table-footer-group' => $this->createTableParts($box, $nodes),
             default => $this->createFlow($box, $nodes),
         };
     }
@@ -88,7 +89,7 @@ final class BoxTree
     private static function blockLevel(string $display): string
     {
         return match ($display) {
-            'inline', 'inline-block', 'table-cell', 'table-row', 'table-row-group', 'table-header-group', 'table-footer-group' => 'block',
+            'inline', 'inline-block', 'table-cell', 'table-row', 'table-row-group', 'table-header-group', 'table-footer-group', 'table-caption' => 'block',
             'inline-flex' => 'flex',
             'inline-grid' => 'grid',
             'inline-table' => 'table',
@@ -166,16 +167,35 @@ final class BoxTree
      * @param list<Node> $nodes
      * @return list<Box>
      */
-    private static function createTableParts(array $nodes): array
+    private function createTableParts(Box $container, array $nodes): array
     {
-        $parts = [];
+        $parts = $run = [];
         foreach ($nodes as $node) {
-            if (!self::isBlank($node)) {
-                $parts[] = $node->tag === Node::TEXT ? self::createInline($node) : new Box($node, $node->style, self::display($node->style), isItem: true);
+            $isPart = $node->tag !== Node::TEXT
+                && (str_starts_with($node->style['display'], 'table-') || isset(self::COLUMN_TAGS[$node->tag]) || BoxType::isOutOfFlow($node));
+            if ($isPart) {
+                $this->flushCell($container, $run, $parts);
+                $parts[] = new Box($node, $node->style, self::display($node->style), isItem: true);
+            } elseif ($run !== [] || !self::isBlank($node)) {
+                $run[] = $node;
             }
         }
+        $this->flushCell($container, $run, $parts);
 
         return $parts;
+    }
+
+    /**
+     * @param list<Node> $run
+     * @param list<Box> $parts
+     */
+    private function flushCell(Box $container, array &$run, array &$parts): void
+    {
+        if ($run !== []) {
+            $parts[] = $cell = new Box($container->node, self::inheritedStyle($container->style), 'table-cell', isItem: true, isAnonymous: true, owner: $container);
+            $cell->children = $this->createFlow($cell, $run);
+        }
+        $run = [];
     }
 
     /**

@@ -66,15 +66,16 @@ final class IntrinsicSizer
     /** @return array{float,float} */
     private function measureReplaced(Box $box): array
     {
-        $isElastic = str_contains($box->style['width'] ?? '', '%') || str_contains($box->style['max-width'] ?? '', '%');
-        $width = $this->replaced->size($box, new Constraints(0.0))[0];
-        if ($isElastic) {
-            $natural = new Box($box->node, array_diff_key($box->style, ['width' => true, 'max-width' => true]), $box->display);
-            $width = max($width, $this->replaced->size($natural, new Constraints($box->length('width', null) ?? PHP_INT_MAX))[0]);
-            $width = $width >= PHP_INT_MAX / 100 ? 0.0 : $width;
-        }
+        $relative = array_filter(['width' => true, 'max-width' => true], static fn(string $property) => str_contains($box->style[$property] ?? '', '%'), ARRAY_FILTER_USE_KEY);
+        if ($relative === []) {
+            $width = $this->replaced->size($box, new Constraints(0.0))[0];
 
-        return [$isElastic ? 0.0 : $width, $width];
+            return [$width, $width];
+        }
+        $node = clone $box->node;
+        $node->style = array_diff_key($box->style, $relative);
+
+        return [0.0, $this->replaced->size(new Box($node, $node->style, $box->display), new Constraints(ReplacedSizer::DEFAULT_WIDTH))[0]];
     }
 
     /** @return array{float,float} */
@@ -114,9 +115,11 @@ final class IntrinsicSizer
     private function measureTable(Box $table): array
     {
         $grid = new TableGrid($this, $this->tree, $table, 0);
-        $spacing = $grid->spacing * ($grid->columnCount() + 1);
+        $spacing = $grid->spacing * ($grid->structure->columnCount + 1);
 
-        return [array_sum($grid->minimums) + $spacing, array_sum($grid->maximums) + $spacing];
+        $caption = $grid->captionWidth();
+
+        return [max($caption, array_sum($grid->minimums) + $spacing), max($caption, array_sum($grid->maximums) + $spacing)];
     }
 
     /**

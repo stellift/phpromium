@@ -27,7 +27,9 @@ final class BoxMetrics
             return 0;
         }
 
-        return Length::resolve($node->style["border-$side-width"] ?? '3px', $node->style['font-size'], 0) ?? self::KEYWORD_BORDER_WIDTH;
+        $width = Length::resolve($node->style["border-$side-width"] ?? '3px', $node->style['font-size'], 0) ?? self::KEYWORD_BORDER_WIDTH;
+
+        return $width > 0 ? max(1.0, floor($width)) : 0.0;
     }
 
     public static function horizontalMargins(Node $node, float $percentageBase = 0): float

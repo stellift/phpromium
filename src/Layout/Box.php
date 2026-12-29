@@ -7,9 +7,12 @@ namespace Phpromium\Layout;
 use Phpromium\Dom\Node;
 use Phpromium\Layout\Inline\InlineItem;
 use Phpromium\Layout\Inline\InlineMetrics;
+use Phpromium\Layout\Table\BorderCollapser;
+use Phpromium\Layout\Table\CollapsedBorders;
 
 final class Box
 {
+    private const UNITS_PER_PIXEL = 64;
     private const POSITIONED = ['relative' => true, 'absolute' => true, 'fixed' => true, 'sticky' => true];
     private const CONTAINING = ['transform', 'translate', 'scale', 'rotate', 'perspective', 'filter', 'backdrop-filter'];
 
@@ -35,6 +38,7 @@ final class Box
     public ?array $inlineItems = null;
     public ?InlineMetrics $inlineMetrics = null;
     public readonly LayoutCache $cache;
+    public ?CollapsedBorders $collapsedBorders = null;
     private ?BoxEdges $edges = null;
     private float $edgesBase = 0.0;
 
@@ -78,14 +82,16 @@ final class Box
 
     public function length(string $property, ?float $percentageBase): ?float
     {
-        return isset($this->style[$property]) ? StyleLength::resolve($this->style[$property], $this->fontSize, $percentageBase) : null;
+        $length = isset($this->style[$property]) ? StyleLength::resolve($this->style[$property], $this->fontSize, $percentageBase) : null;
+
+        return $length === null ? null : (int) ($length * self::UNITS_PER_PIXEL) / self::UNITS_PER_PIXEL;
     }
 
     public function margin(string $side, float $containerWidth): float
     {
         $value = $this->style["margin-$side"] ?? null;
 
-        return $value === null ? 0.0 : StyleLength::resolve($value, $this->fontSize, $containerWidth) ?? 0.0;
+        return $value === null ? 0.0 : (int) ((StyleLength::resolve($value, $this->fontSize, $containerWidth) ?? 0.0) * self::UNITS_PER_PIXEL) / self::UNITS_PER_PIXEL;
     }
 
     public function hasAutoMargin(string $side): bool
@@ -99,12 +105,15 @@ final class Box
             return $this->edges;
         }
         $this->edgesBase = $containerWidth;
+        if (($this->display === 'table' || $this->display === 'inline-table') && $this->style['border-collapse'] === 'collapse' && !$this->isAnonymous) {
+            return $this->edges = $this->collapsedTableEdges();
+        }
 
-        return $this->edges = $this->isAnonymous ? BoxEdges::none() : new BoxEdges(
-            $this->borderWidth('top'),
-            $this->borderWidth('right'),
-            $this->borderWidth('bottom'),
-            $this->borderWidth('left'),
+        return $this->edges = $this->isAnonymous && $this->collapsedBorders === null ? BoxEdges::none() : new BoxEdges(
+            $this->collapsedBorders->top ?? $this->borderWidth('top'),
+            $this->collapsedBorders->right ?? $this->borderWidth('right'),
+            $this->collapsedBorders->bottom ?? $this->borderWidth('bottom'),
+            $this->collapsedBorders->left ?? $this->borderWidth('left'),
             $this->padding('top', $containerWidth),
             $this->padding('right', $containerWidth),
             $this->padding('bottom', $containerWidth),
@@ -112,11 +121,21 @@ final class Box
         );
     }
 
+    private function collapsedTableEdges(): BoxEdges
+    {
+        if ($this->collapsedBorders === null) {
+            BorderCollapser::resolve($this);
+        }
+        $borders = $this->collapsedBorders;
+
+        return new BoxEdges($borders->top, $borders->right, $borders->bottom, $borders->left, 0.0, 0.0, 0.0, 0.0);
+    }
+
     private function padding(string $side, float $containerWidth): float
     {
         $value = $this->style["padding-$side"] ?? null;
 
-        return $value === null ? 0.0 : max(0.0, StyleLength::resolve($value, $this->fontSize, $containerWidth) ?? 0.0);
+        return $value === null ? 0.0 : max(0.0, (int) ((StyleLength::resolve($value, $this->fontSize, $containerWidth) ?? 0.0) * self::UNITS_PER_PIXEL) / self::UNITS_PER_PIXEL);
     }
 
     private function borderWidth(string $side): float
