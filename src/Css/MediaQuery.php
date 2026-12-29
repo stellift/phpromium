@@ -6,43 +6,80 @@ namespace Phpromium\Css;
 
 final class MediaQuery
 {
-    private const FONT_SIZE = 16.0;
-    private const UNSUPPORTED_MEDIA = '/\b(print|speech|tty)\b/';
-    private const SUPPORTED_PREFERENCE = '/prefers-color-scheme\s*:\s*light|hover\s*:\s*hover|pointer\s*:\s*fine|no-preference/';
+    private const MEDIA_TYPES = ['all' => true, 'screen' => true, 'only' => true];
+    private const DISABLED_VALUES = ['none', 'no-preference'];
+    private const PREFERENCES = [
+        'prefers-color-scheme' => 'light',
+        'prefers-reduced-motion' => 'no-preference',
+        'prefers-reduced-transparency' => 'no-preference',
+        'prefers-reduced-data' => 'no-preference',
+        'prefers-contrast' => 'no-preference',
+        'forced-colors' => 'none',
+        'inverted-colors' => 'none',
+        'hover' => 'hover',
+        'any-hover' => 'hover',
+        'pointer' => 'fine',
+        'any-pointer' => 'fine',
+        'update' => 'fast',
+        'scripting' => 'enabled',
+        'display-mode' => 'browser',
+        'color-gamut' => 'srgb',
+        'dynamic-range' => 'standard',
+        'overflow-block' => 'scroll',
+        'overflow-inline' => 'scroll',
+    ];
+
+    /** @var array<string,bool> */
+    private static array $results = [];
 
     public static function matches(string $query): bool
     {
+        return self::$results[$query . '|' . Viewport::$width . 'x' . Viewport::$height] ??= self::matchesAny($query);
+    }
+
+    private static function matchesAny(string $query): bool
+    {
         return trim($query) === ''
-            || array_any(explode(',', strtolower($query)), static fn(string $alternative) => self::matchesAlternative(trim($alternative)));
+            || array_any(Splitter::split($query, ','), static fn(string $alternative) => Condition::evaluate($alternative, self::testFeature(...)) === true);
     }
 
-    private static function matchesAlternative(string $alternative): bool
+    private static function testFeature(string $feature, string $function): ?bool
     {
-        $isNegated = str_starts_with($alternative, 'not ');
-        preg_match_all('/\(([^()]*)\)/', $alternative, $features);
-        $isSatisfied = !preg_match(self::UNSUPPORTED_MEDIA, $alternative)
-            && array_all($features[1], self::matchesFeature(...));
-
-        return $isSatisfied !== $isNegated;
-    }
-
-    private static function matchesFeature(string $feature): bool
-    {
-        if (preg_match('/^\s*(min|max)-(width|height)\s*:\s*(.+)$/', $feature, $match)) {
-            $available = $match[2] === 'width' ? Viewport::$width : Viewport::$height;
-            return self::isWithinLimit($available, $match[1] === 'min', $match[3]);
+        if ($function === 'type') {
+            return self::MEDIA_TYPES[$feature] ?? false;
         }
-        if (preg_match('/^\s*width\s*([<>]=?)\s*(.+)$/', $feature, $match)) {
-            return self::isWithinLimit(Viewport::$width, $match[1][0] === '>', $match[2]);
+        if ($function !== '') {
+            return null;
+        }
+        $feature = strtolower($feature);
+        [$name, $value] = array_map(trim(...), explode(':', $feature, 2)) + [1 => null];
+        $preference = $name === 'orientation'
+            ? (Viewport::$width > Viewport::$height ? 'landscape' : 'portrait')
+            : self::PREFERENCES[$name] ?? null;
+        if ($preference !== null) {
+            return $value === null ? !in_array($preference, self::DISABLED_VALUES, true) : $value === $preference;
         }
 
-        return (bool) preg_match(self::SUPPORTED_PREFERENCE, $feature);
+        return (new FeatureRange(self::measures()))->test($feature);
     }
 
-    private static function isWithinLimit(float $available, bool $isMinimum, string $limit): bool
+    /** @return array<string,float> */
+    private static function measures(): array
     {
-        $pixels = Length::resolve($limit, self::FONT_SIZE, 0) ?? 0.0;
-
-        return $isMinimum ? $available >= $pixels : $available <= $pixels;
+        return [
+            'width' => Viewport::$width,
+            'height' => Viewport::$height,
+            'device-width' => Viewport::$width,
+            'device-height' => Viewport::$height,
+            'aspect-ratio' => Viewport::$width / Viewport::$height,
+            'device-aspect-ratio' => Viewport::$width / Viewport::$height,
+            'resolution' => 1.0,
+            '-webkit-device-pixel-ratio' => 1.0,
+            'device-pixel-ratio' => 1.0,
+            'color' => 8.0,
+            'color-index' => 0.0,
+            'monochrome' => 0.0,
+            'grid' => 0.0,
+        ];
     }
 }
