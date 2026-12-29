@@ -316,6 +316,22 @@ final class Font
         return $this->isEmboldened ? self::embolden($glyph, (int) (self::FULL_COVERAGE * min(1, $size * self::EMBOLDENING))) : $glyph;
     }
 
+    /** @return list<list<array{float,float,bool}>> outline of a glyph for a font size of one, y up */
+    public function contours(int $codepoint): array
+    {
+        if (self::isInvisible($codepoint) || EmojiClusters::glyph($codepoint) !== null) {
+            return [];
+        }
+        $source = $this->source($codepoint);
+        $unit = 1 / $source->unitsPerEm;
+        $slant = $this->isSlanted ? self::OBLIQUE_SLANT : 0.0;
+
+        return array_map(
+            static fn(array $contour) => array_map(static fn(array $point) => [($point[0] + $point[1] * $slant) * $unit, $point[1] * $unit, $point[2]], $contour),
+            $source->contours($codepoint),
+        );
+    }
+
     /** @return list<array{float,float,float,float}> */
     private function outline(OpenTypeFile $source, int $codepoint, float $size): array
     {
