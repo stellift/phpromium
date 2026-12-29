@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Phpromium\Layout\Display;
 
 use Phpromium\Dom\Node;
+use Phpromium\Paint\Style\GroupEffects;
 
 final class PushEffectItem extends DisplayItem
 {
@@ -26,6 +27,9 @@ final class PushEffectItem extends DisplayItem
         public readonly ?array $sticky = null,
         public float $scrollX = 0.0,
         public float $scrollY = 0.0,
+        public readonly float $contentWidth = 0.0,
+        public readonly float $contentHeight = 0.0,
+        public readonly ?GroupEffects $effects = null,
     ) {
         parent::__construct($x, $y, $width, $height, $node);
     }

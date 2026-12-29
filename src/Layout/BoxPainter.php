@@ -5,9 +5,16 @@ declare(strict_types=1);
 namespace Phpromium\Layout;
 
 use Phpromium\Css\Color;
+use Phpromium\Css\Length;
 use Phpromium\Dom\Node;
+use Phpromium\Layout\Display\BorderItem;
+use Phpromium\Layout\Display\BoxItem;
 use Phpromium\Layout\Display\DisplayList;
 use Phpromium\Layout\Display\RectangleItem;
+use Phpromium\Paint\Style\BorderEdge;
+use Phpromium\Paint\Style\BoxBorders;
+use Phpromium\Paint\Style\BoxDecoration;
+use Phpromium\Paint\Style\CornerRadii;
 
 final class BoxPainter
 {
@@ -22,7 +29,11 @@ final class BoxPainter
 
     public function addBackground(Node $node, BoxGeometry $box): RectangleItem
     {
-        $background = new RectangleItem($box->x, $box->y, $box->width, 0, self::backgroundColor($node), $node);
+        $color = self::backgroundColor($node);
+        $decoration = self::isPainted($node) ? BoxDecoration::fromStyle($node->style, $box) : null;
+        $background = $decoration === null
+            ? new RectangleItem($box->x, $box->y, $box->width, 0, $color, $node)
+            : new BoxItem($box->x, $box->y, $box->width, 0, $color, $node, $decoration);
         $this->display->add($background);
 
         return $background;
@@ -31,27 +42,25 @@ final class BoxPainter
     /** @return ?array{int,int,int,float} */
     private static function backgroundColor(Node $node): ?array
     {
-        $isPainted = isset($node->style['background-color']) && self::isVisible($node) && !in_array($node->tag, self::CANVAS_TAGS, true);
+        return isset($node->style['background-color']) && self::isPainted($node) ? Color::parse($node->style['background-color']) : null;
+    }
 
-        return $isPainted ? Color::parse($node->style['background-color']) : null;
+    private static function isPainted(Node $node): bool
+    {
+        return self::isVisible($node) && !in_array($node->tag, self::CANVAS_TAGS, true);
     }
 
     public function addBorders(Node $node, BoxGeometry $box, float $height): void
     {
-        $this->addBorder($node, 'top', $box->x, $box->y, $box->width, $box->borderTop);
-        $this->addBorder($node, 'bottom', $box->x, $box->y + $height - $box->borderBottom, $box->width, $box->borderBottom);
-        $this->addBorder($node, 'left', $box->x, $box->y, $box->borderLeft, $height);
-        $this->addBorder($node, 'right', $box->x + $box->width - $box->borderRight, $box->y, $box->borderRight, $height);
-    }
-
-    private function addBorder(Node $node, string $side, float $x, float $y, float $width, float $height): void
-    {
-        if ($width <= 0 || $height <= 0) {
-            return;
+        $borders = BoxBorders::fromStyle($node->style, $box);
+        if ($borders !== null) {
+            $this->display->add(new BorderItem($box->x, $box->y, $box->width, $height, $node, $borders));
         }
-        $color = Color::parse($node->style["border-$side-color"] ?? $node->style['color']);
-        if ($color !== null) {
-            $this->display->add(new RectangleItem($x, $y, $width, $height, $color, $node));
+        $outline = isset($node->style['outline-style']) ? BorderEdge::outline($node->style) : null;
+        if ($outline !== null) {
+            $offset = Length::resolve($node->style['outline-offset'] ?? '0', $node->style['font-size'], 0) ?? 0.0;
+            $borders = BoxBorders::uniform($outline, CornerRadii::fromStyle($node->style));
+            $this->display->add(new BorderItem($box->x, $box->y, $box->width, $height, $node, $borders, $offset + $outline->width));
         }
     }
 }

@@ -1,0 +1,25 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Phpromium\Layout\Display;
+
+use Phpromium\Dom\Node;
+use Phpromium\Graphics\Canvas;
+use Phpromium\Svg\Drawing;
+
+final class SvgItem extends DisplayItem
+{
+    private ?Drawing $drawing = null;
+
+    public function __construct(float $x, float $y, float $width, float $height, Node $node, private readonly Node $svg)
+    {
+        parent::__construct($x, $y, $width, $height, $node);
+    }
+
+    public function paint(Canvas $canvas, float $offset): void
+    {
+        $this->drawing ??= Drawing::compile($this->svg, $this->width, $this->height);
+        $this->drawing->paint($canvas, round($this->x), round($this->y + $offset));
+    }
+}

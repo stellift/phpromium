@@ -6,7 +6,7 @@ namespace Phpromium\Layout\Display;
 
 use Phpromium\Dom\Node;
 
-final class RectangleItem extends DisplayItem
+class RectangleItem extends DisplayItem
 {
     /** @param ?array{int,int,int,float} $color */
     public function __construct(float $x, float $y, float $width, float $height, public readonly ?array $color, Node $node)
