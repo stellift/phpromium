@@ -12,6 +12,8 @@ use Phpromium\Graphics\Font;
 use Phpromium\Graphics\OpenTypeFile;
 use Phpromium\Graphics\WebFace;
 use Phpromium\Graphics\WebFontRegistry;
+use Phpromium\Net\NetworkException;
+use Phpromium\Net\Transfer;
 use RuntimeException;
 
 final class WebFontLoader
@@ -21,7 +23,9 @@ final class WebFontLoader
     private const VISIBLE_START = 33;
 
     /** @var array<string,true> */
-    private array $requested = [];
+    private array $settled = [];
+    /** @var array<string,int> */
+    private array $attempts = [];
     /** @var ?list<FontFace> */
     private ?array $pending = null;
 
@@ -35,38 +39,70 @@ final class WebFontLoader
         $this->pending = null;
     }
 
+    public function isWaiting(): bool
+    {
+        return $this->pending !== null && $this->pending !== [];
+    }
+
     /** @param list<FontFace> $faces */
-    public function loadNext(array $faces, Node $document, string $baseUrl): bool
+    public function collectLoaded(array $faces, Node $document, string $baseUrl): bool
     {
         if ($faces === []) {
             return false;
         }
-        $this->pending ??= self::neededFaces($faces, $document);
-        while (($face = array_shift($this->pending)) !== null) {
-            $key = $face->family . '|' . $face->sources[0]['url'];
-            if (!isset($this->requested[$key])) {
-                $this->requested[$key] = true;
-                $this->load($face, $baseUrl);
+        $this->pending ??= array_values(array_filter(self::neededFaces($faces, $document), fn(FontFace $face) => !isset($this->settled[self::key($face)])));
+        $hasLoaded = false;
+        $waiting = [];
+        foreach ($this->pending as $face) {
+            $state = $this->advance($face, $baseUrl);
+            $hasLoaded = $hasLoaded || $state === true;
+            if ($state === null) {
+                $waiting[] = $face;
+            } else {
+                $this->settled[self::key($face)] = true;
+            }
+        }
+        $this->pending = $waiting;
+
+        return $hasLoaded;
+    }
+
+    private static function key(FontFace $face): string
+    {
+        return $face->family . '|' . $face->sources[0]['url'];
+    }
+
+    private function advance(FontFace $face, string $baseUrl): ?bool
+    {
+        $key = self::key($face);
+        $sources = array_values(array_filter($face->sources, static fn(array $source) => in_array($source['format'], self::SUPPORTED_FORMATS, true)));
+        while (($source = $sources[$this->attempts[$key] ?? 0] ?? null) !== null) {
+            $transfer = $this->resources->start($baseUrl, $source['url'], self::TIMEOUT);
+            if (!$transfer->isDone()) {
+                return null;
+            }
+            if ($this->register($face, $transfer)) {
                 return true;
             }
+            $this->attempts[$key] = ($this->attempts[$key] ?? 0) + 1;
         }
 
         return false;
     }
 
-    private function load(FontFace $face, string $baseUrl): void
+    private function register(FontFace $face, Transfer $transfer): bool
     {
-        foreach ($face->sources as ['url' => $url, 'format' => $format]) {
-            if (!in_array($format, self::SUPPORTED_FORMATS, true)) {
-                continue;
+        try {
+            if (!$transfer->hasSucceeded()) {
+                throw $transfer->error ?? new NetworkException("HTTP {$transfer->response->status} at {$transfer->response->url}");
             }
-            try {
-                $file = new OpenTypeFile($this->resources->load($baseUrl, $url, self::TIMEOUT)->body);
-                WebFontRegistry::add($face->family, new WebFace($file, FaceTraits::fromDescriptors($face->weight, $face->style)));
-                return;
-            } catch (RuntimeException $error) {
-                fwrite(STDERR, "font: {$error->getMessage()}\n");
-            }
+            WebFontRegistry::add($face->family, new WebFace(new OpenTypeFile($transfer->response->body), FaceTraits::fromDescriptors($face->weight, $face->style)));
+
+            return true;
+        } catch (RuntimeException $error) {
+            fwrite(STDERR, "font: {$error->getMessage()}\n");
+
+            return false;
         }
     }
 
@@ -118,7 +154,7 @@ final class WebFontLoader
     private static function collectUsage(Node $document, array &$usages, array &$codepoints): void
     {
         $texts = [];
-        foreach ($document->descendants() as $node) {
+        foreach ($document->composedDescendants() as $node) {
             foreach ([$node, $node->before ?? null, $node->after ?? null] as $styled) {
                 $families = $styled->style['font-families'] ?? '';
                 if ($families === '') {

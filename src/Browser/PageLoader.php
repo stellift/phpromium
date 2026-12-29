@@ -17,9 +17,11 @@ final class PageLoader
 
     public function __construct(private readonly HttpClient $client, private readonly bool $isScripting) {}
 
-    public function load(Request $request, int $width): Page
+    public function load(Request $request, int $width, string $referrer = ''): Page
     {
+        $startTime = microtime(true);
         $requested = $request->url;
+        $request->referrer ??= $referrer;
         try {
             [$url, $markup] = $this->fetchMarkup($request);
         } catch (RuntimeException $error) {
@@ -31,7 +33,7 @@ final class PageLoader
             $url .= "#$fragment";
         }
 
-        return new Page($this->client, $url, $markup, $width, $this->isScripting);
+        return new Page($this->client, $url, $markup, $width, $this->isScripting, $referrer, $startTime, microtime(true));
     }
 
     /** @return array{string,string} */

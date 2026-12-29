@@ -10,8 +10,7 @@ use Phpromium\Dom\Node;
 use Phpromium\Graphics\ImageDecoder;
 use Phpromium\Layout\ImageSource;
 use Phpromium\Layout\LayoutEngine;
-use Phpromium\Net\ParallelFetcher;
-use Phpromium\Net\Response;
+use Phpromium\Net\Transfer;
 use Phpromium\Paint\BackgroundImages;
 use Phpromium\Svg\Document;
 use RuntimeException;
@@ -29,27 +28,27 @@ final class ImageLoader
     public ?Closure $onSettled = null;
     /** @var array<string,ImageRequest> */
     private array $requests = [];
-    /** @var array<string,string> */
-    private array $urls = [];
+    /** @var array<string,Transfer> */
+    private array $transfers = [];
+    /** @var array<string,true> */
+    private array $active = [];
     /** @var array<string,true> */
     private array $backgrounds = [];
     /** @var array<string,float> */
     private array $queue = [];
-    /** @var array<string,Response> */
+    /** @var array<string,true> */
     private array $undecoded = [];
     /** @var WeakMap<Node,string> */
     private WeakMap $watched;
     /** @var WeakMap<Node,string> */
     private WeakMap $notified;
-    private readonly ParallelFetcher $fetcher;
     private readonly ImageFitter $fitter;
     private ?LayoutEngine $scannedLayout = null;
     private float $scannedScroll = -1;
     private bool $hasNewImages = false;
 
-    public function __construct(private readonly ResourceLoader $resources, ParallelFetcher $fetcher)
+    public function __construct(private readonly ResourceLoader $resources)
     {
-        $this->fetcher = $fetcher;
         $this->fitter = new ImageFitter();
         $this->watched = new WeakMap();
         $this->notified = new WeakMap();
@@ -63,14 +62,14 @@ final class ImageLoader
             $this->scannedScroll = $scroll;
         }
         $this->startQueued($baseUrl);
-        $isIdle = $this->undecoded === [];
-        foreach ($this->fetcher->poll($isIdle ? self::POLL_INTERVAL : 0) as $reference => $result) {
-            $this->receive((string) $reference, $result);
+        if ($this->active !== []) {
+            $this->resources->poll($this->undecoded === [] ? self::POLL_INTERVAL : 0);
         }
+        $this->collectFinished();
         $this->decodeNext();
         $this->notify();
 
-        return $this->queue !== [] || $this->undecoded !== [] || $this->fetcher->activeCount() > 0;
+        return $this->queue !== [] || $this->undecoded !== [] || $this->active !== [];
     }
 
     public function takeNewImages(): bool
@@ -112,7 +111,7 @@ final class ImageLoader
 
     private function decodeAgain(string $reference, int $width, int $height): ?array
     {
-        $response = $this->resources->cached($this->urls[$reference] ?? '');
+        $response = ($this->transfers[$reference] ?? null)?->response;
 
         return $response === null ? null : ImageDecoder::decode($response->body, $width, $height);
     }
@@ -120,7 +119,7 @@ final class ImageLoader
     private function scan(Node $document, LayoutEngine $layout, float $scroll): void
     {
         $positions = $this->fitter->measure($layout->items);
-        $nodes = $document->descendants();
+        $nodes = $document->composedDescendants();
         foreach ($nodes as $node) {
             if ($node->tag === 'img') {
                 $this->scanImage($node, $positions[$node] ?? null, $scroll);
@@ -158,33 +157,30 @@ final class ImageLoader
     private function startQueued(string $baseUrl): void
     {
         foreach ($this->queue as $reference => $_) {
-            if ($this->fetcher->activeCount() >= self::MAX_PARALLEL) {
+            if (count($this->active) >= self::MAX_PARALLEL) {
                 return;
             }
             $reference = (string) $reference;
             unset($this->queue[$reference]);
             $this->requests[$reference] = ImageRequest::Active;
-            try {
-                $request = $this->resources->request($baseUrl, $reference, self::TIMEOUT);
-                $this->urls[$reference] = $request->url;
-                $cached = $this->resources->cached($request->url);
-                if ($cached === null) {
-                    $this->fetcher->start($reference, $request);
-                } else {
-                    $this->undecoded[$reference] = $cached;
-                }
-            } catch (RuntimeException) {
-                $this->requests[$reference] = ImageRequest::Failed;
-            }
+            $this->active[$reference] = true;
+            $this->transfers[$reference] = $this->resources->start($baseUrl, $reference, self::TIMEOUT);
         }
     }
 
-    private function receive(string $reference, Response|RuntimeException $result): void
+    private function collectFinished(): void
     {
-        try {
-            $this->undecoded[$reference] = $result instanceof Response ? $this->resources->accept($this->urls[$reference], $result) : throw $result;
-        } catch (RuntimeException) {
-            $this->requests[$reference] = ImageRequest::Failed;
+        foreach ($this->active as $reference => $_) {
+            $transfer = $this->transfers[$reference];
+            if (!$transfer->isDone()) {
+                continue;
+            }
+            unset($this->active[$reference]);
+            if ($transfer->hasSucceeded()) {
+                $this->undecoded[$reference] = true;
+            } else {
+                $this->requests[$reference] = ImageRequest::Failed;
+            }
         }
     }
 
@@ -194,10 +190,9 @@ final class ImageLoader
         if ($reference === null) {
             return;
         }
-        $body = $this->undecoded[$reference]->body;
         unset($this->undecoded[$reference]);
         try {
-            $this->images[$reference] = $this->decode((string) $reference, $body);
+            $this->images[$reference] = $this->decode((string) $reference, $this->transfers[$reference]->result()->body);
             $this->requests[$reference] = ImageRequest::Loaded;
             $this->hasNewImages = true;
         } catch (RuntimeException) {

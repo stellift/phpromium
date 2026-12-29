@@ -4,16 +4,18 @@ declare(strict_types=1);
 
 namespace Phpromium\Browser;
 
+use Phpromium\Css\InteractionState;
 use Phpromium\Css\Stylesheet;
 use Phpromium\Dom\Node;
 use Phpromium\Html\Parser;
 use Phpromium\Layout\LayoutEngine;
 use Phpromium\Net\HttpClient;
-use Phpromium\Net\ParallelFetcher;
 use Phpromium\Net\Url;
 
 final class Page
 {
+    private const FONT_POLL_INTERVAL = 0.02;
+
     public readonly Node $document;
     public readonly ResourceLoader $resources;
     public LayoutEngine $layout;
@@ -22,16 +24,22 @@ final class Page
     public array $images {
         get => $this->imageLoader->images;
     }
+    public ?Node $focused = null;
     private bool $hasNewFonts = false;
+    private int $baseVersion = -1;
+    private ?string $baseReference = null;
     public readonly Stylesheet $stylesheet;
     private readonly StylesheetLoader $stylesheets;
     private readonly WebFontLoader $fonts;
 
     public string $baseUrl {
         get {
-            $href = $this->document->find('base')?->attribute('href');
+            if ($this->baseVersion !== Node::$version) {
+                $this->baseVersion = Node::$version;
+                $this->baseReference = $this->document->find('base')?->attribute('href');
+            }
 
-            return $href === null ? $this->url : Url::resolve($this->url, $href);
+            return $this->baseReference === null ? $this->url : Url::resolve($this->url, $this->baseReference);
         }
     }
 
@@ -39,20 +47,38 @@ final class Page
         get => trim($this->document->find('title')?->textContent() ?? '') ?: $this->url;
     }
 
-    public function __construct(public readonly HttpClient $client, public string $url, string $markup, private int $width, bool $isScripting)
-    {
-        $this->document = Parser::parseDocument($markup, $isScripting);
+    public function __construct(
+        public readonly HttpClient $client,
+        public string $url,
+        public readonly string $markup,
+        private int $width,
+        bool $isScripting,
+        public readonly string $referrer = '',
+        public readonly float $startTime = 0.0,
+        public readonly float $responseTime = 0.0,
+    ) {
         $this->resources = new ResourceLoader($client, $url);
-        $this->imageLoader = new ImageLoader($this->resources, new ParallelFetcher($client));
+        $this->imageLoader = new ImageLoader($this->resources);
         $this->stylesheet = new Stylesheet();
         $this->stylesheets = new StylesheetLoader($this->resources);
         $this->fonts = new WebFontLoader($this->resources);
-        $this->refresh();
+        $this->document = $isScripting ? new Node(Node::DOCUMENT) : Parser::parseDocument($markup, false);
+        $this->layout = new LayoutEngine($this->images, $this->width);
+        $this->resources->prefetch($url, $markup);
+        $isScripting || $this->refresh();
     }
 
     public function root(): Node
     {
         return $this->document->elements()[0] ?? $this->document->append(new Node('html'));
+    }
+
+    public function focus(?Node $node): void
+    {
+        $this->focused?->removeAttribute('data-foco');
+        $this->focused = $node;
+        $node?->setAttribute('data-foco', '');
+        InteractionState::focus($node);
     }
 
     public function resize(int $width): void
@@ -79,11 +105,18 @@ final class Page
 
     public function loadNextImage(float $scroll = 0): bool
     {
-        if ($this->fonts->loadNext($this->stylesheet->fontFaces, $this->document, $this->baseUrl)) {
+        if ($this->fonts->collectLoaded($this->stylesheet->fontFaces, $this->document, $this->baseUrl)) {
             return $this->hasNewFonts = true;
         }
+        if ($this->imageLoader->advance($this->document, $this->layout, $this->baseUrl, $scroll)) {
+            return true;
+        }
+        if ($this->fonts->isWaiting()) {
+            $this->resources->poll(self::FONT_POLL_INTERVAL);
+            return true;
+        }
 
-        return $this->imageLoader->advance($this->document, $this->layout, $this->baseUrl, $scroll);
+        return false;
     }
 
     public function takeNewResources(): bool
@@ -104,6 +137,11 @@ final class Page
 
     public function anchorPosition(): ?float
     {
-        return $this->layout->anchors[rawurldecode(Url::fragment($this->url))] ?? null;
+        $fragment = rawurldecode(Url::fragment($this->url));
+        if ($fragment === '') {
+            return str_ends_with($this->url, '#') ? 0.0 : null;
+        }
+
+        return $this->layout->anchors[$fragment] ?? (strtolower($fragment) === 'top' ? 0.0 : null);
     }
 }

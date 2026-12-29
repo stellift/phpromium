@@ -8,44 +8,55 @@ use Phpromium\Net\HttpClient;
 use Phpromium\Net\NetworkException;
 use Phpromium\Net\Request;
 use Phpromium\Net\Response;
+use Phpromium\Net\Transfer;
 use Phpromium\Net\Url;
 
 final class ResourceLoader
 {
-    /** @var array<string,Response> */
-    private array $cache = [];
+    private const TIMEOUT = 20;
+
+    /** @var array<string,Transfer> */
+    private array $transfers = [];
 
     public function __construct(private readonly HttpClient $client, private readonly string $pageUrl) {}
 
+    public function start(string $baseUrl, string $reference, float $timeout = self::TIMEOUT): Transfer
+    {
+        $url = Url::withoutFragment(Url::resolve($baseUrl, $reference));
+
+        return $this->transfers[$url] ??= Url::isLocalFile($url) && !Url::isLocalFile($this->pageUrl)
+            ? self::reject($url)
+            : $this->client->start(new Request($url, timeout: $timeout, referrer: $this->pageUrl));
+    }
+
+    private static function reject(string $url): Transfer
+    {
+        $transfer = new Transfer(new Request($url));
+        $transfer->fail(new NetworkException('Access to local file blocked'));
+
+        return $transfer;
+    }
+
     public function load(string $baseUrl, string $reference, float $timeout): Response
     {
-        $request = $this->request($baseUrl, $reference, $timeout);
-
-        return $this->accept($request->url, $this->cache[$request->url] ?? $this->client->fetch($request));
-    }
-
-    public function request(string $baseUrl, string $reference, float $timeout): Request
-    {
-        $url = Url::resolve($baseUrl, $reference);
-        if (Url::isLocalFile($url) && !Url::isLocalFile($this->pageUrl)) {
-            throw new NetworkException('Access to local file blocked');
-        }
-
-        return new Request($url, timeout: $timeout);
-    }
-
-    public function cached(string $url): ?Response
-    {
-        return $this->cache[$url] ?? null;
-    }
-
-    public function accept(string $url, Response $response): Response
-    {
-        $this->cache[$url] = $response;
+        $response = $this->client->wait($this->start($baseUrl, $reference, $timeout));
         if ($response->status >= 400) {
-            throw new NetworkException("HTTP {$response->status} at $url");
+            throw new NetworkException("HTTP {$response->status} at {$response->url}");
         }
 
         return $response;
+    }
+
+    public function poll(float $timeout): void
+    {
+        $this->client->poll($timeout);
+    }
+
+    public function prefetch(string $baseUrl, string $markup): void
+    {
+        preg_match_all('~<(?:script\b[^>]*?\ssrc|link\b(?=[^>]*?\srel\s*=\s*["\']?stylesheet\b)[^>]*?\shref)\s*=\s*(?:"([^"]+)"|\'([^\']+)\'|([^\s>"\']+))~i', $markup, $matches, PREG_SET_ORDER | PREG_UNMATCHED_AS_NULL);
+        foreach ($matches as $match) {
+            $this->start($baseUrl, html_entity_decode($match[1] ?? $match[2] ?? $match[3]));
+        }
     }
 }
