@@ -231,4 +231,15 @@ $page = new Page($client, "http://127.0.0.1:$port/", implode('', array_map(stati
 $page->loadArrivedImages(0, 5);
 $check('arrived images load together', count($page->images) === 6, count($page->images) . ' images');
 
+$unknown = 'data:image/avif;base64,' . base64_encode("\0\0\0\x18ftypavif" . str_repeat("\0", 8) . 'ispe' . pack('N3', 0, 28, 20) . 'ispe' . pack('N3', 0, 112, 80));
+$page = new Page($client, "http://127.0.0.1:$port/", "<img id=a src=\"data:image/gif;base64,$plain\" srcset=\"$unknown 1x\"><img id=b src=\"data:image/avif,none\">", 400, false);
+$settled = [];
+$page->imageLoader->onSettled = static function (Node $image, bool $isLoaded) use (&$settled): void {
+    $settled[$image->attribute('id')] = $isLoaded;
+};
+$image = array_find($page->document->descendants(), static fn(Node $node) => $node->attribute('id') === 'a');
+$page->loadImages(microtime(true) + 5);
+$check('another candidate replaces an undecodable one', $settled == ['a' => true, 'b' => false], json_encode($settled));
+$check('the undecodable candidate gives the size', $page->imageLoader->naturalSize($image) === [112, 80], json_encode($page->imageLoader->naturalSize($image)));
+
 exit($failures === 0 ? 0 : 1);
