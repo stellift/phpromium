@@ -104,22 +104,11 @@ final class IntrinsicSizer
 
         return match (true) {
             $box->hasInlineChildren => InlineIntrinsicSizer::measure(InlineItemCollector::collect($box, $this->tree), $this),
-            $box->display === 'table', $box->display === 'inline-table' => $this->measureTable($box),
+            $box->display === 'table', $box->display === 'inline-table' => TableGrid::of($box, $this, $this->tree)->intrinsicWidths(),
             $box->display === 'grid', $box->display === 'inline-grid' => GridIntrinsicSizer::measure($box, $children, $this, $this->tree),
             $box->display === 'flex', $box->display === 'inline-flex' => $this->measureFlex($box, $children),
             default => $this->measureBlocks($children),
         };
-    }
-
-    /** @return array{float,float} */
-    private function measureTable(Box $table): array
-    {
-        $grid = new TableGrid($this, $this->tree, $table, 0);
-        $spacing = $grid->spacing * ($grid->structure->columnCount + 1);
-
-        $caption = $grid->captionWidth();
-
-        return [max($caption, array_sum($grid->minimums) + $spacing), max($caption, array_sum($grid->maximums) + $spacing)];
     }
 
     /**

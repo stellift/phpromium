@@ -19,6 +19,10 @@ final class BoxSizer
             ?? $this->widthFromRatio($box, $constraints, $edges)
             ?? ($constraints->shrinks || $box->display === 'table' ? $this->fitContent($box, $available) : $available);
 
+        if ($box->display === 'table' || $box->display === 'inline-table') {
+            $width = max($width, $this->intrinsic->contentSizes($box)[0]);
+        }
+
         return $this->limitWidth($box, $width, $containerWidth, $edges);
     }
 

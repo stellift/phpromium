@@ -9,7 +9,7 @@ use Phpromium\Dom\Node;
 final class PresentationalHints
 {
     private const ATTRIBUTES = ['bgcolor' => true, 'color' => true, 'align' => true, 'width' => true, 'height' => true, 'cellspacing' => true, 'border' => true];
-    private const SIZED = ['table', 'td', 'th', 'img', 'hr', 'svg', 'video', 'iframe', 'embed', 'object'];
+    private const SIZED = ['table', 'col', 'colgroup', 'td', 'th', 'img', 'hr', 'svg', 'video', 'iframe', 'embed', 'object'];
 
     public static function mayApplyTo(Node $node): bool
     {
@@ -83,6 +83,7 @@ final class PresentationalHints
         $hasBorder = $border !== null && (!is_numeric($border) || (int) $border > 0);
 
         return ($padding === null ? [] : ['padding' => (int) $padding . 'px'])
+            + ($node->attribute('nowrap') === null || $table === null ? [] : ['white-space' => 'nowrap'])
             + ($hasBorder ? ['border' => '1px inset #808080'] : []);
     }
 }

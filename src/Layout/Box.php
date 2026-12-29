@@ -9,6 +9,7 @@ use Phpromium\Layout\Inline\InlineItem;
 use Phpromium\Layout\Inline\InlineMetrics;
 use Phpromium\Layout\Table\BorderCollapser;
 use Phpromium\Layout\Table\CollapsedBorders;
+use Phpromium\Layout\Table\TableGrid;
 
 final class Box
 {
@@ -38,6 +39,7 @@ final class Box
     public ?array $inlineItems = null;
     public ?InlineMetrics $inlineMetrics = null;
     public readonly LayoutCache $cache;
+    public ?TableGrid $tableGrid = null;
     public ?CollapsedBorders $collapsedBorders = null;
     private ?BoxEdges $edges = null;
     private float $edgesBase = 0.0;

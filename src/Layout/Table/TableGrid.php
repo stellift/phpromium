@@ -10,91 +10,145 @@ use Phpromium\Layout\IntrinsicSizer;
 
 final class TableGrid
 {
-    public readonly TableStructure $structure;
-    /** @var list<float> */
-    public private(set) array $minimums = [];
-    /** @var list<float> */
-    public private(set) array $maximums = [];
-    public readonly float $spacing;
-    /** @var list<array{TableCell,float,float}> */
-    private array $spanningWidths = [];
+    private const FULL = 100.0;
 
-    public function __construct(private readonly IntrinsicSizer $intrinsic, BoxTree $tree, Box $table, private readonly float $width)
+    public readonly float $spacing;
+    /** @var list<TableColumn> */
+    private array $columns = [];
+    private readonly bool $isFixed;
+    /** @var list<array{TableCell,TableColumn}> */
+    private array $spanning = [];
+
+    private function __construct(private readonly IntrinsicSizer $intrinsic, public readonly TableStructure $structure, Box $table)
     {
-        $this->spacing = $table->style['border-collapse'] === 'collapse' ? 0 : $table->length('border-spacing', 0) ?? 0.0;
-        $this->structure = new TableStructure($tree, $table);
-        $this->minimums = $this->maximums = array_fill(0, $this->structure->columnCount, 0.0);
-        foreach ($this->structure->cells as $cells) {
+        $this->spacing = $table->style['border-collapse'] === 'collapse' ? 0.0 : $table->length('border-spacing', 0) ?? 0.0;
+        $this->isFixed = ($table->style['table-layout'] ?? '') === 'fixed' && ($table->style['width'] ?? 'auto') !== 'auto';
+        for ($index = 0; $index < $structure->columnCount; $index++) {
+            $this->columns[] = new TableColumn();
+        }
+        $this->measureColumnBoxes();
+        foreach ($this->isFixed ? array_slice($structure->cells, 0, 1) : $structure->cells as $cells) {
             array_walk($cells, $this->measureCell(...));
         }
-        usort($this->spanningWidths, static fn(array $first, array $second) => $first[0]->columnSpan <=> $second[0]->columnSpan);
-        foreach ($this->spanningWidths as [$cell, $minimum, $maximum]) {
-            $this->widenColumns($cell, $minimum, $maximum);
+        usort($this->spanning, static fn(array $first, array $second) => $first[0]->columnSpan <=> $second[0]->columnSpan);
+        foreach ($this->spanning as [$cell, $needed]) {
+            $this->widen(array_slice($this->columns, $cell->column, $cell->columnSpan), $needed, $this->spacing * ($cell->columnSpan - 1));
         }
+        $this->limitPercentages();
     }
 
-    public function captionWidth(): float
+    public static function of(Box $table, IntrinsicSizer $intrinsic, BoxTree $tree): self
     {
-        return array_reduce($this->structure->captions, fn(float $width, Box $caption) => max($width, $this->intrinsic->outerSizes($caption)[0]), 0.0);
+        return $table->tableGrid ??= new self($intrinsic, new TableStructure($tree, $table), $table);
     }
 
-    private function measureCell(TableCell $cell): void
+    /** @return array{float,float} */
+    public function intrinsicWidths(): array
     {
-        [$minimum, $maximum] = $this->intrinsic->outerSizes($cell->box);
-        if ($this->width && str_ends_with($cell->box->style['width'] ?? '', '%')) {
-            $maximum = max($maximum, $cell->box->length('width', $this->width) ?? 0.0);
+        $caption = array_reduce($this->structure->captions, fn(float $width, Box $caption) => max($width, $this->intrinsic->outerSizes($caption)[0]), 0.0);
+        $spacing = $this->spacing * (count($this->columns) + 1);
+        $minimum = $maximum = $elastic = $percentages = $estimate = 0.0;
+        foreach ($this->columns as $column) {
+            $minimum += $this->isFixed && $column->isFixed ? $column->maximum : $column->minimum;
+            $maximum += $column->maximum;
+            if ($column->percentage === null) {
+                $elastic += $column->maximum;
+            } elseif ($column->percentage > 0) {
+                $percentages += $column->percentage;
+                $estimate = max($estimate, $column->maximum * self::FULL / $column->percentage);
+            }
         }
-        if ($cell->columnSpan > 1) {
-            $this->spanningWidths[] = [$cell, $minimum, $maximum];
-            return;
+        if ($percentages > 0 && $percentages < self::FULL) {
+            $estimate = max($estimate, $elastic * self::FULL / (self::FULL - $percentages));
         }
-        $this->minimums[$cell->column] = max($this->minimums[$cell->column], $minimum);
-        $this->maximums[$cell->column] = max($this->maximums[$cell->column], $maximum);
-    }
 
-    private function widenColumns(TableCell $cell, float $minimum, float $maximum): void
-    {
-        $spacing = $this->spacing * ($cell->columnSpan - 1);
-        $minimums = array_slice($this->minimums, $cell->column, $cell->columnSpan);
-        $maximums = array_slice($this->maximums, $cell->column, $cell->columnSpan);
-        if ($minimum - $spacing > array_sum($minimums)) {
-            array_splice($this->minimums, $cell->column, $cell->columnSpan, self::distribute($minimums, $maximums, $minimum - $spacing));
-        }
-        if ($maximum - $spacing > array_sum($maximums)) {
-            array_splice($this->maximums, $cell->column, $cell->columnSpan, self::distribute($minimums, $maximums, $maximum - $spacing));
-        }
-        for ($column = $cell->column; $column < $cell->column + $cell->columnSpan; $column++) {
-            $this->maximums[$column] = max($this->maximums[$column], $this->minimums[$column]);
-        }
+        return [max($caption, $minimum + $spacing), max($caption, $maximum + $spacing, $estimate + $spacing)];
     }
 
     /** @return list<float> */
-    public function columnPositions(float $x): array
+    public function columnPositions(float $width): array
     {
-        $available = $this->width - $this->spacing * ($this->structure->columnCount + 1);
-        $positions = [$x + $this->spacing];
-        foreach (self::distribute($this->minimums, $this->maximums, $available) as $column => $width) {
-            $positions[] = $positions[$column] + $width + $this->spacing;
+        $available = $width - $this->spacing * (count($this->columns) + 1);
+        $positions = [$this->spacing];
+        $widths = $this->isFixed ? ColumnDistributor::distributeFixed($this->columns, $available) : ColumnDistributor::distribute($this->columns, $available);
+        foreach ($widths as $column => $size) {
+            $positions[] = $positions[$column] + $size + $this->spacing;
         }
 
         return $positions;
     }
 
-    /**
-     * @param list<float> $minimums
-     * @param list<float> $maximums
-     * @return list<float>
-     */
-    private static function distribute(array $minimums, array $maximums, float $available): array
+    private function measureColumnBoxes(): void
     {
-        $totalMinimum = array_sum($minimums);
-        $totalMaximum = array_sum($maximums);
+        foreach ($this->structure->columnBoxes as $index => $box) {
+            $width = $box->style['width'] ?? 'auto';
+            if ($width !== 'auto' && isset($this->columns[$index])) {
+                $isRelative = str_ends_with($width, '%');
+                $length = $isRelative ? 0.0 : $box->length('width', 0) ?? 0.0;
+                $this->columns[$index]->encompass(0.0, $length, $isRelative ? (float) $width : null, !$isRelative);
+            }
+        }
+    }
 
-        return array_map(static fn(float $minimum, float $maximum) => match (true) {
-            $totalMaximum > $available && $totalMinimum >= $available => $minimum,
-            $totalMaximum > $available => $minimum + ($available - $totalMinimum) * ($maximum - $minimum) / ($totalMaximum - $totalMinimum),
-            $totalMaximum > 0 => $maximum + ($available - $totalMaximum) * $maximum / $totalMaximum,
-            default => $available / count($maximums),
-        }, $minimums, $maximums);
+    private function measureCell(TableCell $cell): void
+    {
+        $box = $cell->box;
+        $width = $box->style['width'] ?? 'auto';
+        $isRelative = str_ends_with($width, '%');
+        $isFixed = !$isRelative && $width !== 'auto';
+        [$minimum, $maximum] = $this->intrinsic->outerSizes($box);
+        if ($isFixed) {
+            $minimum = $this->isFixed ? 0.0 : max($this->intrinsic->contentSizes($box)[0], $box->length('min-width', 0) ?? 0.0);
+            $maximum = max($minimum, $maximum);
+        } elseif ($this->isFixed) {
+            $minimum = $maximum = 0.0;
+        }
+        $needed = $cell->columnSpan === 1 ? $this->columns[$cell->column] : new TableColumn();
+        $needed->encompass($minimum, $maximum, $isRelative ? (float) $width : null, $isFixed);
+        if ($cell->columnSpan > 1) {
+            $this->spanning[] = [$cell, $needed];
+        }
+    }
+
+    /** @param list<TableColumn> $columns */
+    private function widen(array $columns, TableColumn $needed, float $spacing): void
+    {
+        if ($needed->percentage !== null) {
+            self::sharePercentage($columns, $needed->percentage);
+        }
+        if ($this->isFixed) {
+            foreach ($columns as $column) {
+                $column->isElastic() && $needed->isFixed && $column->encompass(0.0, max(0.0, $needed->maximum - $spacing) / count($columns), null, true);
+            }
+            return;
+        }
+        $minimums = ColumnDistributor::distribute($columns, $needed->minimum - $spacing);
+        $maximums = ColumnDistributor::distribute($columns, $needed->maximum - $spacing);
+        foreach ($columns as $index => $column) {
+            $column->minimum = max($column->minimum, $minimums[$index]);
+            $column->maximum = max($column->maximum, $maximums[$index], $column->minimum);
+        }
+    }
+
+    /** @param list<TableColumn> $columns */
+    private static function sharePercentage(array $columns, float $percentage): void
+    {
+        $free = array_filter($columns, static fn(TableColumn $column) => $column->percentage === null);
+        $missing = $percentage - array_sum(array_map(static fn(TableColumn $column) => $column->percentage ?? 0.0, $columns));
+        $total = array_sum(array_column($free, 'maximum'));
+        foreach ($missing > 0 ? $free : [] as $column) {
+            $column->percentage = $missing * ($total > 0 ? $column->maximum / $total : 1 / count($free));
+        }
+    }
+
+    private function limitPercentages(): void
+    {
+        $left = self::FULL;
+        foreach ($this->columns as $column) {
+            if ($column->percentage !== null) {
+                $column->percentage = min($left, $column->percentage);
+                $left -= $column->percentage;
+            }
+        }
     }
 }

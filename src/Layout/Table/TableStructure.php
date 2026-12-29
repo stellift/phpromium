@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Phpromium\Layout\Table;
 
+use Phpromium\Dom\Node;
 use Phpromium\Layout\Box;
 use Phpromium\Layout\BoxTree;
 
@@ -23,6 +24,8 @@ final class TableStructure
     public private(set) array $cells = [];
     /** @var array<int,array<int,TableCell>> */
     public private(set) array $slots = [];
+    /** @var list<Box> */
+    public private(set) array $columnBoxes = [];
     public private(set) int $columnCount = 0;
 
     public function __construct(private readonly BoxTree $tree, Box $table)
@@ -44,11 +47,24 @@ final class TableStructure
                 || $child->display === 'table-header-group' || $child->display === 'table-footer-group') {
                 $this->addLooseRow($looseCells, $group);
                 $this->collectPart($child, $group);
-            } elseif ($child->node->tag !== 'colgroup' && $child->node->tag !== 'col') {
+            } elseif ($child->node->tag === 'colgroup' || $child->node->tag === 'col') {
+                $this->addColumnBox($child);
+            } else {
                 $looseCells[] = $child;
             }
         }
         $this->addLooseRow($looseCells, $group);
+    }
+
+    private function addColumnBox(Box $box): void
+    {
+        $columns = $box->node->tag === 'col' ? [] : array_filter($box->node->children, static fn(Node $node) => $node->tag === 'col');
+        foreach ($columns as $column) {
+            $this->addColumnBox(new Box($column, $column->style, 'block', isItem: true));
+        }
+        if ($columns === []) {
+            array_push($this->columnBoxes, ...array_fill(0, self::span($box, 'span', self::MAX_COLUMN_SPAN), $box));
+        }
     }
 
     private function collectPart(Box $part, ?Box $group): void

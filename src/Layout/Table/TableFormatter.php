@@ -22,7 +22,7 @@ final class TableFormatter extends Formatter
 
     public function format(): float
     {
-        $this->grid = new TableGrid($this->context->intrinsic, $this->context->tree, $this->box, $this->space->width);
+        $this->grid = TableGrid::of($this->box, $this->context->intrinsic, $this->context->tree);
         $y = $this->fragment->captionAbove = $this->placeCaptions('top', 0.0);
         foreach ($this->context->tree->children($this->box) as $child) {
             if ($child->isAbsolute) {
@@ -32,7 +32,7 @@ final class TableFormatter extends Formatter
         if ($this->grid->structure->columnCount === 0) {
             return $this->finish($y);
         }
-        $this->positions = $this->grid->columnPositions(0.0);
+        $this->positions = $this->grid->columnPositions($this->space->width);
         foreach (array_keys($this->grid->structure->rowBoxes) as $index) {
             $this->measureRow($index);
         }
