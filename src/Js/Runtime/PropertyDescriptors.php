@@ -31,6 +31,9 @@ final class PropertyDescriptors
 
     private function flagsOf(JsObject $object, string|int $key): int
     {
+        if ($object instanceof JsPrimitiveWrapper && $object->character($key) !== null) {
+            return JsObject::READ_ONLY | JsObject::LOCKED;
+        }
         if (!$object instanceof JsArray || (!array_key_exists($key, $object->items) && $key !== 'length')) {
             return $object->flags[$key] ?? 0;
         }
@@ -61,7 +64,14 @@ final class PropertyDescriptors
             $flags |= $isRestricted ? $flag : 0;
         }
         if ($isAccessor || (isset($target->accessors[$key]) && !$descriptor->has('value') && !$descriptor->has('writable'))) {
-            $target->defineAccessor($key, $getter, $setter, $flags & ~JsObject::READ_ONLY);
+            $existing = $target->accessors[$key] ?? null;
+            unset($target->accessors[$key]);
+            $target->defineAccessor(
+                $key,
+                $descriptor->has('get') ? $getter : $existing?->getter,
+                $descriptor->has('set') ? $setter : $existing?->setter,
+                $flags & ~JsObject::READ_ONLY,
+            );
             return true;
         }
         $value = $descriptor->has('value') ? $descriptor->get('value') : ($exists && !isset($target->accessors[$key]) ? $target->get($key) : null);

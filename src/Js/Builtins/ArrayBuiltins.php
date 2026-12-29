@@ -427,13 +427,27 @@ final class ArrayBuiltins extends BuiltinSet
         }
     }
 
+    private static function lengthOf(Engine $engine, JsObject $object): int
+    {
+        return $object instanceof JsArray ? count($object->items) : min(self::MAX_LENGTH, max(0, $engine->conversions->toInteger($object->get('length'))));
+    }
+
+    private static function elementAt(JsObject $object, int $index): mixed
+    {
+        return $object->has($index) ? $object->get($index) : Hole::Absent;
+    }
+
     /** @return array{int,mixed} */
     private function search(mixed $self, array $arguments, bool $isReversed): array
     {
+        $object = $this->engine->conversions->toObject($self);
+        $length = self::lengthOf($this->engine, $object);
         $callback = $this->requireFunction($arguments[0] ?? null);
-        $items = $this->items($self);
-        foreach ($isReversed ? array_reverse($items, true) : $items as $index => $item) {
-            if (Conversions::truthy($callback->call($arguments[1] ?? null, [$item, $index, $self]))) {
+        $receiver = $arguments[1] ?? null;
+        for ($step = 0; $step < $length; $step++) {
+            $index = $isReversed ? $length - 1 - $step : $step;
+            $item = $object->get($index);
+            if (Conversions::truthy($callback->call($receiver, [$item, $index, $object]))) {
                 return [$index, $item];
             }
         }
@@ -443,45 +457,67 @@ final class ArrayBuiltins extends BuiltinSet
 
     private function installCallbacks(JsObject $prototype): void
     {
-        $engine = $this->engine;
         $this->method($prototype, 'forEach', 1, function (mixed $self, array $arguments): void {
+            $object = $this->engine->conversions->toObject($self);
+            $length = self::lengthOf($this->engine, $object);
             $callback = $this->requireFunction($arguments[0] ?? null);
-            foreach (self::present($this->elements($self)) as $index => $item) {
-                $callback->call($arguments[1] ?? null, [$item, $index, $self]);
+            $receiver = $arguments[1] ?? null;
+            for ($index = 0; $index < $length; $index++) {
+                $item = $object->items[$index] ?? self::elementAt($object, $index);
+                if ($item !== Hole::Absent) {
+                    $callback->call($receiver, [$item, $index, $object]);
+                }
             }
         });
         $this->method($prototype, 'map', 1, function (mixed $self, array $arguments): JsObject {
+            $object = $this->engine->conversions->toObject($self);
+            $length = self::lengthOf($this->engine, $object);
             $callback = $this->requireFunction($arguments[0] ?? null);
-            $items = $this->elements($self);
-            foreach (self::present($items) as $index => $item) {
-                $items[$index] = $callback->call($arguments[1] ?? null, [$item, $index, $self]);
+            $receiver = $arguments[1] ?? null;
+            $results = [];
+            for ($index = 0; $index < $length; $index++) {
+                $item = $object->items[$index] ?? self::elementAt($object, $index);
+                $results[] = $item === Hole::Absent ? $item : $callback->call($receiver, [$item, $index, $object]);
             }
-            return $this->alike($self, $items);
+            return $this->alike($object, $results);
         });
         $this->method($prototype, 'filter', 1, function (mixed $self, array $arguments): JsObject {
+            $object = $this->engine->conversions->toObject($self);
+            $length = self::lengthOf($this->engine, $object);
             $callback = $this->requireFunction($arguments[0] ?? null);
             $receiver = $arguments[1] ?? null;
             $kept = [];
-            foreach (self::present($this->elements($self)) as $index => $item) {
-                if (Conversions::truthy($callback->call($receiver, [$item, $index, $self]))) {
+            for ($index = 0; $index < $length; $index++) {
+                $item = $object->items[$index] ?? self::elementAt($object, $index);
+                if ($item !== Hole::Absent && Conversions::truthy($callback->call($receiver, [$item, $index, $object]))) {
                     $kept[] = $item;
                 }
             }
-            return $this->alike($self, $kept);
+            return $this->alike($object, $kept);
         });
         $this->method($prototype, 'flatMap', 1, function (mixed $self, array $arguments): JsObject {
+            $object = $this->engine->conversions->toObject($self);
+            $length = self::lengthOf($this->engine, $object);
             $callback = $this->requireFunction($arguments[0] ?? null);
+            $receiver = $arguments[1] ?? null;
             $results = [];
-            foreach (self::present($this->elements($self)) as $index => $item) {
-                $results[] = $callback->call($arguments[1] ?? null, [$item, $index, $self]);
+            for ($index = 0; $index < $length; $index++) {
+                $item = $object->items[$index] ?? self::elementAt($object, $index);
+                if ($item !== Hole::Absent) {
+                    $results[] = $callback->call($receiver, [$item, $index, $object]);
+                }
             }
-            return $this->alike($self, $this->flatten($results, 1));
+            return $this->alike($object, $this->flatten($results, 1));
         });
         foreach (['some' => true, 'every' => false] as $name => $decisive) {
             $this->method($prototype, $name, 1, function (mixed $self, array $arguments) use ($decisive): bool {
+                $object = $this->engine->conversions->toObject($self);
+                $length = self::lengthOf($this->engine, $object);
                 $callback = $this->requireFunction($arguments[0] ?? null);
-                foreach (self::present($this->elements($self)) as $index => $item) {
-                    if (Conversions::truthy($callback->call($arguments[1] ?? null, [$item, $index, $self])) === $decisive) {
+                $receiver = $arguments[1] ?? null;
+                for ($index = 0; $index < $length; $index++) {
+                    $item = $object->items[$index] ?? self::elementAt($object, $index);
+                    if ($item !== Hole::Absent && Conversions::truthy($callback->call($receiver, [$item, $index, $object])) === $decisive) {
                         return $decisive;
                     }
                 }
@@ -495,20 +531,22 @@ final class ArrayBuiltins extends BuiltinSet
 
     private function reduce(mixed $self, array $arguments, bool $isReversed): mixed
     {
+        $object = $this->engine->conversions->toObject($self);
+        $length = self::lengthOf($this->engine, $object);
         $callback = $this->requireFunction($arguments[0] ?? null);
-        $items = self::present($this->elements($self));
-        $items = $isReversed ? array_reverse($items, true) : $items;
-        if (count($arguments) > 1) {
-            $accumulator = $arguments[1];
-        } elseif ($items === []) {
-            $this->fail('TypeError', 'Reduce of empty array with no initial value');
-        } else {
-            $first = array_key_first($items);
-            $accumulator = $items[$first];
-            unset($items[$first]);
+        $hasAccumulator = count($arguments) > 1;
+        $accumulator = $arguments[1] ?? null;
+        for ($step = 0; $step < $length; $step++) {
+            $index = $isReversed ? $length - 1 - $step : $step;
+            $item = $object->items[$index] ?? self::elementAt($object, $index);
+            if ($item === Hole::Absent) {
+                continue;
+            }
+            $accumulator = $hasAccumulator ? $callback->call(null, [$accumulator, $item, $index, $object]) : $item;
+            $hasAccumulator = true;
         }
-        foreach ($items as $index => $item) {
-            $accumulator = $callback->call(null, [$accumulator, $item, $index, $self]);
+        if (!$hasAccumulator) {
+            $this->fail('TypeError', 'Reduce of empty array with no initial value');
         }
 
         return $accumulator;

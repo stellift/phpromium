@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Phpromium\Js\Runtime;
 
+use WeakReference;
+
 final class JsSymbol
 {
     public const ITERATOR = "\0@@iterator";
@@ -20,38 +22,53 @@ final class JsSymbol
     public const SEARCH = "\0@@search";
     public const SPLIT = "\0@@split";
 
-    /** @var array<string,JsSymbol> */
-    private static array $byKey = [];
+    private const REGISTERED = "\0@for:";
+
+    /** @var array<string,WeakReference<JsSymbol>> */
+    private static array $living = [];
     private static int $counter = 0;
 
     private function __construct(public readonly string $key, public readonly ?string $description)
     {
-        self::$byKey[$key] = $this;
+        self::$living[$key] = WeakReference::create($this);
+    }
+
+    public function __destruct()
+    {
+        unset(self::$living[$this->key]);
     }
 
     public static function create(?string $description): self
     {
-        return new self("\0@" . ++self::$counter, $description);
+        return new self("\0@" . ++self::$counter . ($description === null ? '' : ":$description"), $description);
     }
 
     public static function wellKnown(string $key): self
     {
-        return self::$byKey[$key] ?? new self($key, 'Symbol.' . substr($key, 3));
+        return self::fromKey($key);
     }
 
     public static function registered(string $name): self
     {
-        return self::$byKey["\0@for:$name"] ?? new self("\0@for:$name", $name);
+        return self::fromKey(self::REGISTERED . $name);
     }
 
     public static function fromKey(string $key): ?self
     {
-        return self::$byKey[$key] ?? null;
+        if (!str_starts_with($key, "\0@")) {
+            return null;
+        }
+        $living = (self::$living[$key] ?? null)?->get();
+        if ($living !== null) {
+            return $living;
+        }
+
+        return new self($key, str_starts_with($key, "\0@@") ? 'Symbol.' . substr($key, 3) : explode(':', $key, 2)[1] ?? null);
     }
 
     public function registeredName(): ?string
     {
-        return str_starts_with($this->key, "\0@for:") ? $this->description : null;
+        return str_starts_with($this->key, self::REGISTERED) ? $this->description : null;
     }
 
     public function describe(): string

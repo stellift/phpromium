@@ -20,6 +20,7 @@ final class RegExpPattern
     private readonly bool $needsUnicode;
     /** @var array<int,string> */
     private array $compiled = [];
+    private int $sharedGroups = 0;
 
     private function __construct(string $source, string $flags)
     {
@@ -55,12 +56,24 @@ final class RegExpPattern
             $found = preg_match($pattern, Strings::toWellFormed($text), $groups, PREG_OFFSET_CAPTURE | PREG_UNMATCHED_AS_NULL, $offset);
         }
 
-        return $found === 1 ? $groups : null;
+        if ($found !== 1) {
+            return null;
+        }
+
+        return $this->sharedGroups === 0 ? $groups : array_slice($groups, 0, -2 * $this->sharedGroups, true);
     }
 
     private function compile(bool $isUnicode): string
     {
-        return $this->compiled[(int) $isUnicode] ??= "~(*ANYCRLF){$this->translate($isUnicode)}~{$this->modifiers}" . ($isUnicode ? 'u' : '');
+        if (!isset($this->compiled[(int) $isUnicode])) {
+            $pattern = $this->translate($isUnicode);
+            if (preg_match('/\)\{\d*,?\d{3}/', $pattern) === 1) {
+                [$pattern, $this->sharedGroups] = SharedRepetitions::apply($pattern);
+            }
+            $this->compiled[(int) $isUnicode] = "~(*ANYCRLF)$pattern~{$this->modifiers}" . ($isUnicode ? 'u' : '');
+        }
+
+        return $this->compiled[(int) $isUnicode];
     }
 
     private function translate(bool $isUnicode): string

@@ -14,8 +14,8 @@ final class JsPromise extends JsObject
     private const REJECTED = 'rejected';
 
     private string $state = self::PENDING;
-    private mixed $result = null;
-    private bool $isHandled = false;
+    public private(set) mixed $result = null;
+    public private(set) bool $isHandled = false;
     /** @var list<array{Closure,Closure}> */
     private array $reactions = [];
 
@@ -62,11 +62,7 @@ final class JsPromise extends JsObject
             return;
         }
         $this->settle(self::REJECTED, $reason);
-        $this->engine->enqueueMicrotask(function () use ($reason): void {
-            if (!$this->isHandled) {
-                $this->engine->reportUnhandled($reason);
-            }
-        });
+        $this->isHandled || $this->engine->trackRejection($this);
     }
 
     public function subscribe(Closure $onFulfilled, Closure $onRejected): void
