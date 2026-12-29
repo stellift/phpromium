@@ -19,7 +19,13 @@ use Phpromium\Shell\Damage;
 use Phpromium\Shell\Dither\Bayer;
 use Phpromium\Shell\Icons\FaviconLoader;
 use Phpromium\Shell\Icons\IcoDecoder;
-use Phpromium\Shell\Icons\Elephant;
+use Phpromium\Shell\Icons\Mark;
+use Phpromium\Shell\Session\Preferences;
+use Phpromium\Shell\Pixels;
+use Phpromium\Shell\Start\StartSites;
+use Phpromium\Shell\Start\Swatch;
+use Phpromium\Shell\Start\Poster;
+use Phpromium\Shell\Stage\Reveal;
 use Phpromium\Shell\InternalPages;
 use Phpromium\Shell\LoadingBar;
 use Phpromium\Shell\Motion\Motion;
@@ -31,7 +37,6 @@ use Phpromium\Shell\Shell;
 use Phpromium\Shell\ShellLayout;
 use Phpromium\Shell\Sidebar\Control;
 use Phpromium\Shell\Sidebar\SidebarLayout;
-use Phpromium\Shell\StartSites;
 use Phpromium\Shell\Tabs\Snapshot;
 use Phpromium\Shell\Tabs\Tab;
 use Phpromium\Shell\Tabs\TabList;
@@ -347,15 +352,63 @@ $visits->add('https://a.example/one', 'One');
 $visits->add('about:phpromium', 'Home');
 $visits->add('http://user:secret@www.b.example/two', 'Two <b>');
 $visits->add('https://a.example/three', 'Three');
-$sites = new StartSites($visits, new FaviconLoader())->markup(Theme::light());
+$swatches = Poster::pick(Theme::light(), 0)->tiles;
+$sites = new StartSites($visits, new FaviconLoader())->markup($swatches);
 preg_match_all('/href="([^"]*)"/', $sites, $links);
 $check('recent sites come first on the start page', array_slice($links[1], 0, 3) === ['https://a.example/', 'http://www.b.example/', 'https://pt.wikipedia.org/'] && count($links[1]) === 6);
 $check('sites never show credentials', !str_contains($sites, 'secret'));
-$start = new InternalPages(new StartSites(new Visits(), new FaviconLoader()))->find('about:phpromium');
-$check('the start page is complete', str_contains($start, 'name=q') && str_contains($start, 'pt.wikipedia.org') && !str_contains($start, '{{'));
-$check('a crash closes the eye of the elephant', array_all([Theme::light(), Theme::dark()], static fn(Theme $theme) => Elephant::fainted($theme, '') !== Elephant::Body->markup($theme, '')));
-$tile = Elephant::tile(32);
+$preferences = Preferences::load(null);
+$pages = new InternalPages(new StartSites(new Visits(), new FaviconLoader()), $preferences);
+$start = $pages->find('about:phpromium');
+$check('internal pages are complete', str_contains($start, 'name=q') && str_contains($start, 'pt.wikipedia.org') && !str_contains($start . $pages->error('Failed', 'https://a.example/') . $pages->find('about:crash?https%3A%2F%2Fa.example%2F'), '{{'));
+$luminance = static function (string $color): float {
+    $linear = array_map(static fn(int $value) => $value <= 10 ? $value / 255 / 12.92 : (($value / 255 + 0.055) / 1.055) ** 2.4, sscanf($color, '#%02x%02x%02x'));
+
+    return 0.2126 * $linear[0] + 0.7152 * $linear[1] + 0.0722 * $linear[2];
+};
+$contrast = static function (string $first, string $second) use ($luminance): float {
+    [$dark, $light] = [min($luminance($first), $luminance($second)), max($luminance($first), $luminance($second))];
+
+    return ($light + 0.05) / ($dark + 0.05);
+};
+$lowest = min(array_map(static fn(Swatch $swatch) => min($contrast($swatch->color(), $swatch->ink()), $contrast($swatch->hover(), $swatch->ink()), $contrast($swatch->color(), $swatch->quietInk())), Swatch::cases()));
+$check(sprintf('every text on the poster is readable (%.2f)', $lowest), $lowest >= 4.5);
+$isClear = true;
+foreach ([Theme::light(), Theme::dark()] as $theme) {
+    for ($index = 0; $index < Poster::COUNT; $index++) {
+        $poster = Poster::pick($theme, $index);
+        [$first, $second, $third, $fourth, $fifth, $sixth] = $poster->tiles;
+        $neighbours = [
+            [$poster->ground, $poster->body], [$poster->body, $poster->band], [$poster->ground, $poster->field], [$poster->field, $poster->button], [$poster->ground, $first],
+            [$poster->field, $second], [$poster->field, $third], [$poster->button, $third], [$first, $second], [$second, $third],
+            [$first, $fourth], [$second, $fifth], [$third, $sixth], [$fourth, $fifth], [$fifth, $sixth],
+        ];
+        $isClear = $isClear && array_all($neighbours, static fn(array $pair) => $pair[0] !== $pair[1]);
+    }
+}
+$check('neighbouring tiles never share a color', $isClear);
+$tile = Mark::tile(32);
 $check('the window icon is an opaque square', count($tile) === 32 && strlen($tile[0]) === 128 && count(array_unique($tile)) > 8);
+
+$old = array_fill(0, 90, Theme::pixels([200, 200, 200, 1.0], 160));
+$new = array_fill(0, 90, Theme::pixels([20, 20, 20, 1.0], 160));
+$check('circle extents follow the radius', Reveal::halfWidth(5, 0) === 5 && Reveal::halfWidth(5, 3) === 4 && Reveal::halfWidth(5, 5) === -1 && Reveal::halfWidth(-2, 0) === -1);
+foreach (['opening' => true, 'closing' => false] as $name => $isOpening) {
+    $reveal = new Reveal($old, new PixelBounds(0, 0, 160, 90), 20, 70, $isOpening, Theme::BLUE);
+    $isHeld = $reveal->rows() === $old;
+    $reveal->show($new);
+    $screen = new Canvas(160, 90);
+    Pixels::draw($screen, $old, 0, 0);
+    $isFirstOld = $reveal->rows() === $old;
+    $isExact = true;
+    foreach ([0.05, 0.3, 0.55, 0.8, 1.0] as $progress) {
+        foreach ($reveal->advance($progress) as [$rows, $left, $top]) {
+            Pixels::draw($screen, $rows, $left, $top);
+        }
+        $isExact = $isExact && $screen->rows === $reveal->rows();
+    }
+    $check("a circle $name goes from the old image to the new one", $isHeld && $isFirstOld && $isExact && $screen->rows === $new);
+}
 
 $shell = new Shell(1100, 760, false);
 $browser = new Browser(1100, 760, true, $shell);
