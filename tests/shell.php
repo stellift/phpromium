@@ -12,8 +12,15 @@ use Phpromium\Graphics\WebFontRegistry;
 use Phpromium\Net\Request;
 use Phpromium\Platform\Cursor;
 use Phpromium\Platform\Display;
+use Phpromium\Platform\FramedSurface;
+use Phpromium\Platform\FrameLook;
+use Phpromium\Platform\FrameMargins;
+use Phpromium\Platform\FrameShadow;
 use Phpromium\Platform\KeyboardMap;
 use Phpromium\Platform\KeyComposer;
+use Phpromium\Platform\ManagedWindow;
+use Phpromium\Platform\ResizeEdge;
+use Phpromium\Platform\WindowState;
 use Phpromium\Shell\CommandKind;
 use Phpromium\Shell\Damage;
 use Phpromium\Shell\Dither\Bayer;
@@ -35,6 +42,7 @@ use Phpromium\Shell\Stage\Sky;
 use Phpromium\Shell\InternalPages;
 use Phpromium\Shell\LoadingBar;
 use Phpromium\Shell\Motion\Motion;
+use Phpromium\Shell\Palette\PaletteLayout;
 use Phpromium\Shell\Palette\Suggestions;
 use Phpromium\Shell\Palette\TextField;
 use Phpromium\Shell\Palette\Visits;
@@ -43,17 +51,28 @@ use Phpromium\Shell\Shell;
 use Phpromium\Shell\ShellLayout;
 use Phpromium\Shell\Sidebar\Control;
 use Phpromium\Shell\Sidebar\SidebarLayout;
+use Phpromium\Shell\Sidebar\TabRow;
+use Phpromium\Shell\Tabs\Address;
 use Phpromium\Shell\Tabs\Snapshot;
 use Phpromium\Shell\Tabs\Tab;
 use Phpromium\Shell\Tabs\TabList;
 use Phpromium\Shell\Text;
 use Phpromium\Shell\Theme;
+use Phpromium\Shell\Toolbar\AddressPainter;
+use Phpromium\Shell\Toolbar\ButtonLayout;
+use Phpromium\Shell\Toolbar\ToolbarControl;
+use Phpromium\Shell\Toolbar\ToolbarLayout;
+use Phpromium\Shell\Toolbar\ToolbarPainter;
 use Phpromium\Shell\Typeface;
 
 require __DIR__ . '/../src/autoload.php';
 
-final class RecordingDisplay implements Display
+final class RecordingDisplay implements Display, ManagedWindow
 {
+    /** @var list<string> */
+    public array $calls = [];
+    /** @var list<FrameLook> */
+    public array $looks = [];
     public int $width = 1000;
     public int $height = 700;
     /** @var list<array{int,int,int,int}> */
@@ -67,6 +86,36 @@ final class RecordingDisplay implements Display
     }
 
     public function setTitle(string $title): void {}
+
+    public function minimize(): void
+    {
+        $this->calls[] = 'minimize';
+    }
+
+    public function toggleMaximized(): void
+    {
+        $this->calls[] = 'maximize';
+    }
+
+    public function toggleFullScreen(): void
+    {
+        $this->calls[] = 'full screen';
+    }
+
+    public function startMove(): void
+    {
+        $this->calls[] = 'move';
+    }
+
+    public function showMenu(): void
+    {
+        $this->calls[] = 'menu';
+    }
+
+    public function dress(FrameLook $look): void
+    {
+        $this->looks[] = $look;
+    }
 
     public function present(array $rows, int $left, int $top): void
     {
@@ -163,7 +212,7 @@ $check('damage is clipped, merged and kept apart', $areas === [[0, 0, 20, 20], [
 $bare = new Shell(1100, 760);
 $check('a bare shell keeps the page below the strip', [$bare->page->left, $bare->page->top, $bare->viewportWidth, $bare->viewportHeight] === [0, 42, 1100, 718]);
 $layout = new ShellLayout(1280, 800, 240, false);
-$check('the page is an inset card', [$layout->page->left, $layout->page->top, $layout->page->right, $layout->page->bottom] === [240, 8, 1272, 792]);
+$check('the page is an inset card', [$layout->page->left, $layout->page->top, $layout->page->right, $layout->page->bottom] === [240, 42, 1272, 792]);
 $check('the sidebar stays usable in small windows', ShellLayout::clampSidebar(360, 640) === 320 && ShellLayout::clampSidebar(20, 1280) === ShellLayout::MIN_SIDEBAR && !ShellLayout::allowsSidebar(600));
 $sidebar = new SidebarLayout(240, 800);
 $tabs = [new Tab('https://a.example/'), new Tab('https://b.example/')];
@@ -174,7 +223,7 @@ $check('empty space is nothing', $sidebar->hit(60, 600, $tabs, 0) === null);
 foreach ([240, 56] as $width) {
     $sidebar = new SidebarLayout($width, 500);
     $isApart = true;
-    $boxes = array_map($sidebar->bounds(...), [...Control::buttons(), Control::Address, Control::NewTab]);
+    $boxes = array_map($sidebar->bounds(...), [Control::Appearance, Control::NewTab]);
     $boxes[] = $sidebar->list();
     foreach ($boxes as $index => $box) {
         foreach (array_slice($boxes, $index + 1) as $other) {
@@ -263,13 +312,13 @@ $display->take();
 $shell->tick();
 $check('nothing is sent and no frame is due when nothing changes', $display->take() === [] && $shell->timeUntilFrame() === INF);
 $shell->presentPage($canvas);
-$check('a page repaint sends only the page', $display->take() === [[240, 8, 752, 684]]);
-$shell->movePointer(60, 155);
+$check('a page repaint sends only the page', $display->take() === [[240, 42, 752, 650]]);
+$shell->movePointer(60, 109);
 $settle();
 $areas = $display->take();
-$check('hovering a tab sends only its row', $areas !== [] && array_unique($areas, SORT_REGULAR) === [[8, 136, 224, 36]]);
+$check('hovering a tab sends only its row', $areas !== [] && array_unique($areas, SORT_REGULAR) === [[8, 90, 224, 36]]);
 $check('events over the page are left to the page', !$shell->press(1, 500, 300) && !$shell->movePointer(500, 300) && !$shell->release());
-$shell->pressKey($key(ord('l'), CONTROL));
+$shell->pressKey($key(ord('k'), CONTROL));
 $check('an open palette takes events over the page', $shell->press(5, 500, 300) && $shell->movePointer(500, 300));
 $check('the palette opens within its time', $settle() <= 13);
 $shell->pressKey($key(ord('z')));
@@ -328,6 +377,9 @@ foreach ([Theme::light(), Theme::dark()] as $theme) {
         }
     }
     $check(sprintf('%s text contrast %.1f', $theme->name, $lowest), $lowest >= 4.5);
+    $resting = array_map(static fn(int $channel) => (int) ($theme->ground[$channel] + ($theme->ink[$channel] - $theme->ground[$channel]) * ToolbarPainter::RESTING_OPACITY), [0, 1, 2]);
+    $lowest = min($contrast($resting, $theme->ground), $contrast(ToolbarPainter::WHITE, Theme::CRIMSON), $contrast(ToolbarPainter::WHITE, ToolbarPainter::PRESSED_CRIMSON));
+    $check(sprintf('%s window button contrast %.1f', $theme->name, $lowest), $lowest >= 3);
 }
 
 $bitmap = pack('VVVvvVVVVVV', 40, 2, 4, 1, 32, 0, 0, 0, 0, 0, 0)
@@ -479,6 +531,199 @@ foreach ([true, false] as $isAnimated) {
     $check('slow steps still show the circle', $slow >= 8 && $display->screen->rows === $shell->compose());
     $check('the circle ends with the new theme and rests', $frames > 20 && !$shell->isRevealing);
 }
+
+foreach ([[1280, 240, 'appmenu:minimize,maximize,close', false, 3], [900, 52, 'close,maximize,minimize:', true, 3], [424, 52, ':minimize,maximize,close', false, 3], [1280, 240, 'icon:close', false, 1]] as [$width, $card, $names, $isLeft, $count]) {
+    $buttons = ButtonLayout::parse($names);
+    $toolbar = new ToolbarLayout($width, $card, $buttons);
+    $isApart = $buttons->isLeft === $isLeft && count($buttons->buttons) === $count && $toolbar->field->right - $toolbar->field->left >= 160;
+    $boxes = array_map($toolbar->bounds(...), $toolbar->controls());
+    foreach ($boxes as $index => $box) {
+        $isApart = $isApart && $box->left >= 8 && $box->right <= $width - 8 && $box->bottom <= ToolbarLayout::HEIGHT;
+        foreach (array_slice($boxes, $index + 1) as $other) {
+            $isApart = $isApart && !$box->overlaps($other->left, $other->top, $other->right, $other->bottom);
+        }
+    }
+    $check("the toolbar fits a window of $width with \"$names\"", $isApart);
+}
+$toolbar = new ToolbarLayout(1280, 240, new ButtonLayout());
+$check('the corner of the window closes it', $toolbar->hit(1279, 0) === ToolbarControl::Close && $toolbar->hit(1279, 41) === null && $toolbar->hit(200, 20) === null);
+$check('the desktop can keep the window buttons', new ToolbarLayout(1280, 240, null)->controls() === [...ToolbarControl::NAVIGATION, ToolbarControl::Address] && new ToolbarLayout(1280, 240, null)->bounds(ToolbarControl::Close) === null);
+$check('unknown button names are ignored', ButtonLayout::parse('menu:spacer,close')->buttons === [ToolbarControl::Close] && ButtonLayout::parse(':')->buttons === []);
+
+foreach (['open' => [1280, 240, false], 'narrow' => [900, ShellLayout::MIN_SIDEBAR, false], 'collapsed' => [1280, ShellLayout::RAIL_WIDTH, false], 'maximized' => [2560, 360, false], 'open with buttons at the left' => [1280, 300, true]] as $name => [$width, $sidebarWidth, $isLeft]) {
+    $page = new ShellLayout($width, 800, $sidebarWidth, false)->page;
+    $toolbar = new ToolbarLayout($width, $page->left, new ButtonLayout(isLeft: $isLeft));
+    $sidebar = new SidebarLayout($sidebarWidth, 800);
+    $reload = $toolbar->bounds(ToolbarControl::Reload);
+    $starts = $toolbar->field->left === max($page->left, $reload->right + 8);
+    $ends = $isLeft ? $toolbar->field->right === $page->right : $toolbar->field->right === $toolbar->bounds(ToolbarControl::Minimize)->left - 8 && $toolbar->bounds(ToolbarControl::Close)->right === $page->right;
+    $check("the field lines up with the page, $name", $starts && $ends && ($name === 'collapsed' || $isLeft || $toolbar->field->left === $page->left) && $toolbar->field->top === $page->top - $toolbar->field->bottom);
+    $row = PaletteLayout::below($toolbar->field, $page, 3);
+    $check("the suggestions line up with the field, $name", [$row->panel->left, $row->panel->right] === [$toolbar->field->left, $toolbar->field->right] && $row->row(0)->left + $row->titleLeft === AddressPainter::TEXT_LEFT);
+    $iconLeft = TabRow::iconLeft($sidebar->bounds(Control::NewTab), $sidebar->isRail);
+    $check("the icons share one column, $name", $sidebar->bounds(Control::Appearance)->left + 7 === $iconLeft && ($isLeft || $toolbar->bounds(ToolbarControl::Toggle)->left + 7 === $iconLeft));
+}
+
+$floating = new WindowState();
+$check('edges and corners resize', array_map(static fn(array $point) => $floating->edgeAt($point[0], $point[1], 800, 600), [[-5, 300], [400, -3], [799, 300], [400, 602], [2, 10], [790, -1], [-1, 595], [799, 590], [400, 300]])
+    === [ResizeEdge::Left, ResizeEdge::Top, ResizeEdge::Right, ResizeEdge::Bottom, ResizeEdge::TopLeft, ResizeEdge::TopRight, ResizeEdge::BottomLeft, ResizeEdge::BottomRight, null]);
+$tiled = new WindowState(edges: 0b01011001);
+$check('tiled edges stay', $tiled->edgeAt(1, 300, 800, 600) === null && $tiled->edgeAt(799, 2, 800, 600) === ResizeEdge::Right && !$tiled->isFloating());
+$check('a maximized window has no edges', new WindowState(isMaximized: true)->edgeAt(0, 0, 800, 600) === null && !new WindowState(isFullScreen: true)->isFloating() && $floating->isFloating());
+$shadow = new FrameShadow(new FrameLook([255, 0, 0, 1.0], 0.5), FrameMargins::forShadow());
+$alpha = static fn(string $row, int $x) => ord($row[$x * 4 + 3]);
+[$above, $before, $below] = [$shadow->above(500), $shadow->before(400), $shadow->below(500)];
+$check('the shadow surrounds the window', count($above) === 24 && count($below) === 38 && count($before) === 400 && strlen($above[0]) === 560 * 4 && strlen($before[0]) === 30 * 4);
+$check('the shadow fades outwards and falls down', $alpha($above[0], 280) < 6 && $alpha($before[200], 0) < 6 && $alpha($before[200], 20) < $alpha($before[200], 28) && $alpha($below[5], 280) > $alpha($above[18], 280));
+$check('a thin line follows the edge', substr($above[23], 280 * 4, 4) === "\0\0\xff\xff" && substr($before[200], 29 * 4, 4) === "\0\0\xff\xff");
+$check('the corner is transparent outside its curve', ($shadow->behind(0, 0, false, false) >> 16 & 0xff) < 60 && FrameShadow::cornerCoverage(12)[0][0] === 0.0 && FrameShadow::cornerCoverage(12)[11][11] === 1.0);
+$check('only a window with a shadow has round corners', count(FramedSurface::rounded(800, 600, FrameMargins::forShadow())) === 3 && FramedSurface::rounded(800, 600, new FrameMargins()) === [[0, 0, 800, 600]]);
+
+$time = 10.0;
+$display = new RecordingDisplay();
+$shell = new Shell(1000, 700, false, new Motion(true, static function () use (&$time): float {
+    return $time;
+}), buttons: new ButtonLayout());
+$shell->attach($display);
+$shell->presentPage(new Canvas($shell->viewportWidth, $shell->viewportHeight));
+$settle = static function () use ($shell, &$time): void {
+    while ($shell->timeUntilFrame() < INF) {
+        $time += 1 / 60;
+        $shell->tick();
+    }
+};
+$settle();
+$check('the frame gets its colours once', count($display->looks) === 1);
+$toolbar = new ToolbarLayout(1000, 240, new ButtonLayout());
+$centre = static function (ToolbarControl $control) use ($toolbar): array {
+    $area = $toolbar->bounds($control);
+
+    return [intdiv($area->left + $area->right, 2), intdiv($area->top + $area->bottom, 2)];
+};
+$click = static function (int $x, int $y, int $button = 1) use ($shell): void {
+    $shell->movePointer($x, $y);
+    $shell->press($button, $x, $y);
+    $shell->release();
+};
+$click(...$centre(ToolbarControl::Minimize));
+$click(...$centre(ToolbarControl::Maximize));
+$check('window buttons ask the desktop', $display->calls === ['minimize', 'maximize'] && $shell->takeCommand() === null);
+$shell->press(1, ...$centre(ToolbarControl::Close));
+$shell->movePointer(500, 400);
+$shell->release();
+$check('leaving a pressed button does nothing', $shell->takeCommand() === null);
+$click(...$centre(ToolbarControl::Close));
+$check('closing leaves like the desktop does', $shell->takeCommand()?->kind === CommandKind::Quit);
+$display->calls = [];
+$shell->press(1, 200, 20);
+$shell->movePointer(202, 21);
+$isPatient = $display->calls === [];
+$shell->movePointer(206, 22);
+$shell->movePointer(230, 22);
+$shell->release();
+$check('dragging the empty toolbar moves the window once', $isPatient && $display->calls === ['move']);
+$time++;
+$display->calls = [];
+$click(200, 20);
+$time += 0.1;
+$click(201, 20);
+$click(200, 20, 3);
+$check('a double click maximizes and a right click opens the menu', $display->calls === ['maximize', 'menu']);
+$display->calls = [];
+$shell->press(1, ...$centre(ToolbarControl::Address));
+$shell->movePointer(800, 20);
+$shell->release();
+$check('the address field does not move the window', $display->calls === []);
+$shell->pressKey($key(Key::ESCAPE));
+$shell->pressKey($key(Key::F11));
+$check('F11 asks for the full screen', $display->calls === ['full screen']);
+$settle();
+$display->take();
+$shell->handle(['window', false, false, false]);
+$shell->tick();
+$check('losing the focus repaints only the toolbar', $display->take() === [[0, 0, 1000, 42]]);
+$shell->handle(['window', true, false, true]);
+$settle();
+$check('the full screen belongs to the page', [$shell->page->left, $shell->page->top, $shell->viewportWidth, $shell->viewportHeight] === [0, 0, 1000, 700]);
+$shell->handle(['window', true, false, false]);
+$settle();
+$display->screen = new Canvas(1100, 800);
+$shell->handle(['resize', 1100, 800]);
+$shell->tick();
+$check('a resized window is painted before the page is laid out again', $display->screen->rows === $shell->compose() && $shell->viewportWidth === 752 && $shell->isInTransition);
+$settle();
+$check('the page follows when the size rests', $shell->viewportWidth === 852 && $shell->viewportHeight === 750 && !$shell->isInTransition);
+$shell->presentPage(new Canvas($shell->viewportWidth, $shell->viewportHeight));
+$shell->pressKey(new Key(ord('D'), 5));
+$shell->takeCommand();
+$shell->presentPage(new Canvas($shell->viewportWidth, $shell->viewportHeight));
+$settle();
+$check('the toolbar changes with the theme', $display->screen->rows === $shell->compose() && count($display->looks) === 2);
+
+$tab = $shell->tabs->active;
+$tab->url = 'https://example.com/a/path';
+$tab->history->push('https://example.com/');
+$tab->history->push($tab->url);
+$shell->tick();
+$write = static fn(string $text) => array_map(static fn(string $character) => $shell->pressKey(new Key(ord($character), 0)), str_split($text));
+$shell->pressKey($key(ord('l'), CONTROL));
+$shell->pressKey($key(ord('c'), CONTROL));
+$check('focusing the address selects all of it', $display->clipboard === 'https://example.com/a/path');
+$shell->pressKey($key(Key::HOME));
+array_map(static fn() => $shell->pressKey($key(Key::RIGHT)), range(1, 20));
+$shell->pressKey($key(Key::RIGHT, SHIFT));
+$write('b');
+$shell->pressKey($key(Key::ENTER));
+$check('an address is edited in the middle', $shell->takeCommand()?->url === 'https://example.com/b/path');
+$shell->pressKey($key(Key::F6));
+$write('lost');
+$tab->url = 'https://example.com/redirected';
+$shell->tick();
+$shell->pressKey($key(ord('a'), CONTROL));
+$shell->pressKey($key(ord('c'), CONTROL));
+$isKept = $display->clipboard === 'lost';
+$shell->pressKey($key(Key::ESCAPE));
+$isReleased = !$shell->pressKey($key(ord('x')));
+$shell->pressKey($key(ord('d'), 8));
+$shell->pressKey($key(ord('c'), CONTROL));
+$check('a load keeps typed text and escape gives the page its keys back', $isKept && $isReleased && $display->clipboard === 'https://example.com/redirected');
+$tab->url = 'https://example.com/pushed';
+$shell->tick();
+$shell->pressKey($key(ord('c'), CONTROL));
+$check('an untouched focused address follows the page', $display->clipboard === 'https://example.com/pushed');
+$shell->handle(['paste', 'two words']);
+$shell->pressKey($key(Key::ENTER));
+$check('words are searched', str_contains((string) $shell->takeCommand()?->url, 'two'));
+$settle();
+$position = new ToolbarLayout(1100, 240, new ButtonLayout())->field;
+$click($position->left + 60, 20);
+$time++;
+$click($position->left + 110, 20);
+$time += 0.1;
+$click($position->left + 110, 20);
+$shell->pressKey($key(ord('c'), CONTROL));
+$check('a double click selects a word', $display->clipboard === 'example');
+$shell->press(1, 700, 400);
+$shell->release();
+$check('a click on the page leaves the address', !$shell->pressKey($key(ord('x'))));
+$click($toolbar->bounds(ToolbarControl::Back)->left + 5, 20);
+$command = $shell->takeCommand();
+$click($toolbar->bounds(ToolbarControl::Forward)->left + 5, 20);
+$check('back works and an empty forward does nothing', $command?->kind === CommandKind::Travel && $command->steps === -1 && $shell->takeCommand() === null);
+$shell->startLoading($tab, $tab->url);
+$time++;
+$click($toolbar->bounds(ToolbarControl::Reload)->left + 5, 20);
+$command = $shell->takeCommand();
+$shell->stopLoading($tab, $tab->url);
+$settle();
+$click($toolbar->bounds(ToolbarControl::Reload)->left + 5, 20);
+$check('the reload button stops a load', $command?->kind === CommandKind::Stop && $shell->takeCommand()?->kind === CommandKind::Reload);
+$shell->pressKey($key(ord('t'), CONTROL));
+$write('q');
+$check('a new tab is ready for typing', count($shell->tabs->tabs) === 2 && $shell->pressKey($key(Key::BACKSPACE)));
+$shell->pressKey($key(Key::ENTER));
+$check('an empty address goes nowhere', $shell->takeCommand() === null);
+$check('addresses are readable', Address::parts('https://www.example.com/a%20b/%C3%A9') === ['example.com', '/a%20b/%C3%A9'] && Address::parts('https://pt.example.com/S%C3%A3o') === ['pt.example.com', '/São']);
 
 foreach ([Theme::light(), Theme::dark()] as $theme) {
     $now = 10.0;
