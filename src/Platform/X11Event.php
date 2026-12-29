@@ -18,6 +18,7 @@ enum X11Event: int
     case SelectionRequest = 30;
     case SelectionNotify = 31;
     case ClientMessage = 33;
+    case MappingNotify = 34;
 
     private const SENT_BY_CLIENT = 0x80;
 

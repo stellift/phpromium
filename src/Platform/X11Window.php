@@ -28,13 +28,17 @@ final class X11Window implements Display
     private const CURSOR_ATTRIBUTE = 0x4000;
     private const WHITE = 0xffff;
 
+    private const KEYCODES_CHANGED = 1;
     private const ATOM_TYPE = 4;
     private const STRING_TYPE = 31;
     private const WM_NAME = 39;
     private const WM_CLASS = 67;
 
     private readonly X11Connection $connection;
-    private readonly KeyboardMap $keyboard;
+    private KeyboardMap $keyboard;
+    private readonly KeyComposer $composer;
+    /** @var list<array{string,int,int}> */
+    private array $typed = [];
     private readonly int $window;
     private readonly int $graphicsContext;
     private readonly int $deleteWindowAtom;
@@ -57,6 +61,7 @@ final class X11Window implements Display
         $this->describeWindow();
         $this->clipboard = new Clipboard($this->connection, $this->window, $this->utf8StringAtom);
         $this->keyboard = KeyboardMap::load($this->connection);
+        $this->composer = KeyComposer::forEnvironment();
         $this->connection->request(X11Request::MapWindow, 0, pack('V', $this->window));
     }
 
@@ -152,6 +157,9 @@ final class X11Window implements Display
     /** @return list<string|int>|null */
     public function nextEvent(float $wait): ?array
     {
+        if ($this->typed !== []) {
+            return array_shift($this->typed);
+        }
         $packet = $this->connection->nextPacket($wait);
         if ($packet === null) {
             return null;
@@ -169,6 +177,7 @@ final class X11Window implements Display
             X11Event::SelectionNotify => ['paste', $this->clipboard->receive($packet)],
             X11Event::SelectionRequest => $this->shareClipboard($packet),
             X11Event::ClientMessage => $this->clientMessageEvent($packet),
+            X11Event::MappingNotify => $this->reloadKeyboard($packet),
             default => ['none'],
         };
     }
@@ -195,12 +204,24 @@ final class X11Window implements Display
         return ['none'];
     }
 
-    /** @return array{string,int,int} */
+    /** @return list<string|int> */
     private function keyEvent(string $packet): array
     {
         $state = unpack('v', $packet, 28)[1];
+        $keysyms = $this->composer->press($this->keyboard->keysym(ord($packet[1]), $state));
+        $this->typed = array_map(static fn(int $keysym) => ['key', $keysym, $state], $keysyms);
 
-        return ['key', $this->keyboard->keysym(ord($packet[1]), $state), $state];
+        return array_shift($this->typed) ?? ['none'];
+    }
+
+    /** @return array{string} */
+    private function reloadKeyboard(string $packet): array
+    {
+        if (ord($packet[4]) === self::KEYCODES_CHANGED) {
+            $this->keyboard = KeyboardMap::load($this->connection);
+        }
+
+        return ['none'];
     }
 
     /** @return array{string} */
