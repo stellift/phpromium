@@ -1,0 +1,73 @@
+<?php
+
+declare(strict_types=1);
+
+use Phpromium\Js\Bytecode\Cache\CodeCache;
+use Phpromium\Js\Engine;
+
+require __DIR__ . '/../src/autoload.php';
+
+$directory = sys_get_temp_dir() . '/phpromium-code-cache-' . bin2hex(random_bytes(6));
+putenv("XDG_CACHE_HOME=$directory");
+$failures = 0;
+$check = static function (string $name, bool $isOk) use (&$failures): void {
+    $failures += $isOk ? 0 : 1;
+    echo $isOk ? 'ok    ' : 'FAIL  ', $name, "\n";
+};
+$functions = '';
+for ($index = 0; $index < 400; $index++) {
+    $functions .= "function f$index(a, { b = $index } = {}) { const inner = () => { total += a + b; return x => x + total; }; return inner()(1); }\n";
+}
+$source = <<<JS
+    (function () { let total = 0;
+    $functions
+    class Base { #secret = 7; static made = 0; constructor() { Base.made++; } get secret() { return this.#secret + total; } }
+    class Derived extends Base { label = 'd'; *steps() { yield* [1, 2, this.secret]; } }
+    const all = [f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23, f24, f25, f26, f27, f28, f29];
+    const table = [1, -2, 0.5, 'x', null, undefined, !0, [1, [2]], { a: 1, b: { c: [] } }];
+    table[7][1].push(3); table[8].b.c.push(1);
+    let sum = 0; for (let i = 0; i < globalThis.used; i++) sum += all[i](i);
+    const tag = (strings, ...values) => strings.raw.join('|') + values.join();
+    let caught = ''; try { null.x; } catch (error) { caught = error.constructor.name; }
+    console.log(JSON.stringify([sum, [...new Derived().steps()], Base.made, table, tag`a\${1}b`, caught, f3.length, f3.toString().length, typeof f399, f399(1)]));
+    })();
+    JS;
+$run = static function (int $used) use ($source): string {
+    $output = '';
+    $engine = new Engine(static function (string $level, string $message) use (&$output): void {
+        $output .= $message;
+    });
+    $engine->evaluate("globalThis.used = $used");
+    $engine->evaluate($source);
+    CodeCache::shared()->flush();
+
+    return $output;
+};
+$files = static fn(): array => glob("$directory/phpromium/code/*");
+
+$first = $run(20);
+$check('runs without a stored copy', str_contains($first, '"TypeError"'));
+$check('stores one file', count($files()) === 1);
+$check('gives the same result from the stored copy', $run(20) === $first);
+$grown = $run(30);
+$check('compiles functions missing in the stored copy', $grown !== $first);
+$check('gives the same result after growing', $run(30) === $grown && $run(20) === $first);
+$check('stored copy matches a fresh run', (static function () use ($run, $files, $grown): bool {
+    array_map(unlink(...), $files());
+
+    return $run(30) === $grown;
+})());
+[$file] = $files();
+$content = file_get_contents($file);
+foreach (['truncated' => substr($content, 0, 1000), 'empty' => '', 'altered' => substr_replace($content, '~', intdiv(strlen($content), 2), 1), 'foreign' => str_repeat('x', 5000)] as $name => $damaged) {
+    file_put_contents($file, $damaged);
+    $check("recovers from a file that is $name", $run(30) === $grown && file_get_contents($file) !== $damaged);
+}
+$check('leaves no partial files', count($files()) === 1);
+
+array_map(unlink(...), $files());
+rmdir("$directory/phpromium/code");
+rmdir("$directory/phpromium");
+rmdir($directory);
+echo $failures === 0 ? "code cache: ok\n" : "code cache: $failures failures\n";
+exit($failures === 0 ? 0 : 1);
