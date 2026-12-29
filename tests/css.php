@@ -299,6 +299,17 @@ $check('the same scheme changes nothing', $switchTo($schemePage, 'dark'), StyleI
 $switchTo($schemePage, 'light');
 $check('scheme queries back in light', $read(), $inLight);
 
+foreach ([
+    'a page without scheme rules' => ['#a{order:1}', StyleImpact::None],
+    'colors and variables' => ['@media (prefers-color-scheme:dark){:root{--x:1px}#a{color:red;background:blue;border-color:lime}}', StyleImpact::Paint],
+    'a size' => ['@media (prefers-color-scheme:dark){#a{width:5px}}', StyleImpact::Layout],
+    'a size before an element' => ['@media (prefers-color-scheme:dark){#a::before{width:5px}}', StyleImpact::Layout],
+    'a size of other elements' => ['@media (prefers-color-scheme:dark){#a{color:red}#a[title$=x]{width:5px}}', StyleImpact::Paint],
+    'only the color-scheme property' => [':root{color-scheme:light dark}', StyleImpact::Paint],
+] as $name => [$css, $expected]) {
+    $check("expected impact of $name", $openInScheme('light', "<style>$css</style><p id=a title=y>a</p>")->stylesheet->expectSchemeImpact(), $expected);
+}
+
 $paintPage = $openInScheme('light', '<style>#a{color:red}@media (prefers-color-scheme:dark){#a{color:blue}table{border-color:lime}i{background:navy}i::after{color:lime}}i::after{content:"x"}table{border-collapse:collapse}td{border:1px solid;border-color:inherit}</style><p id=a>text<table><tr><td>c</table><i>f</i>');
 $colors = static fn() => array_values(array_filter(array_map(static fn(DisplayItem $item) => $item instanceof TextItem || $item instanceof RectangleItem ? $item->color : ($item instanceof BorderItem ? $item->borders : null), $paintPage->layout->items)));
 $lightColors = $colors();

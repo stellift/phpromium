@@ -85,12 +85,13 @@ final class RuleSet
     private function collect(Node $node, array $names): RuleCandidates
     {
         $isShadowLookup = $names[0][0] === ':';
-        $rules = $schemeAncestors = [];
+        $rules = $schemeAncestors = $schemeRules = [];
         foreach ($this->sheets as $sheetPosition => $sheet) {
             foreach ($sheet->rules->lookUp($isShadowLookup ? $names : [...$names, SelectorKeys::UNIVERSAL]) as [$position, $block, $selector]) {
                 if ($isShadowLookup || $selector->mayMatch($node)) {
                     if ($block->schemeQueries !== []) {
                         $schemeAncestors[] = $selector->ancestorNames();
+                        $schemeRules[] = [$block, $selector];
                         if (!$block->isActive()) {
                             continue;
                         }
@@ -100,6 +101,6 @@ final class RuleSet
             }
         }
 
-        return new RuleCandidates($node, $names, $rules, $schemeAncestors);
+        return new RuleCandidates($node, $names, $rules, $schemeAncestors, $schemeRules);
     }
 }

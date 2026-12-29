@@ -99,7 +99,7 @@ final class StyleSnapshot
         return $changesContainment && self::containsPositioned($node) ? StyleImpact::Layout : StyleImpact::Paint;
     }
 
-    private static function isPainted(string $property): bool
+    public static function isPainted(string $property): bool
     {
         return isset(self::PAINTED[$property]) || str_starts_with($property, 'background-') || str_ends_with($property, 'color') || str_ends_with($property, 'color-scheme');
     }

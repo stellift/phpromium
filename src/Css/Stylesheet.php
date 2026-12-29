@@ -45,6 +45,16 @@ final class Stylesheet
         $this->replaceSheets([], [], '');
     }
 
+    /** @return StyleImpact what another color scheme probably changes, judged by the rules alone */
+    public function expectSchemeImpact(): StyleImpact
+    {
+        return match (true) {
+            array_any($this->schemeDependents, static fn(SchemeDependent $dependent) => $dependent->rules->candidatesFor($dependent->node)->mayMoveBoxes($dependent->node)) => StyleImpact::Layout,
+            $this->schemeDependents !== [] || $this->computer->followsColorScheme => StyleImpact::Paint,
+            default => StyleImpact::None,
+        };
+    }
+
     public function followColorScheme(Node $root): StyleImpact
     {
         $previous = $this->colorScheme;

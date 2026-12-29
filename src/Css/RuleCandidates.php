@@ -22,8 +22,9 @@ final class RuleCandidates
      * @param list<string> $names
      * @param list<StyleRule> $rules
      * @param list<list<string>> $schemeAncestors names that the ancestors need for each rule that depends on the color scheme
+     * @param list<array{StyleBlock,Selector}> $schemeRules
      */
-    public function __construct(Node $node, array $names, array $rules, public readonly array $schemeAncestors = [])
+    public function __construct(Node $node, array $names, array $rules, public readonly array $schemeAncestors = [], private readonly array $schemeRules = [])
     {
         $this->id = self::$created++;
         $this->names = array_values(array_filter($names, static fn(string $name) => $name[0] !== '['));
@@ -33,6 +34,11 @@ final class RuleCandidates
         foreach ($rules as $rule) {
             $this->rulesByPseudoElement[$rule->selector->pseudoElement][] = $rule;
         }
+    }
+
+    public function mayMoveBoxes(Node $node): bool
+    {
+        return array_any($this->schemeRules, static fn(array $rule) => $rule[0]->mayMoveBoxes() && $rule[1]->matchesBeyondNames($node));
     }
 
     /** @return list<StyleRule> in cascade order */

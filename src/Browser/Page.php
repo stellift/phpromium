@@ -18,6 +18,7 @@ final class Page
 {
     private const POLL_INTERVAL = 0.02;
     private const MAX_STYLE_PASSES = 3;
+    private const SCHEME_SHARE = 0.2;
 
     public readonly Node $document;
     public readonly ResourceLoader $resources;
@@ -29,11 +30,16 @@ final class Page
     }
     public ?Node $focused = null;
     public bool $isInternal = false;
-    private float $refreshTime = 0;
+    private float $styleTime = 0;
+    private float $layoutTime = 0;
     private ?float $schemeTime = null;
 
     public float $expectedSchemeTime {
-        get => $this->schemeTime ?? $this->refreshTime;
+        get => $this->schemeTime ?? match ($this->stylesheet->expectSchemeImpact()) {
+            StyleImpact::None => 0.0,
+            StyleImpact::Paint => $this->styleTime * self::SCHEME_SHARE,
+            StyleImpact::Layout => $this->styleTime * self::SCHEME_SHARE + $this->layoutTime,
+        };
     }
 
     private bool $hasNewFonts = false;
@@ -101,7 +107,7 @@ final class Page
 
     public function applyColorScheme(): StyleImpact
     {
-        $start = microtime(true);
+        $start = ProcessorClock::now();
         $this->stylesheets->followColorScheme();
         $hasNewSheets = $this->stylesheets->load($this->document, $this->baseUrl, $this->stylesheet);
         $impact = $this->stylesheet->followColorScheme($this->root());
@@ -116,7 +122,7 @@ final class Page
             StyleImpact::Paint => $this->layout = $this->layout->repaint(),
             StyleImpact::Layout => $this->layOutStyled(),
         };
-        $this->schemeTime = microtime(true) - $start;
+        $this->schemeTime = ProcessorClock::now() - $start;
 
         return $impact;
     }
@@ -131,11 +137,13 @@ final class Page
 
     public function refresh(): void
     {
-        $start = microtime(true);
         $this->stylesheets->load($this->document, $this->baseUrl, $this->stylesheet);
+        $start = ProcessorClock::now();
         $this->stylesheet->apply($this->root());
+        $styled = ProcessorClock::now();
         $this->layOutStyled();
-        $this->refreshTime = microtime(true) - $start;
+        $this->styleTime = $styled - $start;
+        $this->layoutTime = ProcessorClock::now() - $styled;
     }
 
     private function layOutStyled(): void

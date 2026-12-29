@@ -40,6 +40,14 @@ final class StyleBlock
         return $this->selectors[$index] ?? null;
     }
 
+    public function mayMoveBoxes(): bool
+    {
+        $declarations = $this->declarations();
+
+        return $declarations->reset !== null
+            || !array_all($declarations->normal + $declarations->important, static fn(string|PendingValue $value, string $property) => StyleSnapshot::isPainted($property));
+    }
+
     public function declarations(): Declarations
     {
         return $this->declarations ??= Declarations::parse($this->body, $this->baseUrl);
