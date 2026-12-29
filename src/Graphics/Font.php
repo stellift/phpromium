@@ -6,13 +6,19 @@ namespace Phpromium\Graphics;
 
 final class Font
 {
-    private const BOLD_WEIGHT = 600;
+    public const BOLD_WEIGHT = 600;
+    private const NORMAL_WEIGHT = 400;
     private const MAX_CACHED_WIDTHS = 50000;
-    private const UNSUPPORTED_CODEPOINT = 0x1fffd;
+    private const MAX_CACHED_GLYPHS = 20000;
+    private const OBLIQUE_SLANT = 0.2;
 
     /** @var array<string,Font> */
     private static array $loaded = [];
+    /** @var array<string,OpenTypeFile> */
+    private static array $files = [];
+    private static int $count = 0;
 
+    public readonly int $id;
     public readonly float $ascent;
     public readonly float $descent;
     /** @var array<string,array{int,int,array<int,array<int,int>>}> */
@@ -22,26 +28,71 @@ final class Font
     /** @var array<int,float> */
     private array $advances = [];
 
-    private function __construct(private readonly TrueTypeFile $file)
+    /** @param non-empty-list<OpenTypeFile> $sources */
+    private function __construct(private readonly array $sources, private readonly bool $isEmboldened = false, private readonly bool $isSlanted = false)
     {
-        $this->ascent = $file->ascent;
-        $this->descent = $file->descent;
+        $this->id = ++self::$count;
+        $this->ascent = $sources[0]->ascent;
+        $this->descent = $sources[0]->descent;
     }
 
     /** @param array<string,mixed> $style */
     public static function pick(array $style): Font
     {
         $weight = $style['font-weight'];
-        $isBold = $weight === 'bold' || $weight === 'bolder' || (int) $weight >= self::BOLD_WEIGHT;
+        $slant = $style['font-style'];
+        $family = $style['font-family'];
 
-        return self::get($style['font-family'], $isBold, $style['font-style'] !== 'normal');
+        $families = WebFontRegistry::isEmpty() ? '' : $style['font-families'] ?? '';
+
+        return self::$loaded["$family|$weight|$slant|$families"] ??= self::match($family, $families, self::numericWeight($weight), $slant !== 'normal');
+    }
+
+    public static function numericWeight(string $weight): int
+    {
+        return match ($weight) {
+            'bold', 'bolder' => 700,
+            'normal', 'lighter' => self::NORMAL_WEIGHT,
+            default => (int) $weight ?: self::NORMAL_WEIGHT,
+        };
+    }
+
+    private static function match(string $installedFamily, string $families, int $weight, bool $isItalic): Font
+    {
+        $isBold = $weight >= self::BOLD_WEIGHT;
+        foreach ($families === '' ? [] : explode(',', $families) as $family) {
+            $faces = WebFontRegistry::select($family, $weight, $isItalic);
+            if ($faces !== []) {
+                $sources = array_map(static fn(WebFace $face) => $face->file, $faces);
+                usort($sources, static fn(OpenTypeFile $first, OpenTypeFile $second) => $second->hasGlyph(ord('x')) <=> $first->hasGlyph(ord('x')));
+                return new self(
+                    [...$sources, self::installedFile($installedFamily, $isBold, $isItalic)],
+                    $isBold && $faces[0]->traits->maximumWeight < self::BOLD_WEIGHT,
+                    $isItalic && !$faces[0]->traits->isItalic,
+                );
+            }
+        }
+
+        return self::get($installedFamily, $isBold, $isItalic);
     }
 
     public static function get(string $family, bool $bold = false, bool $italic = false): Font
     {
         $key = $family . ($bold ? 'b' : '') . ($italic ? 'i' : '');
 
-        return self::$loaded[$key] ??= new self(new TrueTypeFile(FontLibrary::locate($family, $bold, $italic)));
+        return self::$loaded[$key] ??= new self([self::installedFile($family, $bold, $italic)]);
+    }
+
+    private static function installedFile(string $family, bool $isBold, bool $isItalic): OpenTypeFile
+    {
+        $path = FontLibrary::locate($family, $isBold, $isItalic);
+
+        return self::$files[$path] ??= new OpenTypeFile(file_get_contents($path));
+    }
+
+    public static function forgetLoaded(): void
+    {
+        self::$loaded = [];
     }
 
     /** @return list<int> */
@@ -65,7 +116,7 @@ final class Font
             1 => $lead,
             2 => ($lead & 0x1f) << 6 | ord($character[1]) & 0x3f,
             3 => ($lead & 0x0f) << 12 | (ord($character[1]) & 0x3f) << 6 | ord($character[2]) & 0x3f,
-            default => self::UNSUPPORTED_CODEPOINT,
+            default => ($lead & 0x07) << 18 | (ord($character[1]) & 0x3f) << 12 | (ord($character[2]) & 0x3f) << 6 | ord($character[3]) & 0x3f,
         };
     }
 
@@ -79,7 +130,7 @@ final class Font
 
     public function advance(int $codepoint, float $size): float
     {
-        return ($this->advances[$codepoint] ??= self::isInvisible($codepoint) ? 0.0 : $this->file->advance($codepoint)) * $size;
+        return ($this->advances[$codepoint] ??= self::isInvisible($codepoint) ? 0.0 : $this->source($codepoint)->advance($codepoint)) * $size;
     }
 
     public function width(string $text, float $size): float
@@ -100,6 +151,17 @@ final class Font
         return $this->widths[$text] = $width;
     }
 
+    private function source(int $codepoint): OpenTypeFile
+    {
+        foreach ($this->sources as $source) {
+            if ($source->hasGlyph($codepoint)) {
+                return $source;
+            }
+        }
+
+        return FontFallback::find($codepoint) ?? $this->sources[0];
+    }
+
     /** @return array{int,int,array<int,array<int,int>>} */
     public function glyph(int $codepoint, float $size): array
     {
@@ -108,8 +170,37 @@ final class Font
 
     private function rasterize(int $codepoint, float $size): array
     {
-        $contours = self::isInvisible($codepoint) ? [] : $this->file->contours($codepoint);
+        if (count($this->glyphs) >= self::MAX_CACHED_GLYPHS) {
+            $this->glyphs = [];
+        }
+        if (self::isInvisible($codepoint)) {
+            return [0, 0, []];
+        }
+        $source = $this->source($codepoint);
+        $contours = $source->contours($codepoint);
+        if ($this->isSlanted) {
+            $contours = array_map(static fn(array $contour) => array_map(static fn(array $point) => [$point[0] + $point[1] * self::OBLIQUE_SLANT, $point[1], $point[2]], $contour), $contours);
+        }
+        $glyph = GlyphRasterizer::rasterize($contours, $size, $source->unitsPerEm);
 
-        return GlyphRasterizer::rasterize($contours, $size, $this->file->unitsPerEm);
+        return $this->isEmboldened ? self::embolden($glyph) : $glyph;
+    }
+
+    /**
+     * @param array{int,int,array<int,array<int,int>>} $glyph
+     * @return array{int,int,array<int,array<int,int>>}
+     */
+    private static function embolden(array $glyph): array
+    {
+        foreach ($glyph[2] as $y => $row) {
+            $thick = $row;
+            foreach ($row as $x => $coverage) {
+                $thick[$x + 1] = max($thick[$x + 1] ?? 0, $coverage);
+            }
+            ksort($thick);
+            $glyph[2][$y] = $thick;
+        }
+
+        return $glyph;
     }
 }

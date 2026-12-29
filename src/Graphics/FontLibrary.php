@@ -11,6 +11,8 @@ use RuntimeException;
 
 final class FontLibrary
 {
+    private const EXTENSIONS = ['ttf', 'otf', 'ttc'];
+
     /** @var array<string,string>|null */
     private static ?array $pathsByName = null;
 
@@ -23,6 +25,21 @@ final class FontLibrary
             }
         }
         throw new RuntimeException('No compatible font found. Install liberation-fonts or dejavu-sans-fonts.');
+    }
+
+    public static function findByNamePart(string $part): ?string
+    {
+        self::$pathsByName ??= self::indexInstalledFonts();
+        $matches = array_filter(array_keys(self::$pathsByName), static fn(string $name) => str_contains($name, $part));
+        usort($matches, static fn(string $first, string $second) => self::plainness($first) <=> self::plainness($second));
+
+        return $matches === [] ? null : self::$pathsByName[$matches[0]];
+    }
+
+    /** @return array{bool,int,string} */
+    private static function plainness(string $name): array
+    {
+        return [(bool) preg_match('/Bold|Italic|Oblique|Mono|Serif|Light|Thin|Black|Medium/i', $name), strlen($name), $name];
     }
 
     /** @return list<string> */
@@ -60,7 +77,7 @@ final class FontLibrary
                 RecursiveIteratorIterator::CATCH_GET_CHILD,
             );
             foreach ($files as $file) {
-                if (strtolower($file->getExtension()) === 'ttf') {
+                if (in_array(strtolower($file->getExtension()), self::EXTENSIONS, true)) {
                     $paths[$file->getFilename()] ??= $file->getPathname();
                 }
             }

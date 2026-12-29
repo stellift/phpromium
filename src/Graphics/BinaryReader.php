@@ -27,7 +27,7 @@ final class BinaryReader
 
     public function uint8(): int
     {
-        return ord($this->data[$this->offset++]);
+        return ord($this->data[$this->offset++] ?? "\0");
     }
 
     public function int8(): int
@@ -51,6 +51,19 @@ final class BinaryReader
         $this->offset += 2;
 
         return $value;
+    }
+
+    public function bytes(int $count): string
+    {
+        $bytes = substr($this->data, $this->offset, $count);
+        $this->offset += $count;
+
+        return $bytes;
+    }
+
+    public function offset(): int
+    {
+        return $this->offset;
     }
 
     public function skip(int $bytes): void
