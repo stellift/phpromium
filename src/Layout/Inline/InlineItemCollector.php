@@ -114,9 +114,14 @@ final class InlineItemCollector
         $metrics = InlineMetrics::of($box);
         $isSplittable = $wraps && ($breaksAnywhere || WordSplitter::hasBreaks($text));
         $space = new InlineItem(InlineKind::Space, $box, $metrics->width(' '), ' ', $wraps);
-        foreach (preg_split('/([ \t\r\n\f]+)/', $text, -1, self::SPLIT_FLAGS) as $part) {
+        $parts = preg_split('/([ \t\r\n\f]+)/', $text, -1, self::SPLIT_FLAGS);
+        [$afterLetter, $beforeLetter] = $metrics->font->spaceKerning();
+        foreach ($parts as $index => $part) {
             if (strspn($part, self::WHITESPACE) > 0) {
-                $this->items[] = $space;
+                $kerning = isset($parts[$index - 1], $parts[$index + 1])
+                    ? ($afterLetter[$parts[$index - 1][-1]] ?? 0.0) + ($beforeLetter[$parts[$index + 1][0]] ?? 0.0)
+                    : 0.0;
+                $this->items[] = $kerning === 0.0 ? $space : new InlineItem(InlineKind::Space, $box, $space->width + $kerning * $metrics->size, ' ', $wraps);
                 $this->lastWord = '';
             } else {
                 $this->addWord($box, $metrics, $part, $wraps, $breaksAnywhere, $isSplittable);
