@@ -5,7 +5,10 @@ declare(strict_types=1);
 use Phpromium\Browser\Browser;
 use Phpromium\Browser\Key;
 use Phpromium\Graphics\Canvas;
+use Phpromium\Graphics\Font;
+use Phpromium\Graphics\FontLibrary;
 use Phpromium\Graphics\PixelBounds;
+use Phpromium\Graphics\WebFontRegistry;
 use Phpromium\Net\Request;
 use Phpromium\Platform\Cursor;
 use Phpromium\Platform\Display;
@@ -26,7 +29,9 @@ use Phpromium\Shell\Sidebar\SidebarLayout;
 use Phpromium\Shell\Tabs\Snapshot;
 use Phpromium\Shell\Tabs\Tab;
 use Phpromium\Shell\Tabs\TabList;
+use Phpromium\Shell\Text;
 use Phpromium\Shell\Theme;
+use Phpromium\Shell\Typeface;
 
 require __DIR__ . '/../src/autoload.php';
 
@@ -303,6 +308,20 @@ $recovered = $store->recover();
 $check('tabs of a lost session come back once', array_column($recovered, 'url') === ['https://a.example/', 'https://b.example/'] && $recovered[1]['wasActive'] && $store->recover() === []);
 @rmdir($directory);
 
+$regular = Typeface::text();
+$directory = dirname(__DIR__) . '/src/Shell/Fonts';
+$text = FontLibrary::load("$directory/Figtree.ttf");
+$accent = FontLibrary::load("$directory/DepartureMono.otf");
+$ink = static fn(Font $font) => array_sum(array_map(array_sum(...), $font->glyph(ord('H'), 44)[2]));
+$check('the bundled fonts are small and carry their licences', array_sum(array_map(filesize(...), glob("$directory/*.[to]tf"))) < 150_000 && count(glob("$directory/*-OFL.txt")) === 2);
+$check('each weight is loaded once', $regular === Typeface::text() && $regular !== Typeface::text(Typeface::MEDIUM));
+$check('weights get heavier step by step', $ink($regular) < $ink(Typeface::text(Typeface::MEDIUM)) && $ink(Typeface::text(Typeface::MEDIUM)) < $ink(Typeface::text(Typeface::STRONG)));
+$letters = Font::chars('ãçéõúâêôàÃÇÉÕÚŁłŞşŽž0123456789–—…“”←→');
+$check('accents, digits and arrows have glyphs in both fonts', array_all($letters, static fn(int $letter) => $text->hasGlyph($letter) && $accent->hasGlyph($letter)));
+$check('accented letters differ from plain ones', $regular->glyph(0xe3, 13) !== $regular->glyph(ord('a'), 13) && $regular->glyph(0xe7, 13) !== $regular->glyph(ord('c'), 13));
+$check('other scripts fall back to installed fonts', !$text->hasGlyph(0x416) && $regular->width('Ж', 13) > 0 && $regular->glyph(0x416, 13)[2] !== [] && $regular->glyph(0x416, 13) !== $regular->glyph(0xffff, 13));
+$check('the accent font sits on whole pixels', $accent->advance(ord('m')) * Text::SMALL === 7.0 && array_unique(array_merge(...array_map(array_values(...), Typeface::accent()->glyph(ord('T'), Text::SMALL)[2]))) === [256]);
+
 $shell = new Shell(1100, 760, false);
 $browser = new Browser(1100, 760, true, $shell);
 $call = static fn(string $method, mixed ...$arguments) => (new ReflectionMethod($browser, $method))->invoke($browser, ...$arguments);
@@ -318,10 +337,12 @@ $check('clicks reach the page through the card offset', $node('count')->textCont
 $press(ord('t'), CONTROL);
 array_map(static fn(string $character) => $press(ord($character)), str_split('about:phpromium'));
 $press(Key::ENTER);
+$check('internal pages borrow the shell fonts', WebFontRegistry::has(Typeface::TEXT_FAMILY) && WebFontRegistry::has(Typeface::ACCENT_FAMILY));
 $check('the palette opens a new tab', count($shell->tabs->tabs) === 2 && $read('page')->url === 'about:phpromium');
 $call('scrollTo', 20.0);
 $scroll = $read('scroll');
 $press(ord('1'), CONTROL);
+$check('ordinary pages never see the shell fonts', !WebFontRegistry::has(Typeface::TEXT_FAMILY) && !WebFontRegistry::has(Typeface::ACCENT_FAMILY));
 $check('switching loads the suspended tab again', str_ends_with($read('page')->url, 'interaction.html') && $shell->tabs->tabs[1]->snapshot !== null);
 $press(ord('2'), CONTROL);
 $check('the scroll position is restored', $read('page')->url === 'about:phpromium' && $read('scroll') === $scroll);
