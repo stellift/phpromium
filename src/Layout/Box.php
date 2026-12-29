@@ -15,6 +15,8 @@ use Phpromium\Layout\Table\TableGrid;
 
 final class Box
 {
+    private const QUIRKY_UNIT = '__qem';
+    private const QUIRKY_CONTAINERS = ['body' => true, 'td' => true, 'th' => true];
     private const UNITS_PER_PIXEL = 64;
     private const POSITIONED = ['relative' => true, 'absolute' => true, 'fixed' => true, 'sticky' => true];
     private const CONTAINING = ['transform', 'translate', 'scale', 'rotate', 'perspective', 'filter', 'backdrop-filter'];
@@ -117,6 +119,16 @@ final class Box
         $length = isset($this->style[$property]) ? StyleLength::resolve($this->style[$property], $this->fontSize, $percentageBase) : null;
 
         return $length === null ? null : (int) ($length * self::UNITS_PER_PIXEL) / self::UNITS_PER_PIXEL;
+    }
+
+    public function hasQuirkyMargin(string $side): bool
+    {
+        return str_ends_with($this->style["margin-$side"] ?? '', self::QUIRKY_UNIT);
+    }
+
+    public function dropsQuirkyMargins(): bool
+    {
+        return !$this->isAnonymous && isset(self::QUIRKY_CONTAINERS[$this->node->tag]);
     }
 
     public function margin(string $side, float $containerWidth): float

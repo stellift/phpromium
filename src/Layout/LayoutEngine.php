@@ -40,10 +40,13 @@ final class LayoutEngine
 
     private function layout(Node $root): Box
     {
-        $context = new LayoutContext($this->images, $this->width, DocumentMode::isQuirky($root));
+        $context = new LayoutContext($this->images, $this->width, DocumentMode::isQuirky($root), DocumentMode::hasQuirkyLines($root));
         $boxes = new BoxLayout($context);
         $box = BoxTree::root($root);
         $fragment = $boxes->layout($box, new Constraints($this->width, $context->viewportHeight));
+        if ($context->isQuirky) {
+            ViewportStretch::apply($fragment, $this->width, $context->viewportHeight);
+        }
         $this->root = $fragment->moveTo($box->margin('left', $this->width), $box->margin('top', $this->width));
         (new OutOfFlowLayout($context, $boxes))->run($this->root);
         $this->height = $this->root->y + max($this->root->height + $box->margin('bottom', $this->width), $this->root->overflowBottom);

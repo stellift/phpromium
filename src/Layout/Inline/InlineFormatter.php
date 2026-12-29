@@ -24,7 +24,7 @@ final class InlineFormatter extends Formatter
     public function format(): float
     {
         $this->breaker = new LineBreaker();
-        $this->builder = new LineBuilder($this->fragment, $this->space->width, $this->context->isQuirky && $this->box->display !== 'list-item');
+        $this->builder = new LineBuilder($this->fragment, $this->space->width, $this->context->hasQuirkyLines && $this->box->display !== 'list-item');
         $this->styleSource = $this->box->owner !== null && !$this->box->isItem ? $this->box->owner : $this->box;
         $this->strut = InlineMetrics::of($this->box)->lineHeight;
         $this->indent = $this->styleSource->length('text-indent', $this->space->width) ?? 0.0;

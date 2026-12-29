@@ -22,7 +22,7 @@ final class LayoutContext
     public ?LineClamp $lineClamp = null;
 
     /** @param array<string,array> $images */
-    public function __construct(array $images, public readonly float $viewportWidth, public readonly bool $isQuirky = false)
+    public function __construct(array $images, public readonly float $viewportWidth, public readonly bool $isQuirky = false, public readonly bool $hasQuirkyLines = false)
     {
         $this->viewportHeight = Viewport::$height;
         $this->tree = new BoxTree();

@@ -7,7 +7,7 @@ namespace Phpromium\Css;
 final class ValueGrammar
 {
     private const NUMBER = '[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?';
-    private const LENGTH = '/^(?:[+-]?0+(?:\.0*)?|' . self::NUMBER . '(?:px|em|rem|%|[sld]?v(?:w|h|i|b|min|max)|cq(?:w|h|i|b|min|max)|pt|pc|cm|mm|q|in|ch|ex|cap|ic|lh|rlh)|(?:calc|min|max|clamp|round|mod|rem|abs|sign|hypot|sqrt|pow|fit-content)\((?!.*\banchor(?:-size)?\().*\)|auto|normal|none|content|min-content|max-content|fit-content|stretch|thin|medium|thick)$/is';
+    private const LENGTH = '/^(?:[+-]?0+(?:\.0*)?|' . self::NUMBER . '(?:px|em|__qem|rem|%|[sld]?v(?:w|h|i|b|min|max)|cq(?:w|h|i|b|min|max)|pt|pc|cm|mm|q|in|ch|ex|cap|ic|lh|rlh)|(?:calc|min|max|clamp|round|mod|rem|abs|sign|hypot|sqrt|pow|fit-content)\((?!.*\banchor(?:-size)?\().*\)|auto|normal|none|content|min-content|max-content|fit-content|stretch|thin|medium|thick)$/is';
     private const NUMERIC = '/^(?:' . self::NUMBER . '%?|(?:calc|min|max|clamp|round|mod|rem|abs|sign|pow|sqrt)\(.*\)|auto)$/is';
     private const VENDOR = '/^-(?:webkit|moz|ms|o)-/i';
     private const VENDOR_GRADIENT = '/-(?:webkit|moz|ms|o)-[\w-]*gradient\(|-webkit-image-set\(/i';

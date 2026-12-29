@@ -11,7 +11,7 @@ final class MarginCollapser
         if ($box->marginBefore !== null) {
             return $box->marginBefore;
         }
-        $margin = new CollapsedMargin($box->margin('top', $containerWidth));
+        $margin = CollapsedMargin::of($box, 'top', $containerWidth);
         foreach (self::escapesTop($box, $tree, $containerWidth) ? $tree->children($box) : [] as $child) {
             if ($child->isAbsolute || $child->isFloating) {
                 continue;
@@ -19,11 +19,12 @@ final class MarginCollapser
             if (($child->style['clear'] ?? 'none') !== 'none') {
                 break;
             }
-            $margin->merge(self::before($child, $tree, $containerWidth));
+            $before = self::before($child, $tree, $containerWidth);
+            $margin->merge($box->dropsQuirkyMargins() ? $before->withoutQuirky() : $before);
             if (!self::isEmpty($child, $tree, $containerWidth)) {
                 break;
             }
-            $margin->add($child->margin('bottom', $containerWidth));
+            $margin->addSide($child, 'bottom', $containerWidth);
         }
 
         return $box->marginBefore = $margin;
@@ -41,7 +42,7 @@ final class MarginCollapser
 
     public static function escapesBottom(Box $box, ContentSpace $space, BoxEdges $edges): bool
     {
-        return !$box->isIsolated && $edges->bottom <= 0 && $space->height === null && $space->minHeight <= 0
+        return !$box->isIsolated && $edges->bottom <= 0 && $space->height === null
             && ($box->node->tag !== 'details' || isset($box->node->attributes['open']));
     }
 

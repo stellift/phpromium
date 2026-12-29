@@ -11,10 +11,12 @@ final class BlockFormatter extends Formatter
     private float $y = 0.0;
     private CollapsedMargin $margin;
     private bool $isAtTop;
+    private bool $ignoresQuirkyMargin;
 
     public function format(): float
     {
         $this->margin = new CollapsedMargin();
+        $this->ignoresQuirkyMargin = $this->box->dropsQuirkyMargins();
         $this->isAtTop = MarginCollapser::escapesTop($this->box, $this->context->tree, $this->space->width);
         foreach ($this->context->tree->children($this->box) as $child) {
             if ($this->context->lineClamp?->isExhausted()) {
@@ -27,17 +29,20 @@ final class BlockFormatter extends Formatter
             };
         }
         if (MarginCollapser::escapesBottom($this->box, $this->space, $this->fragment->edges)) {
-            $this->isAtTop || $this->fragment->marginAfter->merge($this->margin);
+            $isClamped = $this->y < $this->space->minHeight || $this->y > $this->space->maxHeight;
+            $this->isAtTop || $isClamped || $this->fragment->marginAfter->merge($this->margin);
 
             return $this->y;
         }
+
+        $this->ignoresQuirkyMargin = $this->ignoresQuirkyMargin || $this->box->dropsQuirkyMargins();
 
         return max(0.0, $this->y + $this->pendingMargin());
     }
 
     private function pendingMargin(): float
     {
-        return $this->isAtTop ? 0.0 : $this->margin->value();
+        return $this->isAtTop ? 0.0 : ($this->ignoresQuirkyMargin ? $this->margin->withoutQuirky() : $this->margin)->value();
     }
 
     private function placeBlock(Box $child): void
@@ -68,7 +73,7 @@ final class BlockFormatter extends Formatter
         );
         $this->y = $y + $fragment->height;
         $this->margin = $fragment->marginAfter;
-        $this->isAtTop = false;
+        $this->isAtTop = $this->ignoresQuirkyMargin = false;
     }
 
     private function isCollapsedThrough(BoxFragment $fragment): bool

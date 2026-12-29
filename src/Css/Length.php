@@ -6,7 +6,7 @@ namespace Phpromium\Css;
 
 final class Length
 {
-    private const DIMENSION = '/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-z%]*)$/i';
+    private const DIMENSION = '/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-z%_]*)$/i';
     private const MATH_FUNCTION = '/^(?:calc|min|max|clamp|round|mod|rem|abs|sign|hypot|sqrt|pow)\(/i';
     private const DEFAULT_ROOT_FONT_SIZE = 16.0;
     private const NORMAL_LINE_HEIGHT = 1.2;
@@ -43,7 +43,7 @@ final class Length
         return match ($unit) {
             'px' => $number,
             '' => $number === 0.0 ? 0.0 : null,
-            'em' => $number * $fontSize,
+            'em', '__qem' => $number * $fontSize,
             'rem' => $number * Viewport::$rootFontSize,
             '%' => $percentageBase === null ? null : $number * $percentageBase / 100,
             'pt' => $number * 4 / 3,

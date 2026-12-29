@@ -45,7 +45,7 @@ final class BoxLayout
         $fragment->naturalHeight = $height;
         $fragment->usesContainerHeight = $box->usesContainerHeight;
         $fragment->usesOwnHeight = true;
-        $fragment->marginAfter = new CollapsedMargin($box->margin('bottom', $constraints->containerWidth));
+        $fragment->marginAfter = CollapsedMargin::of($box, 'bottom', $constraints->containerWidth);
 
         return $fragment;
     }
@@ -82,7 +82,7 @@ final class BoxLayout
         $placement = $legend === null ? null : FieldsetLegend::place($legend, $this, $width, $edges);
         $fragment = new BoxFragment($box, $width, 0.0, $placement?->edges ?? $edges);
         $placement?->attachTo($fragment);
-        $fragment->marginAfter = new CollapsedMargin($box->margin('bottom', $constraints->containerWidth));
+        $fragment->marginAfter = CollapsedMargin::of($box, 'bottom', $constraints->containerWidth);
 
         return $fragment;
     }
