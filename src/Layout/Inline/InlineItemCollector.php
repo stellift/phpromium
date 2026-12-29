@@ -11,21 +11,22 @@ use Phpromium\Layout\TextStyle;
 final class InlineItemCollector
 {
     private const MIN_RUN = 3;
+    private const ROUNDING = 0.01;
     private const SPLIT_FLAGS = PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY;
-    private const TAB = '        ';
 
     /** @var list<InlineItem> */
     private array $items = [];
     private string $lastWord = '';
     private bool $canBreakAfterWord = false;
+    private float $preservedWidth = 0.0;
 
-    private function __construct(private readonly BoxTree $tree) {}
+    private function __construct(private readonly BoxTree $tree, private readonly Box $container) {}
 
     /** @return list<InlineItem> */
     public static function collect(Box $container, BoxTree $tree): array
     {
         if ($container->inlineItems === null) {
-            $collector = new self($tree);
+            $collector = new self($tree, $container);
             $collector->addBoxes($tree->children($container), $container);
             $container->inlineItems = $collector->items;
         }
@@ -81,13 +82,42 @@ final class InlineItemCollector
             if ($index > 0) {
                 $this->items[] = new InlineItem(InlineKind::LineBreak, $box);
                 $this->lastWord = '';
+                $this->preservedWidth = 0.0;
             }
             if ($isPreserved) {
-                $this->addPreservedLine($box, str_replace("\t", self::TAB, $line), $wraps, $breaksAnywhere);
+                $this->addTabbedLine($box, $line, $wraps, $breaksAnywhere);
             } else {
                 $this->addCollapsedText($box, $line, $wraps, $breaksAnywhere);
             }
         }
+    }
+
+    private function addTabbedLine(Box $box, string $line, bool $wraps, bool $breaksAnywhere): void
+    {
+        $metrics = InlineMetrics::of($box);
+        foreach (explode("\t", $line) as $index => $part) {
+            if ($index > 0) {
+                $width = $this->tabWidth($box);
+                $this->items[] = new InlineItem($wraps ? InlineKind::PreservedSpace : InlineKind::Word, $box, $width, '', $wraps);
+                $this->preservedWidth += $width;
+                $this->lastWord = '';
+            }
+            $this->addPreservedLine($box, $part, $wraps, $breaksAnywhere);
+            $this->preservedWidth += $metrics->width($part);
+        }
+    }
+
+    private function tabWidth(Box $box): float
+    {
+        $size = $box->style['tab-size'] ?? '8';
+        $space = InlineMetrics::of($this->container)->width(' ');
+        $stop = is_numeric($size) ? $size * $space : $box->length('tab-size', 0) ?? 0.0;
+        if ($stop <= 0) {
+            return 0.0;
+        }
+        $width = $stop - fmod($this->preservedWidth + self::ROUNDING, $stop) + self::ROUNDING;
+
+        return $width < $space / 2 ? $width + $stop : $width;
     }
 
     private function addPreservedLine(Box $box, string $line, bool $wraps, bool $breaksAnywhere): void

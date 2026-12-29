@@ -34,7 +34,7 @@ final class InlineIntrinsicSizer
                     break;
                 case InlineKind::PreservedSpace:
                     $isBreakable = $item->box->style['white-space'] === 'break-spaces';
-                    $minimum = max($minimum, $segment + ($isBreakable ? $item->width / strlen($item->text) : 0.0));
+                    $minimum = max($minimum, $segment + ($isBreakable ? $item->width / max(1, strlen($item->text)) : 0.0));
                     $line += $space + $item->width;
                     $segment = $space = $unbroken = 0.0;
                     $hasContent = true;

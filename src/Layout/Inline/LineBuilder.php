@@ -159,6 +159,8 @@ final class LineBuilder
                 $state->addChild($text->moveTo($this->x, $state->shift - $metrics->contentAscent));
                 $state->lastText = $text;
             }
+        } else {
+            $state->lastText = null;
         }
         $this->x += $width;
     }
