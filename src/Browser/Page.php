@@ -11,6 +11,7 @@ use Phpromium\Css\Stylesheet;
 use Phpromium\Dom\Node;
 use Phpromium\Html\Parser;
 use Phpromium\Layout\LayoutEngine;
+use Phpromium\Layout\LayoutInputs;
 use Phpromium\Net\HttpClient;
 use Phpromium\Net\Url;
 
@@ -43,6 +44,7 @@ final class Page
     }
 
     private bool $hasNewFonts = false;
+    private ?LayoutInputs $layoutInputs = null;
     private int $baseVersion = -1;
     private ?string $baseReference = null;
     public readonly Stylesheet $stylesheet;
@@ -149,15 +151,22 @@ final class Page
     private function layOutStyled(): void
     {
         $this->fonts->forgetPlan();
+        $inputs = LayoutInputs::of($this->document, $this->images, $this->width);
+        if (!$this->hasNewFonts && ($this->layoutInputs?->equals($inputs) ?? false)) {
+            $this->layoutInputs->keepGeneratedNodes();
+            return;
+        }
         $this->relayout();
         for ($passes = 1; $passes < self::MAX_STYLE_PASSES && $this->stylesheet->remeasureContainers($this->layout->contentSize(...)); $passes++) {
             $this->stylesheet->apply($this->root());
             $this->relayout();
         }
+        $this->layoutInputs = $passes === 1 ? $inputs : null;
     }
 
     public function relayout(): void
     {
+        $this->layoutInputs = null;
         $this->layout = new LayoutEngine($this->images, $this->width);
         $this->layout->run($this->root());
         $this->imageLoader->fit($this->layout);
@@ -194,6 +203,7 @@ final class Page
         $hasNewFonts = $this->hasNewFonts;
         $this->hasNewFonts = false;
         if ($hasNewFonts) {
+            $this->layoutInputs = null;
             $this->stylesheet->adoptNewFonts($this->root());
         }
 
