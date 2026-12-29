@@ -13,6 +13,7 @@ use Phpromium\Graphics\PixelBounds;
 use Phpromium\Platform\Cursor;
 use Phpromium\Platform\Display;
 use Phpromium\Shell\Icons\FaviconLoader;
+use Phpromium\Shell\Icons\IconStore;
 use Phpromium\Shell\Motion\Motion;
 use Phpromium\Shell\Palette\Palette;
 use Phpromium\Shell\Palette\PaletteControl;
@@ -80,11 +81,12 @@ final class Shell
         private readonly Motion $motion = new Motion(false),
         ?Preferences $preferences = null,
         private readonly ?SessionStore $session = null,
+        ?IconStore $icons = null,
     ) {
         $this->preferences = $preferences ?? Preferences::load(null);
         $this->tabs = new TabList(new Tab(PageLoader::HOME_URL));
         $this->visits = new Visits();
-        $this->favicons = new FaviconLoader();
+        $this->favicons = new FaviconLoader($icons);
         $this->internalPages = new InternalPages(new StartSites($this->visits, $this->favicons));
         $palette = new Palette($this->tabs, $this->visits);
         $this->loading = new Loading($motion);

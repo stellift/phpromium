@@ -8,10 +8,10 @@ use Phpromium\Dom\Node;
 
 final class PresentationalHints
 {
-    private const ATTRIBUTES = ['bgcolor' => true, 'color' => true, 'align' => true, 'width' => true, 'height' => true, 'cellspacing' => true, 'border' => true, 'size' => true, 'noshade' => true];
+    private const ATTRIBUTES = ['bgcolor' => true, 'color' => true, 'align' => true, 'width' => true, 'height' => true, 'cellspacing' => true, 'border' => true, 'frameborder' => true, 'size' => true, 'noshade' => true];
     private const BLOCK_ALIGNERS = ['div', 'p', 'td', 'th', 'tr', 'tbody', 'thead', 'tfoot'];
     private const BLOCK_ALIGNMENTS = ['left' => '-webkit-left', 'center' => '-webkit-center', 'middle' => '-webkit-center', 'right' => '-webkit-right'];
-    private const BORDER_COLOR = 'light-dark(#808080, #fff)';
+    private const BORDER_COLOR = 'light-dark(#000, #fff)';
     private const RULE_BORDERS = 2;
     private const SIZED = ['table', 'col', 'colgroup', 'td', 'th', 'img', 'hr', 'svg', 'video', 'iframe', 'embed', 'object'];
 
@@ -27,7 +27,7 @@ final class PresentationalHints
             return self::rule($node) + self::dimensions($node);
         }
 
-        return self::colors($node) + self::alignment($node) + self::dimensions($node) + self::tableSpacing($node) + self::cellBox($node);
+        return self::colors($node) + self::alignment($node) + self::dimensions($node) + self::tableSpacing($node) + self::cellBox($node) + self::frameBorder($node);
     }
 
     /** @return array<string,string> */

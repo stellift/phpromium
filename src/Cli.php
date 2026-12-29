@@ -10,6 +10,7 @@ use Phpromium\Js\Shell as ScriptShell;
 use Phpromium\Net\Url;
 use Phpromium\Platform\TimingDisplay;
 use Phpromium\Platform\X11Window;
+use Phpromium\Shell\Icons\IconStore;
 use Phpromium\Shell\Icons\Mark;
 use Phpromium\Shell\Motion\Motion;
 use Phpromium\Shell\Session\CrashRecovery;
@@ -19,6 +20,7 @@ use Phpromium\Shell\Session\SessionStore;
 use Phpromium\Shell\Session\StateDirectory;
 use Phpromium\Shell\Session\ThemeChoice;
 use Phpromium\Shell\Shell;
+use Phpromium\Shell\Start\StartSites;
 use RuntimeException;
 
 final class Cli
@@ -125,7 +127,8 @@ final class Cli
     {
         $directory = StateDirectory::locate();
         $session = $directory === null ? null : new SessionStore($directory);
-        $shell = new Shell($width, $height, false, new Motion($this->isAnimated), $this->preferences($directory), $session);
+        $icons = $directory === null ? null : new IconStore($directory, StartSites::hosts());
+        $shell = new Shell($width, $height, false, new Motion($this->isAnimated), $this->preferences($directory), $session, $icons);
         $window = new X11Window($width, $height);
         $window->setIcon(static fn() => Mark::tile(self::ICON_SIZE));
         CrashRecovery::install($window->close(...));

@@ -22,10 +22,17 @@ final class FaviconLoader
     private array $cache = [];
     /** @var array<string,string> icon addresses by host */
     private array $addresses = [];
+    /** @var array<string,array{w:int,h:int,rows:list<string>,alpha:bool,key:string}> icons of earlier runs by host */
+    private readonly array $kept;
     private ?Transfer $transfer = null;
     private ?Tab $tab = null;
     private ?Page $page = null;
     private string $address = '';
+
+    public function __construct(private readonly ?IconStore $store = null)
+    {
+        $this->kept = $store?->load() ?? [];
+    }
 
     public function request(Tab $tab, Page $page): void
     {
@@ -49,7 +56,7 @@ final class FaviconLoader
     /** @return ?array{w:int,h:int,rows:list<string>,alpha:bool,key:string} */
     public function of(string $host): ?array
     {
-        return ($this->cache[$this->addresses[$host] ?? ''] ?? false) ?: null;
+        return ($this->cache[$this->addresses[$host] ?? ''] ?? false) ?: $this->kept[$host] ?? null;
     }
 
     public function cancel(): void
@@ -88,6 +95,7 @@ final class FaviconLoader
         }
         $this->cache[$this->address] = $icon ?? false;
         $this->tab->favicon = $icon;
+        $icon === null || $this->store?->keep(Address::host($this->page->url), $icon);
         $this->cancel();
 
         return $icon !== null;

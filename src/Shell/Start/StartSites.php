@@ -24,6 +24,12 @@ final class StartSites
 
     public function __construct(private readonly Visits $visits, private readonly FaviconLoader $icons) {}
 
+    /** @return list<string> */
+    public static function hosts(): array
+    {
+        return array_keys(self::NAMES);
+    }
+
     public function markup(): string
     {
         $markup = '';

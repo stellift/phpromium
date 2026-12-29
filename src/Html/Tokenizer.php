@@ -10,7 +10,7 @@ final class Tokenizer
     private const ATTRIBUTE = '~([^\s/>][^\s/>=]*)(?:\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]*)))?~';
     private const COMMENT = '~\G<!--(?:-?>|(.*?)(?:--!?>|$))~sD';
     private const DOCTYPE = '~\G<!doctype\s*([^\s>]*)([^>]*)>~i';
-    private const BOGUS_COMMENT = '~\G<[!?/]([^>]*)>~';
+    private const BOGUS_COMMENT = '~\G<(?:[!/]|(?=\?))([^>]*)>~';
 
     private string $source;
     private int $offset = 0;
