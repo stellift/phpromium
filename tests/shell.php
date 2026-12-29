@@ -1,0 +1,329 @@
+<?php
+
+declare(strict_types=1);
+
+use Phpromium\Browser\Browser;
+use Phpromium\Browser\Key;
+use Phpromium\Graphics\Canvas;
+use Phpromium\Graphics\PixelBounds;
+use Phpromium\Net\Request;
+use Phpromium\Platform\Cursor;
+use Phpromium\Platform\Display;
+use Phpromium\Shell\CommandKind;
+use Phpromium\Shell\Damage;
+use Phpromium\Shell\Dither\Bayer;
+use Phpromium\Shell\Icons\IcoDecoder;
+use Phpromium\Shell\LoadingBar;
+use Phpromium\Shell\Motion\Motion;
+use Phpromium\Shell\Palette\Suggestions;
+use Phpromium\Shell\Palette\TextField;
+use Phpromium\Shell\Palette\Visits;
+use Phpromium\Shell\Session\SessionStore;
+use Phpromium\Shell\Shell;
+use Phpromium\Shell\ShellLayout;
+use Phpromium\Shell\Sidebar\Control;
+use Phpromium\Shell\Sidebar\SidebarLayout;
+use Phpromium\Shell\Tabs\Snapshot;
+use Phpromium\Shell\Tabs\Tab;
+use Phpromium\Shell\Tabs\TabList;
+use Phpromium\Shell\Theme;
+
+require __DIR__ . '/../src/autoload.php';
+
+final class RecordingDisplay implements Display
+{
+    public int $width = 1000;
+    public int $height = 700;
+    /** @var list<array{int,int,int,int}> */
+    public array $areas = [];
+    public string $clipboard = '';
+
+    public function setTitle(string $title): void {}
+
+    public function present(array $rows, int $left, int $top): void
+    {
+        $this->areas[] = [$left, $top, strlen($rows[0]) >> 2, count($rows)];
+    }
+
+    public function setCursor(Cursor $cursor): void {}
+
+    public function requestClipboard(): void {}
+
+    public function offerClipboard(string $text): void
+    {
+        $this->clipboard = $text;
+    }
+
+    public function close(): void {}
+
+    public function nextEvent(float $wait): ?array
+    {
+        return null;
+    }
+
+    /** @return list<array{int,int,int,int}> */
+    public function take(): array
+    {
+        [$areas, $this->areas] = [$this->areas, []];
+
+        return $areas;
+    }
+}
+
+$failures = 0;
+$check = static function (string $name, bool $isOk) use (&$failures): void {
+    $failures += $isOk ? 0 : 1;
+    echo $isOk ? 'ok    ' : 'FAIL  ', $name, "\n";
+};
+$key = static fn(int $symbol, int $modifiers = 0) => new Key($symbol, $modifiers);
+const SHIFT = 1;
+const CONTROL = 4;
+
+$count = static fn(string $mask) => intdiv(substr_count($mask, "\xff"), 4);
+$isOrdered = true;
+for ($level = 0; $level <= Bayer::LEVELS; $level++) {
+    $covered = 0;
+    for ($y = 0; $y < Bayer::SIZE; $y++) {
+        $covered += $count(Bayer::mask($level, $y, Bayer::SIZE));
+        $isOrdered = $isOrdered && ($level === 0 || (Bayer::mask($level - 1, $y, 8) & ~Bayer::mask($level, $y, 8)) === str_repeat("\0", 32));
+    }
+    $isOrdered = $isOrdered && $covered === $level;
+}
+$check('each dither level covers its share and contains the previous one', $isOrdered);
+$check('dither cells repeat over rows and columns', Bayer::mask(20, 0, 32, 2) === Bayer::mask(20, 1, 32, 2) && Bayer::mask(20, 16, 32, 2) === Bayer::mask(20, 0, 32, 2));
+$check('a flat shape gives the same mask', Bayer::shapedMask(array_fill(0, 21, 13), 5, 21, 1) === Bayer::mask(13, 5, 21));
+$check('mixing takes masked pixels from the second row', Bayer::mix('aaaabbbb', 'ccccdddd', "\0\0\0\0\xff\xff\xff\xff") === 'aaaadddd');
+
+$time = 10.0;
+$motion = new Motion(true, static function () use (&$time): float {
+    return $time;
+});
+$motion->animate('x', 100, 0.2);
+$time += 0.1;
+$middle = $motion->value('x');
+$check('motion eases out', $middle > 50 && $middle < 100);
+$motion->animate('x', 0, 0.2);
+$check('an interrupted motion continues from where it is', abs($motion->value('x') - $middle) < 0.001);
+$time += 5;
+$check('a late frame lands on the target once', $motion->advance() === ['x'] && $motion->value('x') === 0.0 && !$motion->isMoving() && $motion->advance() === []);
+$still = new Motion(false);
+$still->animate('x', 7);
+$check('without animations values change at once', $still->value('x') === 7.0 && !$still->isMoving());
+
+$damage = new Damage(new PixelBounds(0, 0, 100, 100));
+$damage->add(new PixelBounds(-5, 0, 10, 10));
+$damage->add(new PixelBounds(50, 50, 60, 60));
+$damage->add(new PixelBounds(5, 5, 20, 20));
+$damage->add(new PixelBounds(200, 200, 210, 210));
+$areas = array_map(static fn(PixelBounds $area) => [$area->left, $area->top, $area->right, $area->bottom], $damage->take());
+sort($areas);
+$check('damage is clipped, merged and kept apart', $areas === [[0, 0, 20, 20], [50, 50, 60, 60]] && $damage->take() === []);
+
+$bare = new Shell(1100, 760);
+$check('a bare shell keeps the page below the strip', [$bare->page->left, $bare->page->top, $bare->viewportWidth, $bare->viewportHeight] === [0, 42, 1100, 718]);
+$layout = new ShellLayout(1280, 800, 240, false);
+$check('the page is an inset card', [$layout->page->left, $layout->page->top, $layout->page->right, $layout->page->bottom] === [240, 8, 1272, 792]);
+$check('the sidebar stays usable in small windows', ShellLayout::clampSidebar(360, 640) === 320 && ShellLayout::clampSidebar(20, 1280) === ShellLayout::MIN_SIDEBAR && !ShellLayout::allowsSidebar(600));
+$sidebar = new SidebarLayout(240, 800);
+$tabs = [new Tab('https://a.example/'), new Tab('https://b.example/')];
+$check('a tab is found below the pointer', $sidebar->hit(60, SidebarLayout::LIST_TOP + SidebarLayout::ROW + 10, $tabs, 0)?->tab === $tabs[1]->id);
+$check('the close button wins over its tab', $sidebar->hit(215, SidebarLayout::LIST_TOP + 18, $tabs, 0)?->control === Control::CloseTab);
+$check('the edge resizes', $sidebar->hit(238, 400, $tabs, 0)?->control === Control::Edge);
+$check('empty space is nothing', $sidebar->hit(60, 600, $tabs, 0) === null);
+foreach ([240, 56] as $width) {
+    $sidebar = new SidebarLayout($width, 500);
+    $isApart = true;
+    $boxes = array_map($sidebar->bounds(...), [...Control::buttons(), Control::Address, Control::NewTab]);
+    $boxes[] = $sidebar->list();
+    foreach ($boxes as $index => $box) {
+        foreach (array_slice($boxes, $index + 1) as $other) {
+            $isApart = $isApart && !$box->overlaps($other->left, $other->top, $other->right, $other->bottom);
+        }
+    }
+    $check("controls do not overlap at width $width", $isApart);
+}
+
+$first = new Tab('about:one');
+$list = new TabList($first);
+$second = $list->open(new Tab('about:two'));
+$third = $list->open(new Tab('about:three'));
+$list->step(1);
+$check('stepping wraps around', $list->active === $first);
+$list->activateNumber(9);
+$check('nine is the last tab', $list->active === $third);
+$list->move($third, 0);
+$check('moving a tab keeps it active', $list->tabs === [$third, $first, $second] && $list->active === $third);
+$list->close($third);
+$check('closing activates the neighbour', $list->active === $first && $list->reopen()?->url === 'about:three');
+$list = new TabList($first);
+$check('the last tab is not closed', !$list->close($first) && $list->tabs === [$first]);
+$between = new TabList($first);
+$between->open($second);
+$between->activate($first);
+$background = $between->open(new Tab('about:back'), false);
+$check('background tabs open next to the active one', $between->tabs[1] === $background && $between->active === $first);
+
+$rows = array_fill(0, 30, str_repeat("\x01\x02\x03\0", 40));
+$snapshot = Snapshot::of($rows);
+$check('a snapshot returns the pixels for the same size only', $snapshot->rows(40, 30) === $rows && $snapshot->rows(41, 30) === [] && $snapshot->size() < 500);
+
+$field = new TextField();
+$field->fill('https://example.com/some page');
+$check('filling selects everything', $field->selectedText() === 'https://example.com/some page');
+$field->handle($key(ord('x')));
+$check('typing replaces the selection', $field->text === 'x' && $field->caret === 1);
+$field->insert(' olá mundo');
+$field->handle($key(Key::LEFT, CONTROL));
+$check('word movement respects letters', $field->caret === 6);
+$field->handle($key(Key::BACKSPACE, CONTROL));
+$check('word deletion', $field->text === 'x mundo' && $field->caret === 2);
+$field->handle($key(Key::END, SHIFT));
+$check('shift selects', $field->selectedText() === 'mundo');
+$field->handle($key(Key::LEFT));
+$check('left collapses the selection', $field->caret === 2 && !$field->hasSelection());
+$field->handle($key(Key::HOME));
+$field->handle($key(Key::DELETE));
+$check('home and delete', $field->text === ' mundo');
+$field->fill('');
+$field->insert("e\u{301}a\nb");
+$check('combined characters count as one, line breaks become spaces', $field->text === "e\u{301}a b" && $field->caret === 4);
+
+$list = new TabList(new Tab('https://current.example/', 'Current'));
+$list->open(new Tab('https://news.example/', 'Daily news'), false);
+$visits = new Visits();
+$visits->add('https://old.example/', 'Old page');
+$visits->add('https://news.example/', 'Daily news');
+$found = Suggestions::find('news', true, $list, $visits, 6);
+$check('typing offers a search first, then the open tab once', count($found) === 2 && $found[0]->action === 'Search' && $found[1]->action === 'Switch to tab');
+$check('an address is opened directly', Suggestions::find('php.net', true, $list, $visits, 6)[0]->url === 'https://php.net');
+$check('untouched text lists tabs and history', array_map(static fn($suggestion) => $suggestion->title, Suggestions::find('https://current.example/', false, $list, $visits, 6)) === ['Daily news', 'Old page']);
+
+$display = new RecordingDisplay();
+$motion = new Motion(true, static function () use (&$time): float {
+    return $time;
+});
+$shell = new Shell(1000, 700, false, $motion);
+$settle = static function () use ($shell, &$time, $display): int {
+    $frames = 0;
+    while ($shell->timeUntilFrame() < INF && $frames < 500) {
+        $time += 1 / 60;
+        $shell->tick();
+        $frames++;
+    }
+
+    return $frames;
+};
+$canvas = new Canvas($shell->viewportWidth, $shell->viewportHeight);
+$shell->presentPage($canvas);
+$shell->attach($display);
+$settle();
+$display->take();
+$shell->tick();
+$check('nothing is sent and no frame is due when nothing changes', $display->take() === [] && $shell->timeUntilFrame() === INF);
+$shell->presentPage($canvas);
+$check('a page repaint sends only the page', $display->take() === [[240, 8, 752, 684]]);
+$shell->movePointer(60, 155);
+$settle();
+$areas = $display->take();
+$check('hovering a tab sends only its row', $areas !== [] && array_unique($areas, SORT_REGULAR) === [[8, 136, 224, 36]]);
+$check('events over the page are left to the page', !$shell->press(1, 500, 300) && !$shell->movePointer(500, 300) && !$shell->release());
+$shell->pressKey($key(ord('l'), CONTROL));
+$check('an open palette takes events over the page', $shell->press(5, 500, 300) && $shell->movePointer(500, 300));
+$check('the palette opens within its time', $settle() <= 13);
+$shell->pressKey($key(ord('z')));
+$display->take();
+$shell->pressKey($key(ord('y')));
+$settle();
+$check('typing repaints only the panel', array_all($display->take(), static fn(array $area) => $area[3] < 200));
+$shell->pressKey($key(ord('a'), CONTROL));
+$shell->pressKey($key(ord('x'), CONTROL));
+$check('cut offers the text to the clipboard', $display->clipboard === 'zy');
+$shell->handle(['paste', 'about:phpromium']);
+$shell->pressKey($key(Key::ENTER));
+$command = $shell->takeCommand();
+$check('enter opens the pasted address', $command?->kind === CommandKind::Open && $command->url === 'about:phpromium' && !$shell->hasCommand());
+$settle();
+$shell->pressKey($key(ord('B'), CONTROL | SHIFT));
+$width = $shell->viewportWidth;
+$time += 1 / 60;
+$shell->tick();
+$isDelayed = $shell->viewportWidth === $width;
+$settle();
+$check('the page is laid out once, after the sidebar stops', $isDelayed && $shell->viewportWidth === 1000 - ShellLayout::RAIL_WIDTH - 8);
+$shell->startLoading($shell->tabs->active, 'https://slow.example/');
+$time += 1;
+$display->take();
+$shell->tick();
+$check('a loading frame repaints small areas', array_sum(array_map(static fn(array $area) => $area[2] * $area[3], $display->take())) < 12000);
+$time += 30;
+$shell->tick();
+$check('late frames do not queue', $shell->timeUntilFrame() > 0 && $shell->timeUntilFrame() < 0.05);
+$shell->stopLoading($shell->tabs->active, 'https://slow.example/');
+$settle();
+$check('loading ends', $shell->timeUntilFrame() === INF);
+
+$reach = array_map(LoadingBar::reach(...), [0.0, 0.5, 2.0, 60.0]);
+$check('loading progress grows and never completes by itself', $reach[0] === 0.0 && $reach[1] < $reach[2] && $reach[2] < $reach[3] && $reach[3] < 1);
+
+$luminance = static function (array $color): float {
+    [$red, $green, $blue] = array_map(static fn(int $value) => $value <= 10 ? $value / 255 / 12.92 : (($value / 255 + 0.055) / 1.055) ** 2.4, array_slice($color, 0, 3));
+
+    return 0.2126 * $red + 0.7152 * $green + 0.0722 * $blue;
+};
+$contrast = static function (array $first, array $second) use ($luminance): float {
+    [$dark, $light] = [min($luminance($first), $luminance($second)), max($luminance($first), $luminance($second))];
+
+    return ($light + 0.05) / ($dark + 0.05);
+};
+foreach ([Theme::light(), Theme::dark()] as $theme) {
+    $lowest = INF;
+    $hovered = static fn(array $surface) => array_map(static fn(int $channel) => (int) ($surface[$channel] + ($theme->hover[$channel] - $surface[$channel]) * $theme->hover[3]), [0, 1, 2]);
+    $surfaces = [$theme->ground, $theme->paper, $theme->field];
+    foreach ([...$surfaces, ...array_map($hovered, $surfaces)] as $surface) {
+        foreach ([$theme->ink, $theme->muted, $theme->accent] as $text) {
+            $lowest = min($lowest, $contrast($surface, $text));
+        }
+    }
+    $check(sprintf('%s text contrast %.1f', $theme->name, $lowest), $lowest >= 4.5);
+}
+
+$bitmap = pack('VVVvvVVVVVV', 40, 2, 4, 1, 32, 0, 0, 0, 0, 0, 0)
+    . "\x01\x02\x03\xff\x04\x05\x06\x80" . "\x07\x08\x09\xff\0\0\0\0" . str_repeat("\0", 8);
+$icon = IcoDecoder::decode("\0\0\x01\0\x01\0" . pack('CCCCvvVV', 2, 2, 0, 0, 1, 32, strlen($bitmap), 22) . $bitmap);
+$check('bitmap icons are decoded from the bottom row up', $icon['rows'] === ["\x09\x08\x07\xff\0\0\0\0", "\x03\x02\x01\xff\x06\x05\x04\x80"]);
+
+$directory = __DIR__ . '/../.tools/tmp/session-test-' . getmypid();
+$store = new SessionStore($directory);
+$list = new TabList(new Tab('https://a.example/', 'A'));
+$list->open(new Tab('https://b.example/', 'B'));
+$store->save($list);
+$recovered = $store->recover();
+$check('tabs of a lost session come back once', array_column($recovered, 'url') === ['https://a.example/', 'https://b.example/'] && $recovered[1]['wasActive'] && $store->recover() === []);
+@rmdir($directory);
+
+$shell = new Shell(1100, 760, false);
+$browser = new Browser(1100, 760, true, $shell);
+$call = static fn(string $method, mixed ...$arguments) => (new ReflectionMethod($browser, $method))->invoke($browser, ...$arguments);
+$read = static fn(string $property) => (new ReflectionProperty($browser, $property))->getValue($browser);
+$press = static fn(int $symbol, int $modifiers = 0) => $call('pressKey', new Key($symbol, $modifiers));
+$call('navigate', new Request('file://' . __DIR__ . '/web/interaction.html'));
+$node = static fn(string $id) => array_find($read('page')->document->descendants(), static fn($node) => $node->attribute('id') === $id);
+[$x, $y, $width, $height] = Phpromium\Layout\HitTester::bounds($read('page')->layout->items, $node('button'));
+$position = [(int) ($x + $width / 2) + $shell->page->left, (int) ($y + $height / 2) + $shell->page->top];
+$call('press', 1, ...$position);
+$call('release', 1, ...$position);
+$check('clicks reach the page through the card offset', $node('count')->textContent() === '1');
+$press(ord('t'), CONTROL);
+array_map(static fn(string $character) => $press(ord($character)), str_split('about:phpromium'));
+$press(Key::ENTER);
+$check('the palette opens a new tab', count($shell->tabs->tabs) === 2 && $read('page')->url === 'about:phpromium');
+$call('scrollTo', 20.0);
+$scroll = $read('scroll');
+$press(ord('1'), CONTROL);
+$check('switching loads the suspended tab again', str_ends_with($read('page')->url, 'interaction.html') && $shell->tabs->tabs[1]->snapshot !== null);
+$press(ord('2'), CONTROL);
+$check('the scroll position is restored', $read('page')->url === 'about:phpromium' && $read('scroll') === $scroll);
+$press(ord('w'), CONTROL);
+$check('closing returns to the other tab', count($shell->tabs->tabs) === 1 && str_ends_with($read('page')->url, 'interaction.html'));
+$check('the composed window has the window size', count($shell->compose()) === 760 && strlen($shell->compose()[0]) === 4400);
+exit($failures === 0 ? 0 : 1);
