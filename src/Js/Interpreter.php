@@ -38,6 +38,7 @@ final class Interpreter
         $scope = $frame->scope;
         $pc = $frame->pc;
         $handler = $frame->handler;
+        $canOptimize = $frame->canOptimize;
         $exception = null;
 
         $depth = ++$engine->depth;
@@ -267,7 +268,7 @@ final class Interpreter
                             break;
                         case Op::JUMP_LOOP:
                             $pc = $a;
-                            $optimized = $engine->tiers->onLoop($code);
+                            $optimized = $canOptimize ? $engine->tiers->onLoop($code) : null;
                             if ($optimized !== null) {
                                 $snapshot = new Frame($callee, $frame->self, $frame->arguments, $frame->newTarget, $registers, $scope, $pc, $handler);
                                 $handler = Frame::NO_HANDLER;

@@ -22,6 +22,7 @@ final class TierManager
     public bool $traceDeoptimizations = false;
 
     public bool $isNativeEnabled = true;
+    public static bool $isPhpEnabled = true;
 
     /** @var ?list<Tier> */
     private ?array $tiers = null;
@@ -68,21 +69,23 @@ final class TierManager
             }
         }
 
+        $code->optimizationDisabled = $code->compiled === null;
+
         return $code->compiled;
     }
 
     /** @return list<Tier> */
     private function createTiers(): array
     {
-        $phpTier = new PhpTier();
+        $phpTiers = self::$isPhpEnabled ? [new PhpTier()] : [];
         if (!$this->isNativeEnabled || !MaglevTier::isSupported()) {
-            return [$phpTier];
+            return $phpTiers;
         }
-        $maglevTier = new MaglevTier($phpTier);
+        $maglevTier = new MaglevTier($phpTiers[0] ?? new InterpreterTier());
         $maglevTier->traceOptimizations = $this->traceOptimizations;
         $maglevTier->traceDeoptimizations = $this->traceDeoptimizations;
 
-        return [$maglevTier, $phpTier];
+        return [$maglevTier, ...$phpTiers];
     }
 
     private function trace(Tier $tier, CodeObject $code, float $milliseconds): void

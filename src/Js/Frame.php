@@ -24,5 +24,6 @@ final class Frame
         public ?Scope $scope,
         public int $pc = 0,
         public int $handler = self::NO_HANDLER,
+        public readonly bool $canOptimize = true,
     ) {}
 }
