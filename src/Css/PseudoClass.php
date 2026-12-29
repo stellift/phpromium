@@ -12,14 +12,14 @@ final readonly class PseudoClass implements SimpleSelector
     private const CONTROLS = ['input', 'button', 'select', 'textarea', 'option', 'optgroup', 'fieldset'];
     private const EDITABLE = ['input', 'textarea', 'select'];
     private const NEVER = [
-        'visited', 'target', 'fullscreen', '-webkit-full-screen', 'popover-open', 'modal', 'autofill', '-webkit-autofill',
+        'visited', 'target', 'fullscreen', '-webkit-full-screen', 'modal', 'autofill', '-webkit-autofill',
         'indeterminate', 'default', 'invalid', 'user-invalid', 'user-valid', 'out-of-range', 'picture-in-picture', 'playing',
         'target-within', 'active-view-transition', 'future', 'past', 'current',
     ];
     private const NAMES = [
         'link', 'any-link', '-webkit-any-link', 'root', 'scope', 'checked', 'disabled', 'enabled', 'required', 'optional',
         'read-only', 'read-write', 'placeholder-shown', 'empty', 'first-child', 'last-child', 'only-child', 'first-of-type',
-        'last-of-type', 'only-of-type', 'hover', 'active', 'focus', 'focus-visible', 'focus-within', 'defined', 'open',
+        'last-of-type', 'only-of-type', 'hover', 'active', 'focus', 'focus-visible', 'focus-within', 'defined', 'open', 'popover-open',
         'valid', 'in-range', 'paused', 'lang', 'dir',
     ];
 
@@ -58,6 +58,7 @@ final readonly class PseudoClass implements SimpleSelector
             'focus-visible' => InteractionState::isFocused($node) && FormControl::isEditable($node),
             'focus-within' => InteractionState::hasFocusWithin($node),
             'open' => isset($node->attributes['open']),
+            'popover-open' => isset($node->attributes['data-popover-open']),
             'lang' => $this->matchesLanguage($node),
             'dir' => ($this->inherited($node, 'dir') ?? 'ltr') === $this->argument,
             'defined', 'valid', 'in-range', 'paused' => true,

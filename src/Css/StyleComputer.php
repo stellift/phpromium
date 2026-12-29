@@ -161,7 +161,19 @@ final class StyleComputer
             }
         }
 
+        if (!isset($values['text-decoration']) && $style['text-decoration'] !== 'none' && self::isolatesDecoration($style)) {
+            $style['text-decoration'] = 'none';
+        }
+
         return ComputedValues::finish($style, $declared, $parent->style);
+    }
+
+    /** @param array<string,mixed> $style */
+    private static function isolatesDecoration(array $style): bool
+    {
+        return in_array($style['position'] ?? 'static', ['absolute', 'fixed'], true)
+            || ($style['float'] ?? 'none') !== 'none'
+            || str_starts_with($style['display'] ?? 'inline', 'inline-');
     }
 
     private static function resolveKeyword(string $property, string $keyword, StyleRecord $parent): string|float|null
