@@ -9,109 +9,297 @@ use Phpromium\Browser\History;
 use Phpromium\Browser\Page;
 use Phpromium\Dom\Node;
 use Phpromium\Js\Engine;
+use Phpromium\Js\Runtime\Inspector;
+use Phpromium\Js\Runtime\JsError;
 use Phpromium\Js\Runtime\JsNull;
 use Phpromium\Js\Runtime\JsObject;
+use Phpromium\Js\Runtime\JsPromise;
 use Phpromium\Js\Runtime\JsThrow;
 use Phpromium\Js\Runtime\ScriptAborted;
-use RuntimeException;
-use WeakMap;
+use Phpromium\Net\Request;
+use Phpromium\Net\Transfer;
+use Phpromium\Web\Elements\CustomElements;
+use Phpromium\Web\Elements\JsTokenList;
+use Phpromium\Web\Events\EventDispatcher;
+use Phpromium\Web\Events\EventInterfaces;
+use Phpromium\Web\Events\JsEvent;
+use Phpromium\Web\Network\NetworkBindings;
+use Phpromium\Web\Network\ScriptFetcher;
+use Phpromium\Web\Nodes\NodeWrappers;
+use Phpromium\Web\Observers\MutationObservers;
+use Phpromium\Web\Observers\RenderingObservers;
+use Phpromium\Web\Scheduling\FrameScheduler;
+use Phpromium\Web\Scheduling\TaskQueue;
+use Phpromium\Web\Scripts\DocumentLoader;
+use Phpromium\Web\Scripts\ResourceElements;
+use Phpromium\Web\Scripts\ScriptModules;
+use Phpromium\Web\Scripts\ScriptRunner;
+use Phpromium\Web\Storage\StorageAreas;
+use Phpromium\Web\Windows\NativeBindings;
 
 final class ScriptHost
 {
-    private const SCRIPT_TYPES = ['', 'text/javascript', 'application/javascript', 'text/ecmascript', 'application/x-javascript'];
-    private const SCRIPT_TIMEOUT = 8;
-    private const BINDINGS = [EventBindings::class, NodeBindings::class, ElementBindings::class, DocumentBindings::class, WindowBindings::class];
+    private const TASK_TIME_LIMIT = 30.0;
+    private const MAX_ABORTED_TASKS = 3;
+    private const TIME_SLICE = 0.05;
+    private const EARLY_PAINT_TIME = 0.05;
+    private const NETWORK_POLL_INTERVAL = 0.01;
+    private const BUSY_INTERVAL = 0.03;
+    private const BUSY_COST_FACTOR = 4;
+    private const MAX_SETTLE_TIME = 120.0;
+    private const INERT_LOADING_TIME = 0.002;
+    private const BINDINGS = [
+        Events\EventBindings::class, Nodes\NodeBindings::class, Nodes\CharacterDataBindings::class, Documents\DocumentBindings::class,
+        Elements\ElementBindings::class, Nodes\ContainerBindings::class, Elements\HtmlElementBindings::class, Elements\TableBindings::class,
+        Elements\InteractiveElementBindings::class,
+        Nodes\CollectionBindings::class, Styles\StyleBindings::class, Layout\GeometryBindings::class, Forms\FormBindings::class,
+        Documents\DocumentFactoryBindings::class, Traversal\TraversalBindings::class, Observers\ObserverBindings::class,
+        Elements\CustomElementBindings::class, Embedded\EmbeddedBindings::class, Embedded\MediaElementBindings::class, Windows\WindowBindings::class,
+        Windows\TimerBindings::class, Windows\LocationBindings::class, Windows\UrlBindings::class, Windows\CryptoBindings::class, Storage\StorageBindings::class,
+    ];
 
     public readonly Engine $engine;
+    public readonly InterfaceRegistry $interfaces;
+    public readonly DomExceptions $exceptions;
     public readonly NodeWrappers $wrappers;
     public readonly EventDispatcher $events;
+    public readonly Activation $activation;
+    public readonly CustomElements $customElements;
+    public readonly MutationObservers $mutations;
+    public readonly RenderingObservers $renderingObservers;
+    public readonly TreeMutator $tree;
     public readonly TaskQueue $tasks;
-    public readonly JsObject $eventPrototype;
-    public ?Node $currentScript = null;
+    public readonly FrameScheduler $frames;
+    public readonly PageTimings $timings;
+    public readonly ScriptFetcher $fetcher;
+    public readonly ScriptModules $modules;
+    public readonly ScriptRunner $scripts;
+    public readonly ResourceElements $resources;
+    public readonly DocumentLoader $loader;
     public string $readyState = 'loading';
     public float $scroll = 0;
+    public bool $hasUserActivation = false;
 
-    /** @var WeakMap<Node,true> */
-    private WeakMap $startedScripts;
-    private bool $isChanged = false;
-    private bool $needsRefresh = false;
-    private string|int|null $navigation = null;
+    public private(set) bool $isChanged = false;
+    private bool $needsRefresh = true;
+    private string|int|Request|null $navigation = null;
+    private bool $isReplacingEntry = false;
     private ?float $scrollRequest = null;
-    private bool $isAborted = false;
+    private int $abortedTasks = 0;
+    private bool $isReportingError = false;
+    /** @var ?Closure():void */
+    public ?Closure $onBusy = null;
+    private float $nextBreath = 0;
 
-    public function __construct(public readonly Page $page, public readonly History $history)
+    public function __construct(public readonly Page $page, public readonly History $history, public readonly StorageAreas $storage = new StorageAreas())
     {
         $this->engine = new Engine(static function (string $level, string $message): void {
             fwrite(STDERR, "js $level: $message\n");
-        });
-        $this->wrappers = new NodeWrappers($this->engine);
+        }, self::TASK_TIME_LIMIT);
+        $this->engine->onUncaught = $this->reportToWindow(...);
+        $this->engine->onInterrupt = $this->keepAlive(...);
+        $this->engine->onUnhandledRejection = $this->reportRejection(...);
+        $this->interfaces = new InterfaceRegistry($this->engine);
+        $this->exceptions = new DomExceptions($this->engine, $this->interfaces);
+        $this->wrappers = new NodeWrappers($this->interfaces);
         $this->events = new EventDispatcher($this->engine, $this->wrappers);
+        $this->activation = new Activation($this);
+        $this->customElements = new CustomElements($this);
+        $this->mutations = new MutationObservers($this);
+        $this->renderingObservers = new RenderingObservers($this);
+        $this->tree = new TreeMutator($this, $this->customElements, $this->mutations);
         $this->tasks = new TaskQueue();
-        $this->eventPrototype = $this->engine->newObject();
-        $this->startedScripts = new WeakMap();
+        $this->frames = new FrameScheduler($this);
+        $this->timings = new PageTimings($page->startTime, $page->responseTime);
+        $this->fetcher = new ScriptFetcher($this);
+        $this->scripts = new ScriptRunner($this);
+        $this->resources = new ResourceElements($this);
+        $this->installGlobals($this->engine->realm->global);
+        $this->loader = new DocumentLoader($this, $page->markup);
+    }
+
+    private function installGlobals(JsObject $global): void
+    {
+        $native = $this->engine->newObject();
+        (new NativeBindings($this))->install($native);
+        (new NetworkBindings($this))->install($native);
+        $this->modules = new ScriptModules($this->engine, $native);
+        $this->modules->install($global);
         foreach (self::BINDINGS as $class) {
-            (new $class($this))->install($this->engine->realm->global);
+            (new $class($this))->install($global);
         }
     }
 
-    public function runPageScripts(): void
+    public function loadUntilPaintable(float $timeLimit): void
     {
-        $scripts = array_values(array_filter($this->page->document->descendants(), static fn(Node $node) => $node->tag === 'script'));
-        $isDeferred = static fn(Node $node) => $node->attribute('src') !== null && ($node->attribute('defer') !== null || $node->attribute('async') !== null);
-        foreach ([...array_filter($scripts, static fn(Node $node) => !$isDeferred($node)), ...array_filter($scripts, $isDeferred)] as $script) {
-            $this->startScript($script);
-        }
-        $this->readyState = 'interactive';
-        $this->dispatch($this->page->document, 'DOMContentLoaded', ['cancelable' => false]);
-        $this->readyState = 'complete';
-        $this->dispatchToWindow('load');
+        $this->load($timeLimit, microtime(true) + self::EARLY_PAINT_TIME);
     }
 
-    public function disableScripts(Node $root): void
+    public function load(float $timeLimit, float $earlyPaint = INF): void
     {
-        foreach ($root->descendants() as $node) {
-            if ($node->tag === 'script') {
-                $this->startedScripts[$node] = true;
+        $deadline = microtime(true) + $timeLimit;
+        while (!$this->loader->isComplete && $this->navigation === null && microtime(true) < $deadline) {
+            $this->runDueTasks($earlyPaint);
+            if (microtime(true) >= $earlyPaint && $this->loader->canPaintBeforeScript()) {
+                return;
             }
+            $this->waitForWork(self::NETWORK_POLL_INTERVAL);
         }
     }
 
-    public function scheduleInsertedScripts(Node $root): void
+    private function waitForWork(float $limit): void
     {
-        foreach ($root->descendants() as $node) {
-            if ($node->tag === 'script' && !isset($this->startedScripts[$node])) {
-                $this->tasks->schedule(fn() => $this->startScript($node), 0);
-            }
-        }
-    }
-
-    private function startScript(Node $script): void
-    {
-        $type = strtolower(trim($script->attribute('type') ?? ''));
-        $isAttached = $this->page->document->contains($script);
-        if (isset($this->startedScripts[$script]) || !$isAttached || !in_array($type, self::SCRIPT_TYPES, true)) {
+        $wait = min($limit, $this->timeUntilNextTask() ?? $limit);
+        if ($wait <= 0) {
             return;
         }
-        $this->startedScripts[$script] = true;
-        $source = $script->attribute('src');
+        if ($this->page->client->isActive()) {
+            $this->page->client->poll($wait);
+        } else {
+            usleep((int) ($wait * 1e6));
+        }
+    }
+
+    public function changeReadyState(string $state): void
+    {
+        $this->readyState = $state;
+        $this->fire($this->page->document, 'readystatechange');
+    }
+
+    public function now(): float
+    {
+        return $this->timings->now();
+    }
+
+    public function isConnected(Node $node): bool
+    {
+        return $node->composedRoot() === $this->page->document;
+    }
+
+    public function isInert(Node $node): bool
+    {
+        $document = $node->document();
+
+        return $document !== null && $document !== $this->page->document;
+    }
+
+    public function checkInsertion(Node $parent, Node $child, ?Node $reference = null): void
+    {
+        $canHoldChildren = $parent->isElement() || in_array($parent->tag, [Node::DOCUMENT, Node::FRAGMENT, Node::SHADOW_ROOT], true);
+        if (!$canHoldChildren || $child->tag === Node::DOCUMENT || $child->tag === Node::SHADOW_ROOT || ($child->children !== [] && $child->containsComposed($parent))) {
+            $this->exceptions->throw('HierarchyRequestError', 'The new child element contains the parent or cannot be inserted here.');
+        }
+        if ($reference !== null && $reference->parent !== $parent) {
+            $this->exceptions->throw('NotFoundError', 'The node before which the new node is to be inserted is not a child of this node.');
+        }
+    }
+
+    public function tokenList(Node $node, string $attribute): JsTokenList
+    {
+        return new JsTokenList($this->interfaces->prototype('DOMTokenList'), $node, $attribute, $this->tree);
+    }
+
+    public function elementChanged(Node $node, string $name): void
+    {
+        $this->resources->attributeChanged($node, $name);
+    }
+
+    public function fetchResource(string $reference, string $initiator): Transfer
+    {
+        $start = $this->now();
+        $transfer = $this->page->resources->start($this->page->baseUrl, $reference);
+        $transfer->whenDone(fn() => $this->timings->addResource($transfer->request->url, $initiator, $start, strlen($transfer->response->body ?? ''), $transfer->response->status ?? 0));
+
+        return $transfer;
+    }
+
+    /** @param array<string,mixed> $details */
+    public function createEvent(string $type, array $details = []): JsEvent
+    {
+        $interface = EventInterfaces::TRUSTED_TYPES[$type] ?? 'Event';
+        $event = new JsEvent($this->interfaces->prototype($interface), $type, $details + EventInterfaces::defaults($interface), $this->now());
+        $event->isTrusted = true;
+
+        return $event;
+    }
+
+    /** @param array<string,mixed> $details */
+    public function fire(Node $target, string $type, array $details = []): bool
+    {
+        $event = $this->createEvent($type, $details);
+        $this->events->dispatch($this->wrappers->wrap($target), $event);
+
+        return !$event->isDefaultPrevented;
+    }
+
+    public function scheduleEvent(Node $target, string $type): void
+    {
+        $this->tasks->schedule(fn() => $this->fire($target, $type, ['bubbles' => $target === $this->page->document]), 0);
+    }
+
+    /** @param array<string,mixed> $details */
+    public function dispatch(Node $target, string $type, array $details = []): bool
+    {
+        $this->hasUserActivation = true;
+        $event = $this->createEvent($type, $details + ['bubbles' => true, 'cancelable' => true, 'composed' => true, 'view' => $this->engine->realm->global]);
+        $this->guard(fn() => $this->activation->dispatch($this->wrappers->wrap($target), $event));
+        $this->hasUserActivation = false;
+
+        return !$event->isDefaultPrevented;
+    }
+
+    /** @param array<string,mixed> $details */
+    public function dispatchToWindow(string $type, array $details = []): void
+    {
+        $this->guard(fn() => $this->events->dispatch($this->engine->realm->global, $this->createEvent($type, $details)));
+    }
+
+    private function reportToWindow(mixed $error): bool
+    {
+        if ($this->isReportingError) {
+            return false;
+        }
+        $this->isReportingError = true;
         try {
-            $code = $source === null ? $script->textContent() : $this->page->resources->load($this->page->baseUrl, $source, self::SCRIPT_TIMEOUT)->body;
-        } catch (RuntimeException $error) {
-            $this->engine->log('error', $error->getMessage());
-            $this->dispatch($script, 'error', ['bubbles' => false]);
+            $event = $this->createEvent('error', ['message' => 'Uncaught ' . ($error instanceof JsError ? Inspector::formatError($error) : Inspector::summary($error)), 'filename' => $this->page->url, 'error' => $error, 'cancelable' => true]);
+            $this->events->dispatch($this->engine->realm->global, $event);
+        } finally {
+            $this->isReportingError = false;
+        }
+
+        return $event->isDefaultPrevented;
+    }
+
+    private function keepAlive(): void
+    {
+        $now = microtime(true);
+        if ($now < $this->nextBreath) {
             return;
         }
-        $this->currentScript = $script;
-        $this->guard(fn() => $this->engine->evaluate($code));
-        $this->currentScript = null;
-        if ($source !== null) {
-            $this->dispatch($script, 'load', ['bubbles' => false]);
+        $this->page->client->isActive() && $this->page->client->poll(0);
+        if ($this->onBusy !== null) {
+            ($this->onBusy)();
         }
+        $end = microtime(true);
+        $this->nextBreath = $end + max(self::BUSY_INTERVAL, ($end - $now) * self::BUSY_COST_FACTOR);
+    }
+
+    public function interrupt(string $reason): never
+    {
+        throw new ScriptAborted($reason);
+    }
+
+    private function reportRejection(JsPromise $promise): bool
+    {
+        $event = $this->createEvent('unhandledrejection', ['promise' => $promise, 'reason' => $promise->result, 'cancelable' => true]);
+        $this->guard(fn() => $this->events->dispatch($this->engine->realm->global, $event));
+
+        return $event->isDefaultPrevented;
     }
 
     public function guard(Closure $task): mixed
     {
-        if ($this->isAborted) {
+        if ($this->hasStopped()) {
             return null;
         }
         try {
@@ -119,44 +307,54 @@ final class ScriptHost
         } catch (JsThrow $thrown) {
             $this->engine->reportUnhandled($thrown->value);
         } catch (ScriptAborted $aborted) {
-            $this->isAborted = true;
+            $this->abortedTasks++;
             $this->engine->log('error', $aborted->getMessage());
         }
 
         return null;
     }
 
-    /** @param array<string,mixed> $properties */
-    public function dispatch(Node $target, string $type, array $properties = []): bool
+    private function hasStopped(): bool
     {
-        $wrapper = $this->wrappers->wrap($target);
-        $event = new JsEvent($this->eventPrototype, $type, $properties + ['bubbles' => true, 'cancelable' => true, 'isTrusted' => true]);
-        $this->guard(fn() => $this->events->dispatch($wrapper, $event));
-
-        return !$event->isDefaultPrevented;
+        return $this->abortedTasks >= self::MAX_ABORTED_TASKS;
     }
 
-    public function dispatchToWindow(string $type): void
+    public function runDueTasks(float $earlyPaint = INF): void
     {
-        $event = new JsEvent($this->eventPrototype, $type, ['isTrusted' => true]);
-        $this->guard(fn() => $this->events->dispatch($this->engine->realm->global, $event));
-    }
-
-    public function runDueTasks(): void
-    {
-        $this->tasks->runDue($this->guard(...));
+        $this->page->client->isActive() && $this->page->client->poll(0);
+        $deadline = microtime(true) + self::TIME_SLICE;
+        do {
+            $hasAdvanced = $this->loader->step();
+        } while ($hasAdvanced && microtime(true) < $deadline && !(microtime(true) >= $earlyPaint && $this->loader->canPaintBeforeScript()));
+        $this->tasks->runDue($this->guard(...), self::TIME_SLICE);
     }
 
     public function timeUntilNextTask(): ?float
     {
-        return $this->isAborted ? null : $this->tasks->timeUntilNext();
+        if ($this->hasStopped()) {
+            return null;
+        }
+        $next = $this->tasks->timeUntilNext();
+        $isLoading = !$this->loader->isComplete;
+
+        return $isLoading || $this->page->client->isActive() ? min($next ?? INF, $isLoading ? self::INERT_LOADING_TIME : self::NETWORK_POLL_INTERVAL) : $next;
     }
 
-    public function settle(float $limit): void
+    public function settle(float $quietTime): void
     {
-        $deadline = microtime(true) + $limit;
-        while (($wait = $this->timeUntilNextTask()) !== null && microtime(true) + $wait < $deadline) {
-            usleep((int) ($wait * 1e6));
+        $limit = microtime(true) + self::MAX_SETTLE_TIME;
+        $quietSince = microtime(true);
+        $version = Node::$version;
+        while (($wait = $this->timeUntilNextTask()) !== null && $this->navigation === null) {
+            $now = microtime(true);
+            if (!$this->loader->isComplete || $this->page->client->isActive() || $version !== Node::$version) {
+                $quietSince = $now;
+                $version = Node::$version;
+            }
+            if ($now + $wait > min($limit, $quietSince + $quietTime)) {
+                return;
+            }
+            $this->waitForWork($quietTime);
             $this->runDueTasks();
         }
     }
@@ -164,12 +362,20 @@ final class ScriptHost
     public function markChanged(): void
     {
         $this->isChanged = $this->needsRefresh = true;
+        if ($this->renderingObservers->isActive()) {
+            $this->frames->schedule();
+        }
+    }
+
+    public function markAddressChanged(): void
+    {
+        $this->isChanged = true;
     }
 
     public function consumeChanges(): bool
     {
         $isChanged = $this->isChanged || $this->scrollRequest !== null;
-        $this->isChanged = $this->needsRefresh = false;
+        $this->isChanged = false;
 
         return $isChanged;
     }
@@ -190,22 +396,70 @@ final class ScriptHost
         return $this->page->layout->bounds($element, $this->scroll);
     }
 
-    public function navigate(string|int $destination): void
+    public function moveFocus(?Node $target): void
     {
-        $this->navigation = $destination;
+        $previous = $this->page->focused;
+        if ($previous === $target) {
+            return;
+        }
+        $this->page->focus($target);
+        $this->markChanged();
+        $wrap = $this->wrappers->wrap(...);
+        if ($previous !== null) {
+            $this->fire($previous, 'blur', ['relatedTarget' => $wrap($target), 'composed' => true]);
+            $this->fire($previous, 'focusout', ['relatedTarget' => $wrap($target), 'composed' => true, 'bubbles' => true]);
+        }
+        if ($target !== null && $this->page->focused === $target) {
+            $this->fire($target, 'focus', ['relatedTarget' => $wrap($previous), 'composed' => true]);
+            $this->fire($target, 'focusin', ['relatedTarget' => $wrap($previous), 'composed' => true, 'bubbles' => true]);
+        }
     }
 
-    public function takeNavigation(): string|int|null
+    public function followLink(string $reference): void
     {
-        [$navigation, $this->navigation] = [$this->navigation, null];
+        if (preg_match('/^\s*javascript:(.*)$/is', $reference, $match) === 1) {
+            $this->tasks->schedule(fn() => $this->engine->compile(rawurldecode($match[1]))->call(null, []), 0);
+        } else {
+            $this->navigate($reference);
+        }
+    }
+
+    public function navigate(string|int|Request $destination, bool $isReplacing = false): void
+    {
+        $this->navigation = $destination;
+        $this->isReplacingEntry = $isReplacing;
+    }
+
+    /** @return ?array{string|int|Request,bool} */
+    public function takeNavigation(): ?array
+    {
+        $navigation = $this->navigation === null ? null : [$this->navigation, $this->isReplacingEntry];
+        $this->navigation = null;
 
         return $navigation;
     }
 
+    /** @param list<mixed> $arguments */
+    public function scrollWindow(array $arguments, bool $isRelative): void
+    {
+        $first = $arguments[0] ?? null;
+        $position = $first instanceof JsObject ? $first->get('top') : $arguments[1] ?? 0;
+        if ($position !== null && $position !== JsNull::Null) {
+            $this->requestScroll((float) $this->engine->conversions->toNumber($position) + ($isRelative ? $this->scroll : 0));
+        }
+    }
+
     public function requestScroll(float $position): void
     {
-        $this->scroll = max(0, $position);
+        $this->scroll = max(0, is_nan($position) ? 0 : $position);
         $this->scrollRequest = $this->scroll;
+        $this->announceScroll($this->page->document);
+    }
+
+    public function markScrolled(Node $scroller): void
+    {
+        $this->isChanged = true;
+        $this->announceScroll($scroller);
     }
 
     public function takeScrollRequest(): ?float
@@ -215,17 +469,19 @@ final class ScriptHost
         return $request;
     }
 
+    public function announceScroll(Node $scroller): void
+    {
+        $this->scheduleEvent($scroller, 'scroll');
+        $this->renderingObservers->isActive() && $this->frames->schedule();
+    }
+
+    public function invalidateLayout(): void
+    {
+        $this->needsRefresh = true;
+    }
+
     public function updateScroll(float $scroll): void
     {
         $this->scroll = $scroll;
-    }
-
-    public function unwrap(mixed $value): ?Node
-    {
-        if ($value === null || $value === JsNull::Null) {
-            return null;
-        }
-
-        return $value instanceof JsNode ? $value->node : $this->engine->throwError('TypeError', 'parameter is not of type Node');
     }
 }
