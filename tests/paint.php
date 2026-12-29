@@ -8,7 +8,12 @@ use Phpromium\Compression\Brotli;
 use Phpromium\Css\UnicodeRanges;
 use Phpromium\Css\Viewport;
 use Phpromium\Dom\Node;
+use Phpromium\Graphics\AffineTransform;
 use Phpromium\Graphics\Canvas;
+use Phpromium\Graphics\Emoji\ColorGlyphPainter;
+use Phpromium\Graphics\Emoji\ColorSurface;
+use Phpromium\Graphics\Emoji\ColorTable;
+use Phpromium\Graphics\Emoji\EmojiFont;
 use Phpromium\Graphics\FaceTraits;
 use Phpromium\Graphics\Font;
 use Phpromium\Graphics\OpenTypeFile;
@@ -24,6 +29,7 @@ use Phpromium\Layout\Display\PushEffectItem;
 use Phpromium\Layout\Display\RectangleItem;
 use Phpromium\Layout\Display\TextItem;
 use Phpromium\Layout\HitTester;
+use Phpromium\Layout\TextStyle;
 use Phpromium\Net\HttpClient;
 use Phpromium\Paint\DisplayListPainter;
 use Phpromium\Paint\ScrollView;
@@ -320,9 +326,72 @@ $check('cff woff2 matches otf', $outlines('bold.woff2') === $outlines('bold.otf'
 $check('brotli dictionary', Brotli::decode(base64_decode('oXADQGukdPEm1VRmaG8axKUMDzjkwOGLKJJ20sAhhxQ+CdteCgAFHd/ktUKsnf0jGQ8=')) === 'The quick brown fox. According to the information about the government and because the United States of America');
 WebFontRegistry::add('Wide', new WebFace(new OpenTypeFile($fontData('bold.otf')), FaceTraits::fromDescriptors('700', 'normal')));
 $widths = static fn(string $name, string $text): float => array_sum(array_map((new OpenTypeFile($fontData($name)))->advance(...), Font::chars($text)));
-$wide = Font::pick(['font-family' => 'sans', 'font-families' => 'Missing, "wide"', 'font-weight' => '700', 'font-style' => 'normal']);
+$wide = Font::pick(['font-family' => 'sans', 'font-families' => 'Missing, "wide"', 'font-weight' => '700', 'font-style' => 'normal', 'font-kerning' => 'none']);
 $check('web font is picked', $wide !== Font::get('sans', true) && $wide->width('Subscribe', 100) === $widths('bold.otf', 'Subscribe') * 100);
 $check('unicode range', UnicodeRanges::includeAny('U+0000-00FF, U+4??', [0x410 => true]) && !UnicodeRanges::includeAny('U+0-FF', [0x410 => true]));
+
+$isClose = static fn(float $actual, float $expected, float $tolerance = 0.01): bool => abs($actual - $expected) <= $tolerance;
+$variable = new OpenTypeFile($fontData('variable.ttf'));
+$rightEdge = static fn(array $settings): float => (float) max(array_column($variable->instance($settings)->contours(65)[0], 0));
+$check('default instance', $rightEdge([]) === 300.0 && $variable->instance(['wght' => 400.0]) === $variable);
+$check('gvar outline', $rightEdge(['wght' => 900.0]) === 500.0 && $isClose($rightEdge(['wght' => 900.0, 'wdth' => 50.0]), 400));
+$check('avar bends the axis', $isClose($rightEdge(['wght' => 650.0]), 460));
+$check('gvar infers untouched points', $isClose($variable->instance(['wght' => 900.0])->contours(65)[0][2][0], 300));
+$check('HVAR advance', $isClose($variable->instance(['wght' => 650.0, 'wdth' => 100.0])->advance(65), 0.56, 0.0001) && $isClose($variable->instance(['wdth' => 75.0])->advance(65), 0.35));
+$check('axis is clamped', $rightEdge(['wght' => 2000.0]) === 500.0);
+$check('GPOS kerning', $isClose($variable->kerning(65, 86), -0.05, 1e-6) && $variable->kerning(86, 65) === 0.0);
+$check('GPOS kerning varies', $isClose($variable->instance(['wght' => 900.0])->kerning(65, 86), -0.15, 1e-6));
+
+WebFontRegistry::add('Flexible', new WebFace($variable, FaceTraits::fromDescriptors('400 900', 'normal', '50% 100%')));
+$flexible = static fn(array $style = []): Font => Font::pick($style + ['font-family' => 'sans', 'font-families' => 'Flexible', 'font-weight' => '400', 'font-style' => 'normal', 'font-size' => 10.0]);
+$check('font-weight picks the instance', $isClose($flexible(['font-weight' => '900'])->width('A', 10), 6));
+$check('font-stretch picks the instance', $isClose($flexible(['font-stretch' => 'condensed'])->width('A', 10), 3.5));
+$check('font-variation-settings wins', $isClose($flexible(['font-weight' => '900', 'font-variation-settings' => '"wght" 400'])->width('A', 10), 4));
+$check('width is kerned', $isClose($flexible()->width('AV', 10), 6.5) && $isClose($flexible(['font-kerning' => 'none'])->width('AV', 10), 7));
+$check('space kerning', $isClose($flexible()->spaceKerning()[0]['A'] ?? 0.0, -0.02) && $flexible()->spaceKerning()[1] === []);
+foreach (['condensed' => 'bold.otf', 'normal' => 'serif.ttf', 'expanded' => 'variable.ttf'] as $stretch => $name) {
+    WebFontRegistry::add('Widths', new WebFace(new OpenTypeFile($fontData($name)), FaceTraits::fromDescriptors('400', 'normal', $stretch)));
+}
+$widthOf = static fn(string $stretch): float => $flexible(['font-families' => 'Widths', 'font-stretch' => $stretch])->width('A', 100);
+$check('font-stretch picks the face', $isClose($widthOf('expanded'), 40) && $isClose($widthOf('normal'), $widths('serif.ttf', 'A') * 100) && $isClose($widthOf('60%'), $widths('bold.otf', 'A') * 100));
+
+$canvas = new Canvas(40, 30);
+$canvas->drawText(2, 20, 'A', $flexible(), 10, [0, 0, 0, 1.0]);
+$expect('stem on whole pixels', $canvas, 3, 16, [0, 0, 0]);
+$expect('left of the stem', $canvas, 2, 16, $white);
+$expect('stem height is fitted', $canvas, 3, 13, [0, 0, 0]);
+$canvas->drawText(20.25, 20, 'A', $flexible(), 10, [0, 0, 0, 1.0]);
+$quarter = $pixel($canvas, 21, 16)[0];
+$check("quarter pixel position got $quarter", $quarter > 40 && $quarter < 80 && $pixel($canvas, 23, 16)[0] > 170);
+
+$hinted = (new OpenTypeFile($fontData('serif.ttf')))->hintedContours(ord('x'), 14.0);
+$height = max(array_map(static fn(array $contour) => max(array_column($contour, 1)), $hinted)) * 14 / 2048;
+$check("x height is a whole pixel got $height", $isClose($height, 6, 0.02) || $isClose($height, 7, 0.02));
+
+$painter = new ColorGlyphPainter(new ColorTable($variable->table('COLR'), $variable->table('CPAL')), $variable->glyphContours(...));
+$picture = $painter->paint($variable->glyphIndex(0xe000), new AffineTransform(0.01, 0.0, 0.0, -0.01, 0.0, 10.0), 10, 10)->pixels;
+$check('color glyph solid layer', $picture[52] === [1.0, 0.0, 0.0, 1.0]);
+$check('color glyph gradient layer', $isClose($picture[7][1], 0.95) && $isClose($picture[97][1], 0.05));
+$above = new ColorSurface(2, 1);
+$above->add(0, [1.0, 1.0, 1.0, 1.0], 1.0);
+$below = new ColorSurface(2, 1);
+$below->add(0, [0.0, 0.0, 0.0, 1.0], 0.5);
+$below->composite($above, ColorSurface::SOURCE_IN);
+$check('source in keeps the backdrop alpha', $below->pixels === [[0.5, 0.5, 0.5, 0.5]]);
+if (EmojiFont::installed() !== null) {
+    $check('emoji sequences are one glyph', array_map(static fn(string $text) => count(Font::chars($text)), ["\u{1f600}", "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}", "\u{1f1e7}\u{1f1f7}", "1\u{fe0f}\u{20e3}", "\u{2764}\u{fe0f}", "a\u{1f44d}\u{1f3fd}b"]) === [1, 1, 1, 1, 1, 3]);
+    $canvas = new Canvas(60, 40);
+    $canvas->drawText(5, 30, "\u{1f600}", Font::get('sans'), 24, [0, 0, 0, 1.0]);
+    [$red, $green, $blue] = $pixel($canvas, 20, 14);
+    $check("emoji has color got $red,$green,$blue", $red > 200 && $green > 150 && $blue < 120);
+}
+$check('text symbols stay text', Font::chars("\u{2764}") === [0x2764] && Font::chars("\u{a9}") === [0xa9]);
+
+$familyWidth = static fn(string $families): float => Font::pick(['font-family' => 'sans', 'font-families' => $families, 'font-weight' => '400', 'font-style' => 'normal'])->width('iW', 100);
+$check('metric aliases', $familyWidth('Arial') === $familyWidth('Helvetica') && $familyWidth('Arial') === $familyWidth('Unknown One, sans-serif'));
+$check('unknown family is the standard font', $familyWidth('Unknown One') === $familyWidth('serif'));
+$check('normal line height rounds both sides', TextStyle::lineHeight(['line-height' => 'normal', 'font-size' => 14.0], $flexible()) === 14.0);
+$check('baseline is a whole pixel', TextStyle::ascent(['font-size' => 14.0], $flexible(), 20.5) === 14.0);
 
 Viewport::$width = 1000;
 Viewport::$height = 558;
