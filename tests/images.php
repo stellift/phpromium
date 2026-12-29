@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Phpromium\Browser\ImageLoader;
 use Phpromium\Browser\Page;
 use Phpromium\Browser\ResourceLoader;
+use Phpromium\Css\ColorScheme;
 use Phpromium\Css\Viewport;
 use Phpromium\Dom\Node;
 use Phpromium\Graphics\Canvas;
@@ -140,6 +141,58 @@ $rows = $draw('<svg viewBox="0 0 20 20"><linearGradient id="g"><stop offset="0" 
 $check('linear gradient', $isNear($pixel($rows, 0, 9), [6, 6, 6]) && $isNear($pixel($rows, 10, 9), [134, 134, 134]) && $isNear($pixel($rows, 19, 9), [249, 249, 249]));
 $rows = $draw('<svg viewBox="0 0 20 20"><clipPath id="c"><circle cx="10" cy="10" r="5"/></clipPath><mask id="m"><rect width="10" height="20" fill="#fff"/></mask><g mask="url(#m)"><rect clip-path="url(#c)" width="20" height="20" fill="red"/></g></svg>');
 $check('clip and mask', $isNear($pixel($rows, 8, 10), [255, 0, 0]) && $isNear($pixel($rows, 12, 10), [255, 255, 255]) && $isNear($pixel($rows, 1, 1), [255, 255, 255]));
+$inkBox = static function (array $rows): array {
+    $columns = $lines = [];
+    foreach ($rows as $y => $row) {
+        foreach ($row as $x => $color) {
+            if (ord($color[1]) < 200) {
+                $columns[] = $x;
+                $lines[] = $y;
+            }
+        }
+    }
+
+    return $columns === [] ? [0, 0, 0, 0] : [min($columns), min($lines), max($columns), max($lines)];
+};
+$drawText = static fn(string $content, string $attributes = ''): array => $draw("<svg viewBox=\"0 0 100 60\" font-family=\"sans-serif\" font-size=\"20\" $attributes>$content</svg>", 100, 60);
+$textBox = static fn(string $content, string $attributes = ''): array => $inkBox($drawText($content, $attributes));
+[$left, $top, $right, $bottom] = $textBox('<text x="50" y="40">HH</text>');
+$width = $right - $left;
+$check('SVG text sits on its baseline', $left >= 50 && $left <= 54 && $bottom === 39 && $top >= 23 && $top <= 27, "$left $top $right $bottom");
+$middle = $textBox('<text x="50" y="40" text-anchor="middle">HH</text>');
+$end = $textBox('<g text-anchor="end"><text x="50" y="40">HH</text></g>');
+$check('SVG text anchors', abs($middle[0] + $middle[2] - 99) <= 2 && $end[2] < 50 && abs($end[2] - $end[0] - $width) <= 1, json_encode([$middle, $end]));
+$check('SVG text baselines', $textBox('<text x="9" y="30" dominant-baseline="hanging">HH</text>')[1] >= 29 && $textBox('<text y="30">H<tspan baseline-shift="10">H</tspan></text>')[1] < $textBox('<text y="30">HH</text>')[1] - 8);
+$check('SVG text positions per character', $textBox('<text x="0 60" y="40">HH</text>')[2] === $textBox('<text x="60" y="40">H</text>')[2] && $textBox('<text x="0 60" y="40 20">HH</text>')[1] < 10 && $textBox('<text y="40" dx="0 30">HH</text>')[2] > $right - 50 + 28);
+$check('SVG text length', abs($textBox('<text y="40" textLength="90">HHH</text>')[2] - 88) <= 2 && abs($textBox('<text y="40" textLength="90" lengthAdjust="spacingAndGlyphs">HHH</text>')[2] - 87) <= 3);
+$rotated = $textBox('<text transform="translate(50 55) rotate(-90)">HH</text>');
+$check('SVG text rotates', abs($rotated[3] - $rotated[1] - $width) <= 1 && $rotated[2] <= 50, json_encode($rotated));
+$check('SVG text collapses spaces', $textBox("<text y=\"40\">\n  H   <tspan> H</tspan>\n</text>") === $textBox('<text y="40">H H</text>') && $textBox('<text y="40" xml:space="preserve">  H</text>')[0] > 8);
+$rows = $drawText('<text y="40" fill="red" font-size="40" font-weight="bold">H<tspan fill="#00f">H</tspan></text>');
+$check('SVG text spans have their own fill', $isNear($pixel($rows, 7, 30), [255, 0, 0]) && $isNear($pixel($rows, 36, 30), [0, 0, 255]), json_encode([$pixel($rows, 7, 30), $pixel($rows, 36, 30)]));
+$rows = $drawText('<linearGradient id="g"><stop stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient><text y="40" font-size="40" fill="url(#g)">HHH</text>');
+$check('SVG text with a gradient', $pixel($rows, 5, 30)[0] > 200 && $pixel($rows, 80, 30)[2] > 180, json_encode([$pixel($rows, 5, 30), $pixel($rows, 80, 30)]));
+$onPath = $textBox('<path id="p" d="M70 5V60" fill="none"/><text><textPath href="#p">HH</textPath></text>');
+$check('SVG text follows a path', $onPath[0] >= 69 && abs($onPath[3] - $onPath[1] - $width) <= 1, json_encode($onPath));
+$rows = $drawText('<clipPath id="c"><text y="40" font-size="40" font-weight="bold">H</text></clipPath><rect width="100" height="60" fill="lime" clip-path="url(#c)"/>');
+$check('SVG text clips', $isNear($pixel($rows, 7, 30), [0, 255, 0]) && $isNear($pixel($rows, 60, 30), [255, 255, 255]));
+
+$check('SVG text with broken bytes', $textBox("<text y=\"40\">\xff\xfeH</text>")[2] > 0);
+
+$adaptive = Document::parse('<svg viewBox="0 0 9 9"><style>rect{fill:#f00}@media (prefers-color-scheme: dark){rect{fill:#0f0}}</style><rect width="9" height="9"/></svg>')->root;
+$svgColor = static function (string $declared) use ($adaptive): string {
+    $canvas = new Canvas(9, 9);
+    $host = new Node('img');
+    $host->style = ['color-scheme' => $declared];
+    (new SvgItem(0, 0, 9, 9, $host, $adaptive))->paint($canvas, 0);
+
+    return bin2hex(substr($canvas->rows[4], 16, 3));
+};
+$onLight = [$svgColor('normal'), $svgColor('dark'), $svgColor('light dark')];
+ColorScheme::set(ColorScheme::DARK);
+$onDark = [$svgColor('normal'), $svgColor('light'), $svgColor('light dark')];
+ColorScheme::set(ColorScheme::LIGHT);
+$check('SVG image follows the color scheme', $onLight === ['0000ff', '00ff00', '0000ff'] && $onDark === ['00ff00', '0000ff', '00ff00'], json_encode([$onLight, $onDark]));
 $image = ImageDecoder::decode('<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="8" height="4"><rect width="4" height="4" fill="#f00" fill-opacity=".5"/></svg>');
 $check('SVG file as pixels', [$image['w'], $image['h']] === [8, 4] && $isNear(array_map(ord(...), str_split(substr($image['rows'][2], 4, 4))), [255, 0, 0, 128]) && $image['rows'][2][31] === "\0");
 
