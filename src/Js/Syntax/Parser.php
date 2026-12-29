@@ -6,6 +6,8 @@ namespace Phpromium\Js\Syntax;
 
 final class Parser
 {
+    use ParsesModules;
+
     private const TOKENS_BETWEEN_RELEASES = 100_000;
 
     private const BINARY_PRECEDENCE = [
@@ -50,6 +52,9 @@ final class Parser
         $script->isStrict = $parser->hasStrictDirective();
         while ($parser->token->type !== Token::END) {
             $script->body[] = $parser->parseStatement();
+        }
+        if (isset($script->scope->references[ModuleSyntax::IMPORT])) {
+            self::declareHostParameters($script, [ModuleSyntax::IMPORT]);
         }
         $script->scope->resolveReferences(true);
         $script->locate($source, 0, strlen($text));
@@ -205,7 +210,8 @@ final class Parser
             'try' => $this->parseTry(),
             'switch' => $this->parseSwitch(),
             'debugger' => $this->parseDebugger(),
-            'import', 'export' => $this->fail('ES modules are not supported'),
+            'import' => $this->startsImportExpression() ? null : $this->fail('Cannot use import statement outside a module'),
+            'export' => $this->fail('Unexpected token'),
             'with' => $this->parseWith(),
             default => null,
         };
@@ -273,18 +279,19 @@ final class Parser
         return ['type' => 'VariableDeclaration', 'kind' => $kind, 'declarations' => $declarations];
     }
 
-    private function parseFunctionDeclaration(): array
+    private function parseFunctionDeclaration(bool $isDefaultExport = false): array
     {
         $start = $this->token->start;
         $isAsync = $this->token->isName('async') && $this->next();
         $this->expectKeyword('function');
         $isGenerator = $this->eat('*');
-        $name = $this->expectName();
+        $isNamed = !$isDefaultExport || $this->token->type === Token::NAME;
+        $name = $isNamed ? $this->expectName()->value : ModuleSyntax::DEFAULT_BINDING;
         $scope = $this->function->isStrict ? $this->scope : $this->scope->functionScope();
-        $scope->declare($name->value, 'function', $name->start);
-        $function = new FunctionLiteral($name->value, FunctionLiteral::NORMAL, $isAsync, $isGenerator);
+        $scope->declare($name, 'function', $start);
+        $function = new FunctionLiteral($isNamed ? $name : 'default', FunctionLiteral::NORMAL, $isAsync, $isGenerator);
 
-        return ['type' => 'FunctionDeclaration', 'name' => $name->value, 'function' => $this->parseFunctionRest($function, $start)];
+        return ['type' => 'FunctionDeclaration', 'name' => $name, 'function' => $this->parseFunctionRest($function, $start)];
     }
 
     private function parseIf(): array
@@ -694,27 +701,28 @@ final class Parser
         return ['type' => 'FunctionExpression', 'function' => $function];
     }
 
-    private function parseClassDeclaration(): array
+    private function parseClassDeclaration(bool $isDefaultExport = false): array
     {
-        $name = $this->peek();
-        $this->declare($name->value, 'class', $name->start);
+        $token = $this->peek();
+        $name = $isDefaultExport && $token->type !== Token::NAME ? ModuleSyntax::DEFAULT_BINDING : $token->value;
+        $this->declare($name, 'class', $token->start);
 
-        return ['type' => 'ClassDeclaration', 'name' => $name->value, 'position' => $name->start, 'class' => $this->parseClass()];
+        return ['type' => 'ClassDeclaration', 'name' => $name, 'position' => $token->start, 'class' => $this->parseClass($name === ModuleSyntax::DEFAULT_BINDING ? 'default' : '')];
     }
 
-    private function parseClass(): array
+    private function parseClass(string $anonymousName = ''): array
     {
         $start = $this->next()->start;
         $isOuterStrict = $this->function->isStrict;
         $this->function->isStrict = true;
-        [$class, $scope] = $this->withBlockScope(function () use ($start): array {
+        [$class, $scope] = $this->withBlockScope(function () use ($start, $anonymousName): array {
             $name = $this->token->type === Token::NAME ? $this->next() : null;
             if ($name !== null) {
                 $this->declare($name->value, 'const', $name->start);
             }
             $superclass = $this->eatKeyword('extends') ? $this->parseUnaryOrHigher() : null;
 
-            return ['type' => 'ClassExpression', 'name' => $name?->value, 'superclass' => $superclass] + $this->parseClassBody($name->value ?? '', $superclass !== null, $start);
+            return ['type' => 'ClassExpression', 'name' => $name?->value, 'superclass' => $superclass] + $this->parseClassBody($name->value ?? $anonymousName, $superclass !== null, $start);
         });
         $this->function->isStrict = $isOuterStrict;
 
@@ -1113,6 +1121,8 @@ final class Parser
                 return $this->parseNew();
             case 'super':
                 return $this->parseSuper();
+            case 'import':
+                return $this->parseImportExpression();
             case 'this':
                 $this->next();
                 $this->reference(StaticScope::THIS);

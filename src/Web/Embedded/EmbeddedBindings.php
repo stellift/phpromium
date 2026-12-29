@@ -93,6 +93,6 @@ final class EmbeddedBindings extends Bindings
             $this->host->scripts->preserveOrder($self->node, !$isAsync);
             $this->host->tree->setAttribute($self->node, 'async', $isAsync ? '' : null);
         });
-        $this->method($this->host->interfaces->constructor('HTMLScriptElement'), 'supports', 1, fn(mixed $self, array $arguments) => $this->string($arguments[0] ?? null) === 'classic');
+        $this->method($this->host->interfaces->constructor('HTMLScriptElement'), 'supports', 1, fn(mixed $self, array $arguments) => in_array($this->string($arguments[0] ?? null), ['classic', 'module', 'importmap'], true));
     }
 }

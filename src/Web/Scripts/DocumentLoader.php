@@ -6,7 +6,6 @@ namespace Phpromium\Web\Scripts;
 
 use Phpromium\Dom\Node;
 use Phpromium\Html\Parser;
-use Phpromium\Net\Transfer;
 use Phpromium\Web\ScriptHost;
 
 final class DocumentLoader
@@ -14,9 +13,8 @@ final class DocumentLoader
     private ?Parser $parser;
     private const INVISIBLE = ['script', 'style', 'link', 'meta', 'template', 'noscript', '#comment'];
 
-    /** @var ?array{Node,Transfer} */
-    private ?array $blocking = null;
-    /** @var list<array{Node,Transfer}> */
+    private ?LoadingScript $blocking = null;
+    /** @var list<LoadingScript> */
     private array $deferred = [];
     private ?Node $nextScript = null;
     private bool $hasFiredContentLoaded = false;
@@ -87,17 +85,17 @@ final class DocumentLoader
         if (!$this->host->scripts->claim($script)) {
             return true;
         }
-        if ($script->attribute('src') === null) {
+        if ($this->host->scripts->runsAtOnce($script)) {
             $this->host->scripts->runInline($script);
             return true;
         }
-        $transfer = $this->host->scripts->fetch($script);
+        $loading = $this->host->scripts->load($script);
         if ($script->attribute('async') !== null) {
-            $this->host->scripts->runWhenLoaded($script, $transfer);
-        } elseif ($script->attribute('defer') !== null) {
-            $this->deferred[] = [$script, $transfer];
+            $this->host->scripts->runWhenLoaded($loading);
+        } elseif ($script->attribute('defer') !== null || $this->host->scripts->isModule($script)) {
+            $this->deferred[] = $loading;
         } else {
-            $this->blocking = [$script, $transfer];
+            $this->blocking = $loading;
             return false;
         }
 
@@ -106,21 +104,21 @@ final class DocumentLoader
 
     private function runBlocking(): bool
     {
-        if (!$this->blocking[1]->isDone()) {
+        if (!$this->blocking->isReady()) {
             return false;
         }
         [$blocking, $this->blocking] = [$this->blocking, null];
-        $this->host->scripts->runLoaded(...$blocking);
+        $blocking->run();
 
         return true;
     }
 
     private function runDeferred(): bool
     {
-        if (!$this->deferred[0][1]->isDone()) {
+        if (!$this->deferred[0]->isReady()) {
             return false;
         }
-        $this->host->scripts->runLoaded(...array_shift($this->deferred));
+        array_shift($this->deferred)->run();
 
         return true;
     }
@@ -158,7 +156,7 @@ final class DocumentLoader
             return;
         }
         $this->parser->write($markup, function (Node $script): bool {
-            if ($script->attribute('src') !== null || !$this->host->scripts->claim($script)) {
+            if (!$this->host->scripts->runsAtOnce($script) || !$this->host->scripts->claim($script)) {
                 return $this->prepare($script);
             }
             $this->host->scripts->runNested($script);

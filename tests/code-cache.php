@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use Phpromium\Js\Bytecode\Cache\CodeCache;
 use Phpromium\Js\Engine;
+use Phpromium\Js\Modules\Module;
+use Phpromium\Js\Modules\ModuleGraph;
 
 require __DIR__ . '/../src/autoload.php';
 
@@ -82,6 +84,20 @@ foreach (['truncated' => substr($content, 0, 1000), 'empty' => '', 'altered' => 
     $check("recovers from a file that is $name", $run(30) === $grown && file_get_contents($file) !== $damaged);
 }
 $check('leaves no partial files', count($files()) === 1);
+
+array_map(unlink(...), $files());
+$runModule = static function (): mixed {
+    $engine = new Engine(static fn() => null);
+    $padding = implode("\n", array_map(static fn(int $index) => "const f$index = () => { return $index; };", range(0, 800)));
+    $calls = implode(' + ', array_map(static fn(int $index) => "f$index()", range(0, 40)));
+    $code = $engine->compileModule("export let total = 0; export { f3 as third }; export const add = value => { total += value + f3(); };\n$padding\nadd($calls);");
+    $module = new Module($engine, $code, $engine->nativeFunction('import', 1, static fn() => null), $engine->newObject());
+    $engine->runTask(static fn() => ModuleGraph::evaluate($engine, $module));
+    CodeCache::shared()->flush();
+
+    return $module->namespace->get('total');
+};
+$check('runs a module from the stored copy', $runModule() === 823 && count($files()) === 1 && $runModule() === 823);
 
 array_map(unlink(...), $files());
 rmdir("$directory/phpromium/code");

@@ -98,7 +98,7 @@ final class StaticScope
 
     public function isGlobal(Variable $variable): bool
     {
-        return $this->isScript() && !$variable->isImplicit();
+        return $this->isScript() && !$variable->isImplicit() && $variable->kind !== 'param';
     }
 
     /** @return list<Variable> */
@@ -106,7 +106,7 @@ final class StaticScope
     {
         $captured = [];
         foreach ($this->variables as $variable) {
-            if ($variable->captured && !$this->isGlobal($variable)) {
+            if ($variable->captured && $variable->import === null && !$this->isGlobal($variable)) {
                 $captured[] = $variable;
             }
         }
@@ -128,7 +128,7 @@ final class StaticScope
         if (!isset(self::IMPLICIT[$name]) || !$this->isFunctionScope || $this->function->isArrow()) {
             return null;
         }
-        if ($name === self::ARGUMENTS && $this->isScript()) {
+        if ($name === self::ARGUMENTS && $this->parent === null) {
             return null;
         }
 

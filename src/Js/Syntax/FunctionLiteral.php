@@ -7,6 +7,7 @@ namespace Phpromium\Js\Syntax;
 final class FunctionLiteral
 {
     public const SCRIPT = 'script';
+    public const MODULE = 'module';
     public const NORMAL = 'normal';
     public const ARROW = 'arrow';
     public const METHOD = 'method';
@@ -25,6 +26,7 @@ final class FunctionLiteral
     public bool $isImplicitConstructor = false;
     public ?string $selfName = null;
     public ?Variable $selfReference = null;
+    public ?ModuleSyntax $module = null;
     public int $parameterCount = 0;
     public int $parametersStart = 0;
     private int $arity = PreparsedFunction::UNKNOWN_ARITY;
@@ -44,12 +46,12 @@ final class FunctionLiteral
     {
         $this->isParsed && $this->arity();
 
-        return [$this->name, $this->kind, $this->isAsync, $this->isGenerator, $this->scope, $this->outerScope, $this->parameters, $this->body, $this->isStrict, $this->isParsed, $this->isImplicitConstructor, $this->selfName, $this->parameterCount, $this->parametersStart, $this->arity, $this->source, $this->start, $this->end];
+        return [$this->name, $this->kind, $this->isAsync, $this->isGenerator, $this->scope, $this->outerScope, $this->parameters, $this->body, $this->isStrict, $this->isParsed, $this->isImplicitConstructor, $this->selfName, $this->parameterCount, $this->parametersStart, $this->arity, $this->source, $this->start, $this->end, $this->module];
     }
 
     public function __unserialize(array $data): void
     {
-        [$this->name, $this->kind, $this->isAsync, $this->isGenerator, $this->scope, $this->outerScope, $this->parameters, $this->body, $this->isStrict, $this->isParsed, $this->isImplicitConstructor, $this->selfName, $this->parameterCount, $this->parametersStart, $this->arity, $this->source, $this->start, $this->end] = $data;
+        [$this->name, $this->kind, $this->isAsync, $this->isGenerator, $this->scope, $this->outerScope, $this->parameters, $this->body, $this->isStrict, $this->isParsed, $this->isImplicitConstructor, $this->selfName, $this->parameterCount, $this->parametersStart, $this->arity, $this->source, $this->start, $this->end, $this->module] = $data;
     }
 
     public function isArrow(): bool

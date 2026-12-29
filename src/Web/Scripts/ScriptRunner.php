@@ -5,9 +5,8 @@ declare(strict_types=1);
 namespace Phpromium\Web\Scripts;
 
 use Phpromium\Dom\Node;
-use Phpromium\Html\Text;
 use Phpromium\Js\Runtime\JsThrow;
-use Phpromium\Net\Transfer;
+use Phpromium\Net\Url;
 use Phpromium\Web\ScriptHost;
 use WeakMap;
 
@@ -17,13 +16,16 @@ final class ScriptRunner
         '', 'text/javascript', 'application/javascript', 'text/ecmascript', 'application/x-javascript', 'application/ecmascript', 'text/jscript', 'text/x-javascript',
     ];
 
+    private const MODULE = 'module';
+    private const IMPORT_MAP = 'importmap';
+
     public ?Node $current = null;
     public int $pending = 0;
     /** @var WeakMap<Node,true> */
     private WeakMap $started;
     /** @var WeakMap<Node,true> */
     private WeakMap $ordered;
-    /** @var list<array{Node,Transfer}> */
+    /** @var list<LoadingScript> */
     private array $queue = [];
 
     public function __construct(private readonly ScriptHost $host)
@@ -57,13 +59,29 @@ final class ScriptRunner
 
     public function claim(Node $script): bool
     {
-        $type = strtolower(trim(explode(';', $script->attribute('type') ?? '')[0]));
+        $type = self::typeOf($script);
         $isEmpty = $script->attribute('src') === null && $script->textContent() === '';
-        if (isset($this->started[$script]) || $isEmpty || !$this->host->isConnected($script) || !in_array($type, self::SCRIPT_TYPES, true)) {
+        $isSupported = $type === self::MODULE || $type === self::IMPORT_MAP || (in_array($type, self::SCRIPT_TYPES, true) && $script->attribute('nomodule') === null);
+        if (isset($this->started[$script]) || $isEmpty || !$isSupported || !$this->host->isConnected($script)) {
             return false;
         }
 
         return $this->started[$script] = true;
+    }
+
+    private static function typeOf(Node $script): string
+    {
+        return strtolower(trim(explode(';', $script->attribute('type') ?? '')[0]));
+    }
+
+    public function isModule(Node $script): bool
+    {
+        return self::typeOf($script) === self::MODULE;
+    }
+
+    public function runsAtOnce(Node $script): bool
+    {
+        return self::typeOf($script) === self::IMPORT_MAP || ($script->attribute('src') === null && !$this->isModule($script));
     }
 
     public function scheduleInserted(Node $script): void
@@ -71,50 +89,45 @@ final class ScriptRunner
         if (!$this->claim($script)) {
             return;
         }
-        if ($script->attribute('src') === null) {
+        if ($this->runsAtOnce($script)) {
             $this->runNested($script);
             return;
         }
-        $transfer = $this->fetch($script);
+        $loading = $this->load($script);
         if (isset($this->ordered[$script]) && $script->attribute('async') === null) {
-            $this->queue[] = [$script, $transfer];
-            $transfer->whenDone(fn() => $this->host->tasks->schedule($this->runQueue(...), 0));
+            $this->queue[] = $loading;
+            $loading->whenReady(fn() => $this->host->tasks->schedule($this->runQueue(...), 0));
         } else {
-            $this->runWhenLoaded($script, $transfer);
+            $this->runWhenLoaded($loading);
         }
     }
 
-    public function runWhenLoaded(Node $script, Transfer $transfer): void
+    public function runWhenLoaded(LoadingScript $script): void
     {
         $this->pending++;
-        $transfer->whenDone(fn() => $this->host->tasks->schedule(function () use ($script, $transfer): void {
+        $script->whenReady(fn() => $this->host->tasks->schedule(function () use ($script): void {
             $this->pending--;
-            $this->runLoaded($script, $transfer);
+            $script->run();
         }, 0));
     }
 
     private function runQueue(): void
     {
-        while ($this->queue !== [] && $this->queue[0][1]->isDone()) {
-            $this->runLoaded(...array_shift($this->queue));
+        while ($this->queue !== [] && $this->queue[0]->isReady()) {
+            array_shift($this->queue)->run();
         }
     }
 
-    public function fetch(Node $script): Transfer
+    public function load(Node $script): LoadingScript
     {
-        return $this->host->fetchResource($script->attribute('src') ?? '', 'script');
-    }
-
-    public function runLoaded(Node $script, Transfer $transfer): void
-    {
-        $response = $transfer->response;
-        if ($response === null || $response->status >= 400) {
-            $this->host->engine->log('error', $transfer->error?->getMessage() ?? "HTTP {$response->status} at {$response->url}");
-            $this->host->fire($script, 'error');
-            return;
+        $reference = $script->attribute('src');
+        $baseUrl = $this->host->page->baseUrl;
+        if (!$this->isModule($script)) {
+            return new ClassicScript($this->host, $script, $this->host->fetchResource($reference ?? '', 'script'));
         }
-        $this->host->guard(fn() => $this->execute($script, Text::toUtf8($response->body)));
-        $this->host->fire($script, 'load');
+        $modules = $this->host->moduleLoader;
+
+        return new ModuleScript($this->host, $script, $reference === null ? $modules->loadInline($script->textContent(), $baseUrl) : $modules->load(Url::resolve($baseUrl, $reference)));
     }
 
     public function runInline(Node $script): void
@@ -124,15 +137,19 @@ final class ScriptRunner
 
     public function runNested(Node $script): void
     {
-        $this->execute($script, $script->textContent());
+        if (self::typeOf($script) === self::IMPORT_MAP) {
+            $this->host->moduleLoader->importMap->add($script->textContent(), $this->host->page->baseUrl) || $this->host->engine->log('error', 'Import map is not valid JSON');
+        } else {
+            $this->execute($script, $script->textContent(), null);
+        }
     }
 
-    private function execute(Node $script, string $source): void
+    public function execute(Node $script, string $source, ?string $url): void
     {
         $previous = $this->current;
         $this->current = $script->root()->host === null ? $script : null;
         try {
-            $this->host->engine->compile($source)->call($this->host->engine->realm->global, []);
+            $this->host->engine->compile($source)->call($this->host->engine->realm->global, [$this->host->moduleLoader->importFunction($url)]);
         } catch (JsThrow $thrown) {
             $this->host->engine->reportUnhandled($thrown->value);
         } finally {

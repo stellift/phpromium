@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<title>modules</title>
+<script type="importmap">{ "imports": { "library": "./modules/library.js", "lib/": "./modules/lib/" }, "scopes": { "./modules/lib/": { "library": "./modules/lib/scoped.js" } } }</script>
+<script nomodule>window.legacy = true;</script>
+<script type="module" src="modules/main.js"></script>
+<script type="module">
+  import counter, { increase, count as current } from 'library';
+  import { missing } from 'library';
+</script>
+<script type="module">
+  import { increase, count } from 'library';
+  increase();
+  log.push('inline ' + count, document.currentScript === null, import.meta.url.endsWith('/modules.html'));
+</script>
+<script type="module" src="modules/broken.js" onload="log.push('broken loaded')"></script>
+<script type="module" src="modules/absent.js" onerror="log.push('absent failed')"></script>
+<script type="module" src="modules/finish.js"></script>
+<script>
+  window.log = [];
+  const failures = [];
+  addEventListener('error', event => { failures.push(event.message.split(' ').slice(1).join(' ')); event.preventDefault(); });
+  document.addEventListener('DOMContentLoaded', () => log.push('content ' + document.readyState));
+</script>
+<pre id="log"></pre>
+<pre id="failures"></pre>

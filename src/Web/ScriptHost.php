@@ -31,6 +31,7 @@ use Phpromium\Web\Observers\RenderingObservers;
 use Phpromium\Web\Scheduling\FrameScheduler;
 use Phpromium\Web\Scheduling\TaskQueue;
 use Phpromium\Web\Scripts\DocumentLoader;
+use Phpromium\Web\Scripts\ModuleLoader;
 use Phpromium\Web\Scripts\ResourceElements;
 use Phpromium\Web\Scripts\ScriptModules;
 use Phpromium\Web\Scripts\ScriptRunner;
@@ -73,6 +74,7 @@ final class ScriptHost
     public readonly PageTimings $timings;
     public readonly ScriptFetcher $fetcher;
     public readonly ScriptModules $modules;
+    public readonly ModuleLoader $moduleLoader;
     public readonly ScriptRunner $scripts;
     public readonly ResourceElements $resources;
     public readonly DocumentLoader $loader;
@@ -114,6 +116,7 @@ final class ScriptHost
         $this->frames = new FrameScheduler($this);
         $this->timings = new PageTimings($page->startTime, $page->responseTime);
         $this->fetcher = new ScriptFetcher($this);
+        $this->moduleLoader = new ModuleLoader($this);
         $this->scripts = new ScriptRunner($this);
         $this->resources = new ResourceElements($this);
         $this->installGlobals($this->engine->realm->global);

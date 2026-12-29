@@ -6,6 +6,7 @@ namespace Phpromium\Js\Bytecode\Cache;
 
 use Phpromium\Js\Bytecode\CodeObject;
 use Phpromium\Js\Syntax\FunctionLiteral;
+use Phpromium\Js\Syntax\ModuleSyntax;
 use Phpromium\Js\Syntax\ScriptSource;
 use Phpromium\Js\Syntax\StaticScope;
 use Phpromium\Js\Syntax\Variable;
@@ -13,7 +14,7 @@ use Phpromium\Js\Syntax\Variable;
 final class ScriptArchive
 {
     private const CLASSES = [
-        BytecodeStorage::class, CodeObject::class, FunctionLiteral::class, ScriptSource::class,
+        BytecodeStorage::class, CodeObject::class, FunctionLiteral::class, ModuleSyntax::class, ScriptSource::class,
         StaticScope::class, StoredBytecode::class, Variable::class,
     ];
 

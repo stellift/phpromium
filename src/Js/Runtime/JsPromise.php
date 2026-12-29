@@ -40,6 +40,11 @@ final class JsPromise extends JsObject
         return 'Promise';
     }
 
+    public function isFulfilled(): bool
+    {
+        return $this->state === self::FULFILLED;
+    }
+
     public function resolve(mixed $value): void
     {
         if ($this->state !== self::PENDING) {

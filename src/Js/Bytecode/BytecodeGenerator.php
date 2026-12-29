@@ -8,6 +8,7 @@ use LogicException;
 use Phpromium\Js\Runtime\Hole;
 use Phpromium\Js\Runtime\JsNull;
 use Phpromium\Js\Syntax\FunctionLiteral;
+use Phpromium\Js\Syntax\ModuleSyntax;
 use Phpromium\Js\Syntax\StaticScope;
 use Phpromium\Js\Syntax\Variable;
 
@@ -150,6 +151,9 @@ final class BytecodeGenerator
             $this->bindParameter($parameter, $index);
         }
         $this->hoistFunctions($this->function->body);
+        if ($this->function->kind === FunctionLiteral::MODULE) {
+            $this->finishInstantiation();
+        }
         if ($this->function->returnsCompletion) {
             $this->completion = $this->newRegister();
             $this->loadConstant(null, $this->completion);
@@ -162,6 +166,19 @@ final class BytecodeGenerator
             $this->statement($statement);
         }
         $this->emitReturn($this->completion);
+    }
+
+    private function finishInstantiation(): void
+    {
+        $this->withTemporaries(function (): void {
+            $undefined = $this->loadConstant(null);
+            foreach ($this->scope->variables as $variable) {
+                if ($variable->isExported && $variable->kind === 'var') {
+                    $this->storeVariable($variable, $undefined);
+                }
+            }
+            $this->emit(Op::YIELD, $undefined, $undefined);
+        });
     }
 
     private function keepParametersInPlace(array $parameters): void
@@ -221,7 +238,7 @@ final class BytecodeGenerator
             $variable->slot = $slot;
         }
         foreach ($scope->variables as $variable) {
-            if ($scope->isGlobal($variable)) {
+            if ($scope->isGlobal($variable) || $variable->import !== null) {
                 continue;
             }
             $isInPlace = $variable->kind === 'param' && $variable->register >= 0;
@@ -229,7 +246,7 @@ final class BytecodeGenerator
                 $variable->register = $this->newRegister();
             }
             if ($variable->hasDeadZone()) {
-                $this->withTemporaries(fn() => $this->storeVariable($variable, $this->loadConstant(Hole::Uninitialized)));
+                $this->withTemporaries(fn() => $this->storeBinding($variable, $this->loadConstant(Hole::Uninitialized)));
             }
         }
     }
@@ -336,6 +353,9 @@ final class BytecodeGenerator
             $this->emit(Op::LOAD_GLOBAL, $target, $name);
             return $target;
         }
+        if ($variable->import !== null) {
+            return $this->loadImport($variable->import, $target);
+        }
         $register = $variable->register;
         if ($variable->captured) {
             $register = $target ?? $this->newRegister();
@@ -348,12 +368,33 @@ final class BytecodeGenerator
         return $register;
     }
 
+    /** @param array{string,?string} $import */
+    private function loadImport(array $import, ?int $target): int
+    {
+        [$namespace, $name] = $import;
+        if ($name === null) {
+            return $this->loadVariable($namespace, PHP_INT_MAX, $target);
+        }
+        $target ??= $this->newRegister();
+        $this->withTemporaries(fn() => $this->emit(Op::GET_NAMED, $target, $this->loadVariable($namespace, PHP_INT_MAX, null), $name));
+
+        return $target;
+    }
+
     private function loadImplicit(string $name): int
     {
         return $this->loadVariable($name, PHP_INT_MAX, null);
     }
 
     private function storeVariable(Variable $variable, int $source): void
+    {
+        $this->storeBinding($variable, $source);
+        if ($variable->isExported) {
+            $this->withTemporaries(fn() => $this->emit(Op::SET_NAMED, $this->loadVariable(ModuleSyntax::EXPORTS, PHP_INT_MAX, null), $variable->name, $source, false));
+        }
+    }
+
+    private function storeBinding(Variable $variable, int $source): void
     {
         if ($variable->captured) {
             $this->emit(Op::STORE_SCOPED, $this->heapDistance($variable), $variable->slot, $source);

@@ -27,9 +27,11 @@ use Phpromium\Js\Runtime\Operators;
 use Phpromium\Js\Runtime\PropertyAccess;
 use Phpromium\Js\Runtime\PropertyDescriptors;
 use Phpromium\Js\Runtime\RuntimeFunctions;
+use Phpromium\Js\Runtime\Scope;
 use Phpromium\Js\Runtime\ScriptAborted;
 use Phpromium\Js\Runtime\ScriptFunction;
 use Phpromium\Js\Runtime\StackTrace;
+use Phpromium\Js\Syntax\FunctionLiteral;
 use Phpromium\Js\Syntax\Parser;
 use Phpromium\Js\Syntax\SyntaxError;
 use SplQueue;
@@ -38,6 +40,7 @@ final class Engine
 {
     public const MAX_DEPTH = 5000;
     public const LOOP_BUDGET = 50_000;
+    private const MODULE_MARK = "\n//module";
 
     public readonly Realm $realm;
     public readonly Conversions $conversions;
@@ -52,6 +55,7 @@ final class Engine
     public int $depth = 0;
     public int $callBudget = self::LOOP_BUDGET;
     public ?bool $parsesLazily = null;
+    public ?JsFunction $importer = null;
     /** @var ?Closure(mixed): bool */
     public ?Closure $onUncaught = null;
     public ?Closure $onInterrupt = null;
@@ -91,20 +95,39 @@ final class Engine
 
     public function compile(string $source, bool $returnsCompletion = false): ScriptFunction
     {
+        $code = $this->load($source, !$returnsCompletion, function () use ($source, $returnsCompletion): FunctionLiteral {
+            $literal = Parser::parseScript($source, $this->parsesLazily);
+            $literal->returnsCompletion = $returnsCompletion;
+
+            return $literal;
+        });
+
+        return new ScriptFunction($this, $code, null);
+    }
+
+    public function compileModule(string $source): CodeObject
+    {
+        $source .= self::MODULE_MARK;
+
+        return $this->load($source, true, fn() => Parser::parseModule($source, $this->parsesLazily));
+    }
+
+    /** @param Closure(): FunctionLiteral $parse */
+    private function load(string $source, bool $isStorable, Closure $parse): CodeObject
+    {
+        $isStorable = $isStorable && $this->parsesLazily === null;
         try {
-            $code = $returnsCompletion || $this->parsesLazily !== null ? null : CodeCache::shared()->find($source);
+            $code = $isStorable ? CodeCache::shared()->find($source) : null;
             if ($code === null) {
-                $literal = Parser::parseScript($source, $this->parsesLazily);
-                $literal->returnsCompletion = $returnsCompletion;
-                $code = new CodeObject($literal);
-                $returnsCompletion || CodeCache::shared()->remember($source, $code);
+                $code = new CodeObject($parse());
+                $isStorable && CodeCache::shared()->remember($source, $code);
             }
         } catch (SyntaxError $error) {
             $this->throwError('SyntaxError', $error->getMessage());
         }
         $this->prepare($code);
 
-        return new ScriptFunction($this, $code, null);
+        return $code;
     }
 
     private function prepare(CodeObject $code): void
@@ -123,7 +146,18 @@ final class Engine
         $this->compile("($source)");
         $script = $this->compile($source);
 
-        return new ScriptFunction($this, $script->code->children[0], null);
+        return new ScriptFunction($this, $script->code->children[0], $this->importScope($script->code));
+    }
+
+    private function importScope(CodeObject $script): ?Scope
+    {
+        if ($script->literal->parameterCount === 0) {
+            return null;
+        }
+        $scope = new Scope(null, 1);
+        $scope->slots[0] = $this->importer;
+
+        return $scope;
     }
 
     public function runTask(Closure $task): mixed
@@ -281,6 +315,14 @@ final class Engine
         $promise = new JsPromise($this);
         $fiber = new Fiber($body);
         $this->stepAsync($fiber, $promise, static fn() => $fiber->start());
+
+        return $promise;
+    }
+
+    public function resumeAsync(Fiber $fiber): JsPromise
+    {
+        $promise = new JsPromise($this);
+        $this->stepAsync($fiber, $promise, static fn() => $fiber->resume([JsGenerator::NEXT, null]));
 
         return $promise;
     }

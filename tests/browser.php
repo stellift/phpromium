@@ -116,6 +116,13 @@ $check('location navega', $read('page')->url === 'about:phpromium');
 $call('navigate', new Request('file://' . __DIR__ . '/web/names.html'));
 $check('ids and names are globals', $node('result')->textContent() === 'DIV object true|IMG|undefined|own|undefined|2|undefined|DIV true false|gone');
 
+$call('navigate', new Request('file://' . __DIR__ . '/web/modules.html'));
+$read('scripts')->settle(0.1);
+$expected = '1,1,1,,true|default|counter|default|scoped|scoped|true|scoped|a string name,count,default,early,increase|[object Module]|true|false|TypeError|TypeError|false|ReferenceError|function main|undefined|stringundefined|number|1'
+    . '|inline 2|true|true|broken loaded|absent failed|waiting|content interactive|awaited|true|scoped|TypeError,TypeError,SyntaxError|counter|undefined';
+$check('modules run in order with live bindings', $node('log')->textContent() === $expected);
+$check('module errors reach the window', str_starts_with($node('failures')->textContent(), "SyntaxError: The requested module 'library' does not provide an export named 'missing'|SyntaxError: "));
+
 $call('navigate', new Request('file://' . __DIR__ . '/web/scheme.html'));
 $check('matchMedia in light', $node('log')->textContent() === 'false');
 $box = $node('box');
