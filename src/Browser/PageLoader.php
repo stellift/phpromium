@@ -10,6 +10,7 @@ use Phpromium\Net\Request;
 use Phpromium\Net\Response;
 use Phpromium\Net\Url;
 use Phpromium\Shell\InternalPages;
+use Phpromium\Shell\Typeface;
 use RuntimeException;
 
 final class PageLoader
@@ -24,29 +25,36 @@ final class PageLoader
         $requested = $request->url;
         $request->referrer ??= $referrer;
         try {
-            [$url, $markup] = $this->fetchMarkup($request);
+            [$url, $markup, $isInternal] = $this->fetchMarkup($request);
         } catch (RuntimeException $error) {
             $url = $requested;
             $markup = $this->internalPages->error($error->getMessage(), $url);
+            $isInternal = true;
         }
         $fragment = Url::fragment($requested);
         if ($fragment !== '' && !str_contains($url, '#')) {
             $url .= "#$fragment";
         }
 
-        return new Page($this->client, $url, $markup, $width, $this->isScripting, $referrer, $startTime, microtime(true));
+        $page = new Page($this->client, $url, $markup, $width, $this->isScripting, $referrer, $startTime, microtime(true));
+        if ($isInternal) {
+            Typeface::lendToPage();
+            $this->isScripting || $page->relayout();
+        }
+
+        return $page;
     }
 
-    /** @return array{string,string} */
+    /** @return array{string,string,bool} */
     private function fetchMarkup(Request $request): array
     {
         $internal = $this->internalPages->find(Url::withoutFragment($request->url));
         if ($internal !== null) {
-            return [$request->url, $internal];
+            return [$request->url, $internal, true];
         }
         $response = $this->client->fetch($request);
 
-        return [$response->url, self::toMarkup($response)];
+        return [$response->url, self::toMarkup($response), false];
     }
 
     private static function toMarkup(Response $response): string
