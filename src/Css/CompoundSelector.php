@@ -56,6 +56,16 @@ final class CompoundSelector
         return array_all($this->conditions, static fn(SimpleSelector $condition) => $condition->isDecidedByPath($knowsAttributes));
     }
 
+    public function isAncestral(): bool
+    {
+        return in_array($this->leftCombinator, ['', ' ', '>'], true) && !$this->isHost;
+    }
+
+    public function isDecidedByLineage(): bool
+    {
+        return array_all($this->conditions, static fn(SimpleSelector $condition) => $condition->isDecidedByLineage());
+    }
+
     /** @param array<string,int> $nodeClasses */
     private function matchesClasses(array $nodeClasses): bool
     {

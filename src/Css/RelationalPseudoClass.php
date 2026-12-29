@@ -60,4 +60,9 @@ final readonly class RelationalPseudoClass implements SimpleSelector
     {
         return false;
     }
+
+    public function isDecidedByLineage(): bool
+    {
+        return false;
+    }
 }

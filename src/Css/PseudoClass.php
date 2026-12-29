@@ -23,6 +23,8 @@ final readonly class PseudoClass implements SimpleSelector
         'valid', 'in-range', 'paused', 'lang', 'dir',
     ];
 
+    private const BEYOND_LINEAGE = ['placeholder-shown', 'empty'];
+
     private function __construct(private string $name, private string $argument) {}
 
     public static function create(string $name, string $argument): ?self
@@ -116,5 +118,10 @@ final readonly class PseudoClass implements SimpleSelector
     public function isDecidedByPath(bool $knowsAttributes): bool
     {
         return $this->name === 'root' || ($knowsAttributes && in_array($this->name, ['link', 'any-link', '-webkit-any-link'], true));
+    }
+
+    public function isDecidedByLineage(): bool
+    {
+        return !in_array($this->name, self::BEYOND_LINEAGE, true);
     }
 }

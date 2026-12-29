@@ -11,6 +11,7 @@ final class RuleSelection
     /** @var list<StyleRule> in cascade order */
     public readonly array $rules;
     public readonly string $key;
+    public readonly bool $isDecidedByLineage;
     private readonly bool $hasContainerQueries;
     /** @var array<string,RuleSelection> */
     private array $subsets = [];
@@ -24,6 +25,7 @@ final class RuleSelection
         $this->rules = $rules;
         $this->key = implode(',', array_map(static fn(StyleRule $rule) => $rule->block->id, $rules));
         $this->hasContainerQueries = array_any($rules, static fn(StyleRule $rule) => $rule->block->containerQueries !== []);
+        $this->isDecidedByLineage = !$this->hasContainerQueries && array_all(array_intersect_key($rules, $undecided), static fn(StyleRule $rule) => $rule->isDecidedByLineage);
     }
 
     public function match(Node $node): self

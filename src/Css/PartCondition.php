@@ -30,4 +30,9 @@ final readonly class PartCondition implements NameCondition
     {
         return false;
     }
+
+    public function isDecidedByLineage(): bool
+    {
+        return false;
+    }
 }

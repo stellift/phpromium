@@ -38,18 +38,29 @@ final class TreeStyler
         return $record->style['font-size'];
     }
 
-    public function apply(Node $node, StyleRecord $parent, RuleSet $rules, AncestorPath $path, int $depth = 0): void
+    public function apply(Node $node, StyleRecord $parent, RuleSet $rules, AncestorPath $path, int $depth = 0, ?Lineage $parentLineage = null): void
     {
+        $lineage = Lineage::of($node, $parentLineage);
+        if ($node->styled?->isCurrent($node, $lineage, $parent, $path, $rules, $this->userAgentRules)) {
+            $this->reapply($node, $parent, $rules, $path, $depth, $parentLineage);
+            return;
+        }
+        $node->styled = null;
         $defaults = $this->userAgentRules->candidatesFor($node);
         $candidates = $rules->candidatesFor($node);
         $record = $this->resolveRecord($node, $parent, $path, $defaults, $candidates);
-        if ($candidates->schemeAncestors !== [] && $path->mayFollowColorScheme($candidates)) {
-            $this->schemeDependents[spl_object_id($node)] = new SchemeDependent($node, $parent, $rules, $path, $depth);
+        $followsColorScheme = $candidates->schemeAncestors !== [] && $path->mayFollowColorScheme($candidates);
+        if ($followsColorScheme) {
+            $this->schemeDependents[spl_object_id($node)] = new SchemeDependent($node, $parent, $rules, $path, $depth, $parentLineage);
         }
         $node->style = $record->style;
         $node->customProperties = $record->customProperties;
         $node->before = $node->after = $node->placeholderStyle = null;
+        $childPath = $path->descend($candidates);
+        $isDecided = $this->isDecidedByLineage($node, $path, $defaults, $candidates, $record);
+        $remember = fn() => new StyledNode($node, $lineage, $parent, $path, $rules, $this->userAgentRules, $record, $childPath, $followsColorScheme);
         if ($record->style['display'] === 'none') {
+            $node->styled = $isDecided ? $remember() : null;
             return;
         }
         if (isset($node->attributes['placeholder']) && $candidates->rulesFor(self::PLACEHOLDER) !== []) {
@@ -59,9 +70,35 @@ final class TreeStyler
         $this->counters->update($record->style, $depth);
         [$before, $after] = $this->resolvePseudoElements($node, $record, $path, $defaults, $candidates);
         $node->before = $before === null ? null : $this->generated->create($node, $before, $depth + 1);
-        $this->applyToChildren($node, $record, $rules, $path->descend($candidates), $depth + 1);
+        $this->applyToChildren($node, $record, $rules, $childPath, $depth + 1, $lineage);
         $node->after = $after === null ? null : $this->generated->create($node, $after, $depth + 1);
         $this->counters->leave($depth + 1);
+        if ($isDecided && !GeneratedContent::dependsOnSurroundings($before) && !GeneratedContent::dependsOnSurroundings($after)) {
+            $node->styled = $remember();
+        }
+    }
+
+    private function reapply(Node $node, StyleRecord $parent, RuleSet $rules, AncestorPath $path, int $depth, ?Lineage $parentLineage): void
+    {
+        $styled = $node->styled;
+        $styled->applyTo($node);
+        if ($styled->followsColorScheme) {
+            $this->schemeDependents[spl_object_id($node)] = new SchemeDependent($node, $parent, $rules, $path, $depth, $parentLineage);
+        }
+        if ($styled->record->style['display'] !== 'none') {
+            $this->counters->update($styled->record->style, $depth);
+            $this->applyToChildren($node, $styled->record, $rules, $styled->childPath, $depth + 1, $node->lineage);
+            $this->counters->leave($depth + 1);
+        }
+    }
+
+    private function isDecidedByLineage(Node $node, AncestorPath $path, RuleCandidates $defaults, RuleCandidates $candidates, StyleRecord $record): bool
+    {
+        if ($node->shadowRoot !== null || $node->parent?->shadowRoot !== null || $record->usesContainerUnits || isset($node->attributes['part']) || isset($node->attributes['placeholder'])) {
+            return false;
+        }
+
+        return array_all(['', ...self::PSEUDO_ELEMENTS], static fn(string $name) => $path->select($defaults, $node, $name)->isDecidedByLineage && $path->select($candidates, $node, $name)->isDecidedByLineage);
     }
 
     public function usesCounters(): bool
@@ -83,7 +120,7 @@ final class TreeStyler
         $this->schemeDependents[spl_object_id($dependent->node)] = $dependent;
     }
 
-    private function applyToChildren(Node $node, StyleRecord $record, RuleSet $rules, AncestorPath $path, int $depth): void
+    private function applyToChildren(Node $node, StyleRecord $record, RuleSet $rules, AncestorPath $path, int $depth, Lineage $lineage): void
     {
         $shadowRoot = $node->shadowRoot;
         if ($shadowRoot !== null) {
@@ -98,7 +135,7 @@ final class TreeStyler
                     $shadowRoot !== null && $child->parent === $shadowRoot => ($this->shadowRules)($shadowRoot),
                     default => $this->rulesOfHosts[spl_object_id($child->parent)] ?? $rules,
                 };
-                $this->apply($child, $record, $childRules, $path, $depth);
+                $this->apply($child, $record, $childRules, $path, $depth, $lineage);
             }
         }
     }

@@ -49,6 +49,11 @@ final class InteractionState
         return $isChanged;
     }
 
+    public static function of(Node $node): int
+    {
+        return (int) self::isHovered($node) | (int) self::isActive($node) << 1 | (int) self::isFocused($node) << 2 | (int) self::hasFocusWithin($node) << 3;
+    }
+
     public static function isHovered(Node $node): bool
     {
         return isset(self::$hovered[spl_object_id($node)]);

@@ -6,6 +6,8 @@ namespace Phpromium\Dom;
 
 use Closure;
 use Phpromium\Css\CustomProperties;
+use Phpromium\Css\Lineage;
+use Phpromium\Css\StyledNode;
 
 final class Node
 {
@@ -30,6 +32,8 @@ final class Node
     /** @var array<string,mixed> */
     public array $style = [];
     public ?CustomProperties $customProperties = null;
+    public ?StyledNode $styled = null;
+    public ?Lineage $lineage = null;
     /** @var ?array<string,mixed> */
     public ?array $placeholderStyle = null;
     public ?Node $before = null;

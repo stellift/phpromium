@@ -101,7 +101,7 @@ final class Stylesheet
         $styles = new StyleSnapshot(array_values(array_map(static fn(SchemeDependent $dependent) => $dependent->node, $stale)));
         foreach ($stale as $id => $dependent) {
             if (!isset($styler->schemeDependents[$id])) {
-                $styler->apply($dependent->node, $dependent->parent, $dependent->rules, $dependent->path, $dependent->depth);
+                $styler->apply($dependent->node, $dependent->parent, $dependent->rules, $dependent->path, $dependent->depth, $dependent->parentLineage);
             }
         }
         $this->schemeDependents = $styler->schemeDependents;

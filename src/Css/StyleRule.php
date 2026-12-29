@@ -13,6 +13,7 @@ final readonly class StyleRule
 
     public int $order;
     public bool $isDecidedByPath;
+    public bool $isDecidedByLineage;
 
     public function __construct(public Selector $selector, public StyleBlock $block, public int $layerRank, int $sheetPosition, int $position)
     {
@@ -21,5 +22,6 @@ final readonly class StyleRule
             | min(1023, $sheetPosition) << self::SHEET_SHIFT
             | min(self::POSITION_LIMIT, $position);
         $this->isDecidedByPath = $selector->isDecidedByPath(true);
+        $this->isDecidedByLineage = $this->isDecidedByPath || $selector->isDecidedByLineage();
     }
 }

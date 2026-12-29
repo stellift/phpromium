@@ -42,4 +42,9 @@ final readonly class LogicalPseudoClass implements NameCondition
     {
         return array_all($this->selectors, static fn(Selector $selector) => $selector->isDecidedByPath($knowsAttributes));
     }
+
+    public function isDecidedByLineage(): bool
+    {
+        return array_all($this->selectors, static fn(Selector $selector) => $selector->isDecidedByLineage());
+    }
 }

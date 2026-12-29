@@ -19,6 +19,12 @@ final class GeneratedContent
         return !in_array($node->tag, self::REPLACED, true);
     }
 
+    public static function dependsOnSurroundings(?StyleRecord $record): bool
+    {
+        return $record !== null && ($record->usesContainerUnits || str_contains($record->style['content'] ?? '', 'counter')
+            || isset($record->style['counter-reset']) || isset($record->style['counter-increment']) || isset($record->style['counter-set']));
+    }
+
     public function create(Node $origin, StyleRecord $record, int $depth): ?Node
     {
         $content = $record->style['content'] ?? 'none';

@@ -95,13 +95,17 @@ final readonly class Selector
     public function isDecidedByPath(bool $knowsAttributes): bool
     {
         foreach ($this->compounds as $index => $compound) {
-            $isAncestral = in_array($compound->leftCombinator, ['', ' ', '>'], true) && !$compound->isHost;
-            if (!$isAncestral || !$compound->isDecidedByPath($knowsAttributes && $index === 0)) {
+            if (!$compound->isAncestral() || !$compound->isDecidedByPath($knowsAttributes && $index === 0)) {
                 return false;
             }
         }
 
         return true;
+    }
+
+    public function isDecidedByLineage(): bool
+    {
+        return array_all($this->compounds, static fn(CompoundSelector $compound) => $compound->isAncestral() && $compound->isDecidedByLineage());
     }
 
     private function matchesFrom(int $index, Node $node): bool

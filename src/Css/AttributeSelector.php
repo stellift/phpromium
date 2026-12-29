@@ -53,4 +53,9 @@ final readonly class AttributeSelector implements NameCondition
     {
         return $knowsAttributes && $this->operator === null;
     }
+
+    public function isDecidedByLineage(): bool
+    {
+        return true;
+    }
 }

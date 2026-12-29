@@ -31,4 +31,9 @@ final readonly class ShadowContext implements SimpleSelector
     {
         return false;
     }
+
+    public function isDecidedByLineage(): bool
+    {
+        return false;
+    }
 }

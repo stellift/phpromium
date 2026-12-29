@@ -46,4 +46,9 @@ final readonly class PositionalPseudoClass implements SimpleSelector
     {
         return false;
     }
+
+    public function isDecidedByLineage(): bool
+    {
+        return $this->filter === null;
+    }
 }
