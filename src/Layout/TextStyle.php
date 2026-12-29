@@ -12,6 +12,7 @@ final class TextStyle
 {
     private const FALLBACK_COLOR = [0, 0, 0, 1.0];
     private const UNITS_PER_PIXEL = 64;
+    private const FLOAT_ERROR = 1e-3;
     private const FALLBACK_LINE_HEIGHT = 1.2;
 
     /** @param array<string,mixed> $style */
@@ -22,8 +23,8 @@ final class TextStyle
 
         return match (true) {
             $value === 'normal' => round($font->ascent * $size) + round($font->descent * $size) + round($font->lineGap * $size),
-            is_numeric($value) => round($value * $size * self::UNITS_PER_PIXEL) / self::UNITS_PER_PIXEL,
-            default => Length::resolve($value, $size, $size) ?? $size * self::FALLBACK_LINE_HEIGHT,
+            is_numeric($value) => floor($value * round($size * self::UNITS_PER_PIXEL) + self::FLOAT_ERROR) / self::UNITS_PER_PIXEL,
+            default => round((Length::resolve($value, $size, $size) ?? $size * self::FALLBACK_LINE_HEIGHT) * self::UNITS_PER_PIXEL) / self::UNITS_PER_PIXEL,
         };
     }
 

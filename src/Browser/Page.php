@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Phpromium\Browser;
 
+use Phpromium\Css\ContainerSizes;
 use Phpromium\Css\InteractionState;
 use Phpromium\Css\Stylesheet;
 use Phpromium\Dom\Node;
@@ -15,6 +16,7 @@ use Phpromium\Net\Url;
 final class Page
 {
     private const FONT_POLL_INTERVAL = 0.02;
+    private const MAX_CONTAINER_PASSES = 3;
 
     public readonly Node $document;
     public readonly ResourceLoader $resources;
@@ -91,16 +93,31 @@ final class Page
     public function refresh(): void
     {
         $this->stylesheets->load($this->document, $this->baseUrl, $this->stylesheet);
+        $this->applyStyles();
+        $this->relayout();
+    }
+
+    private function applyStyles(): void
+    {
+        ContainerSizes::forgetAnswers();
         $this->stylesheet->apply($this->root());
         $this->fonts->forgetPlan();
-        $this->relayout();
     }
 
     public function relayout(): void
     {
+        $this->runLayout();
+        for ($pass = 1; $pass < self::MAX_CONTAINER_PASSES && $this->layout->changesContainers(); $pass++) {
+            $this->applyStyles();
+            $this->runLayout();
+        }
+        $this->imageLoader->fit($this->layout);
+    }
+
+    private function runLayout(): void
+    {
         $this->layout = new LayoutEngine($this->images, $this->width);
         $this->layout->run($this->root());
-        $this->imageLoader->fit($this->layout);
     }
 
     public function loadNextImage(float $scroll = 0): bool

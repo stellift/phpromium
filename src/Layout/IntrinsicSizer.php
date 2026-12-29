@@ -100,6 +100,9 @@ final class IntrinsicSizer
     /** @return array{float,float} */
     private function measureContent(Box $box): array
     {
+        if ($box->hasContainedWidth()) {
+            return [0.0, 0.0];
+        }
         $children = $this->tree->children($box);
 
         return match (true) {

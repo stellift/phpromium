@@ -50,6 +50,7 @@ final class ShorthandNames
         'flex' => ['flex-grow', 'flex-shrink', 'flex-basis'],
         'flex-flow' => ['flex-direction', 'flex-wrap'],
         'gap' => ['row-gap', 'column-gap'],
+        'container' => ['container-name', 'container-type'],
         'overflow' => ['overflow-x', 'overflow-y'],
         'place-items' => ['align-items', 'justify-items'],
         'place-content' => ['align-content', 'justify-content'],

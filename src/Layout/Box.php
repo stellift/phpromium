@@ -65,7 +65,7 @@ final class Box
         $this->isInline = $display === 'inline' && !$this->isText && !$this->isReplaced;
         $this->isInlineLevel = $this->isText || str_starts_with($display, 'inline');
         $this->isIsolated = !$isAnonymous && ($isItem || $this->isAbsolute || $this->isFloating || $this->isReplaced
-            || ($display !== 'block' && $display !== 'list-item') || $node->tag === 'html' || $this->clips() || $this->isContained());
+            || ($display !== 'block' && $display !== 'list-item') || $node->tag === 'html' || $this->clips() || $this->isContained() || $this->hasContainedWidth());
         $this->usesContainerHeight = $isAnonymous || str_contains(($style['height'] ?? '') . ($style['min-height'] ?? '') . ($style['max-height'] ?? ''), '%');
     }
 
@@ -197,6 +197,18 @@ final class Box
         return isset($this->style['overflow-x']) || isset($this->style['overflow-y'])
             ? $this->overflow('x') !== 'visible' || $this->overflow('y') !== 'visible'
             : false;
+    }
+
+    public function hasContainedWidth(): bool
+    {
+        return in_array($this->style['container-type'] ?? 'normal', ['inline-size', 'size'], true)
+            || (isset($this->style['contain']) && preg_match('/\b(?:(?:inline-)?size|strict)\b/', $this->style['contain']) === 1);
+    }
+
+    public function hasContainedHeight(): bool
+    {
+        return ($this->style['container-type'] ?? 'normal') === 'size'
+            || (isset($this->style['contain']) && preg_match('/(?<!inline-)\bsize\b|\bstrict\b/', $this->style['contain']) === 1);
     }
 
     private function isContained(): bool

@@ -232,6 +232,14 @@ $check('@font-face', [$faces[0]->family, $faces[0]->weight, $faces[0]->style, $f
     ['url' => 'https://example.com/css/f.woff2', 'format' => 'woff2'], ['url' => 'https://example.com/css/f.ttf', 'format' => ''],
 ]]);
 
+$contained = '<style>.n{container:n/inline-size;width:250px}.w{container-type:inline-size}@container (min-width:500px){p{order:1}}@container n (width<300px){p{order:2}}@container other (width>0px){p{order:3}}@container (height>0px){p{order:4}}@container n (width<300px){@container (width>200px){p{flex-grow:5}}}</style>'
+    . '<div class=w><p id=wide></p></div><div class=n><p id=narrow></p></div><p id=free></p>';
+$page = new Page(new HttpClient(), 'file:///contained.html', $contained, 1280, false);
+$orders = static fn() => array_map(static fn(string $id) => $byId($page->document, $id)->style['order'] ?? null, ['wide', 'narrow', 'free']);
+$check('container queries', [$orders(), $byId($page->document, 'narrow')->style['flex-grow'] ?? null], [['1', '2', null], '5']);
+$page->resize(400);
+$check('container queries after a resize', $orders(), [null, '2', null]);
+
 $folder = __DIR__ . '/web/css';
 $page = new Page(new HttpClient(), "file://$folder/index.html", file_get_contents("$folder/index.html"), 1280, false);
 $check('@import and <link>', [$byId($page->document, 'x')->style['order'], $byId($page->document, 'x')->style['flex-grow'], $byId($page->document, 'x')->style['z-index']], ['3', '2', '1']);
