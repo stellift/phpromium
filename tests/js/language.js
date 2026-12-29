@@ -1,0 +1,116 @@
+let failures = 0;
+function check(name, actual, expected) {
+  const a = JSON.stringify(actual), e = JSON.stringify(expected);
+  if (a !== e) { failures++; console.log(`FAIL ${name}: ${a} != ${e}`); }
+}
+function thrown(f) { try { f(); return 'none'; } catch (e) { return e.name; } }
+
+check('precedence', [1 + 2 * 3, 2 ** 3 ** 2, (1, 2), -7 % 3, 7 / 2], [7, 512, 2, -1, 3.5]);
+check('numbers', [0.1 + 0.2, 1e21, 1e-7, 123456789012345680000, 5e-324, 0xff, 1_000].join(), '0.30000000000000004,1e+21,1e-7,123456789012345680000,5e-324,255,1000');
+check('bits', [1 << 31, -1 >>> 0, 5 & 3, 5 | 3, 5 ^ 3, ~5, 2 ** 32 >> 0, 2 ** 53 + 1], [-2147483648, 4294967295, 1, 7, 6, -6, 0, 9007199254740992]);
+check('zero', [1 / -0, 1 / (0 * -1), Object.is(-0, 0)].map(String), ['-Infinity', '-Infinity', 'false']);
+check('coercion', [1 + '2', '3' * '4', [] + {}, null == undefined, null === undefined, '1' == 1, NaN == NaN, [2] * 3], ['12', 12, '[object Object]', true, false, true, false, 6]);
+check('truthy', [!!'0', !!'', !!0, !!NaN, !![], !!null], [true, false, false, false, true, false]);
+check('string compare', ['10' < '9', 'a' < 'b', '10' < 9], [true, true, false]);
+check('typeof', [typeof 1, typeof 'a', typeof null, typeof undefined, typeof nope, typeof (() => 1), typeof Symbol()], ['number', 'string', 'object', 'undefined', 'undefined', 'function', 'symbol']);
+check('evaluation order', (() => { let a = 1; return a + (a = 5) + a; })(), 11);
+check('nullish', [null ?? 1, 0 ?? 1, undefined?.x, ({ a: { b: 2 } }).a?.b, null?.[0]?.x.y], [1, 0, null, 2, null]);
+{
+  let x = null; x ??= 4; let y = 1; y &&= 9; let z = 0; z ||= 3;
+  check('logical assignment', [x, y, z], [4, 9, 3]);
+}
+{
+  const { a, b: { c = 5, ...others }, ...rest } = { a: 1, b: { d: 2, e: 3 }, f: 4, g: 5 };
+  const [p, , q = 7, ...r] = [1, 2, undefined, 4, 5];
+  let m = 1, n = 2; [m, n] = [n, m];
+  check('destructuring', [a, c, others, rest, p, q, r, m, n], [1, 5, { d: 2, e: 3 }, { f: 4, g: 5 }, 1, 7, [4, 5], 2, 1]);
+}
+{
+  const fs = []; for (let i = 0; i < 3; i++) fs.push(() => i);
+  const gs = []; for (const k of [1, 2]) gs.push(() => k);
+  var hs = []; for (var j = 0; j < 2; j++) hs.push(() => j);
+  check('loop closures', [fs.map(f => f()), gs.map(f => f()), hs.map(f => f())], [[0, 1, 2], [1, 2], [2, 2]]);
+  const seen = []; for (const x of [1, 2, 3].filter(y => y > 1)) seen.push(() => x);
+  check('for-of source scope', seen.map(f => f()), [2, 3]);
+}
+function defaults(a, b = a + 1, ...rest) { return [a, b, rest, arguments.length]; }
+check('parameters', [defaults(1), defaults(1, 2, 3, 4), defaults.length], [[1, 2, [], 1], [1, 2, [3, 4], 4], 1]);
+check('this in arrows', ({ v: 3, f() { return [1].map(x => x + this.v); } }).f(), [4]);
+check('arguments in arrows', (function () { return (() => arguments[0])(); })(8), 8);
+check('hoisting', (function () { return typeof h + typeof v; function h() { } var v = 1; })(), 'functionundefined');
+check('tdz', [thrown(() => { q; let q = 1; }), thrown(() => { const c = 1; c = 2; }), thrown(() => missing), thrown(() => null.x)], ['ReferenceError', 'TypeError', 'ReferenceError', 'TypeError']);
+{
+  const log = [];
+  const f = () => { for (const i of [1, 2, 3]) { try { if (i === 2) return 'r' + i; log.push(i); } finally { log.push('f' + i); } } };
+  check('finally return', [f(), log], ['r2', [1, 'f1', 'f2']]);
+  const g = () => { try { throw 1; } catch (e) { return e; } finally { log.length = 0; } };
+  check('catch return', [g(), log], [1, []]);
+  const h = () => { outer: for (let i = 0; i < 3; i++) { for (let j = 0; j < 3; j++) { try { if (j === 1) continue outer; if (i === 2) break outer; log.push(i + '' + j); } finally { log.push('x'); } } } return log; };
+  check('labels through finally', h(), ['00', 'x', 'x', '10', 'x', 'x', 'x']);
+  check('nested rethrow', (() => { try { try { throw new RangeError('a'); } finally { log.push(1); } } catch (e) { return e.message + e.name; } })(), 'aRangeError');
+  check('finally override', (() => { try { return 1; } finally { return 2; } })(), 2);
+}
+{
+  const f = x => { const o = []; switch (x) { case 1: o.push('a'); case 2: o.push('b'); break; default: o.push('d'); case 3: o.push('c'); } return o.join(''); };
+  check('switch', [f(1), f(2), f(3), f(9)], ['ab', 'b', 'c', 'dc']);
+}
+class Animal {
+  #secret = 42; name; static count = 0; static { Animal.ready = true; }
+  constructor(name) { this.name = name; Animal.count++; }
+  get secret() { return this.#secret; } set secret(v) { this.#secret = v; }
+  speak() { return this.name + ' makes noise'; }
+  static create(n) { return new this(n); }
+}
+class Dog extends Animal {
+  tricks = ['sit']; bark = () => this.name + ' barks';
+  speak() { return super.speak() + ' woof'; }
+  get [`dyn${1}`]() { return 'computed'; }
+}
+{
+  const d = Dog.create('Rex'); d.secret = 7;
+  check('classes', [d.speak(), d.secret, d.tricks, d.bark(), d.dyn1, Animal.count, Animal.ready, d instanceof Animal, Object.keys(d), Dog.name], ['Rex makes noise woof', 7, ['sit'], 'Rex barks', 'computed', 1, true, true, ['name', 'tricks', 'bark'], 'Dog']);
+  check('class errors', [thrown(() => Animal()), thrown(() => new (class extends Animal { constructor() { } })())], ['TypeError', 'ReferenceError']);
+  class MyError extends Error { constructor(m) { super(m); this.name = 'MyError'; } }
+  const e = new MyError('boom'); check('error subclass', [e instanceof MyError, e instanceof Error, String(e)], [true, true, 'MyError: boom']);
+  class Stack extends Array { top() { return this[this.length - 1]; } }
+  const s = new Stack(); s.push(1, 2); check('array subclass', [s.top(), s.length], [2, 2]);
+}
+{
+  function* gen() { const x = yield 1; try { yield x * 2; } catch (e) { yield 'caught ' + e; } return 'end'; }
+  const g = gen(); check('generator', [g.next(), g.next(5), g.throw('E'), g.next(), g.next()], [{ value: 1, done: false }, { value: 10, done: false }, { value: 'caught E', done: false }, { value: 'end', done: true }, { done: true }]);
+  function* fib() { let [a, b] = [0, 1]; while (true) { yield a;[a, b] = [b, a + b]; } }
+  const out = []; for (const n of fib()) { if (n > 50) break; out.push(n); } check('infinite generator', out, [0, 1, 1, 2, 3, 5, 8, 13, 21, 34]);
+  function* outer() { const r = yield* inner(); yield r; } function* inner() { yield 'i'; return 'ret'; } check('yield*', [...outer()], ['i', 'ret']);
+  const it = { from: 1, to: 3, [Symbol.iterator]() { let c = this.from, t = this.to; return { next: () => c <= t ? { value: c++, done: false } : { value: undefined, done: true } }; } };
+  check('iterables', [[...it], Math.max(...it), Array.from(it, x => x * 2)], [[1, 2, 3], 3, [2, 4, 6]]);
+}
+check('templates', [`a${1 + 1}b${`n${3}`}`, ((s, ...v) => s.raw.join('|') + v.join())`x\n${1}y`], ['a2bn3', 'x\\n|y1']);
+check('getters', (() => { const o = { _v: 1, get v() { return this._v; }, set v(x) { this._v = x * 2; } }; o.v = 5; return [o.v, Object.keys(o)]; })(), [10, ['_v', 'v']]);
+check('key order', Object.keys({ b: 1, 2: 1, a: 1, 1: 1 }), ['1', '2', 'b', 'a']);
+check('for-in', (() => { const k = []; for (const x in { a: 1, b: 2 }) k.push(x); for (var i in [7, 8]) k.push(i); return k; })(), ['a', 'b', '0', '1']);
+check('prototype', (() => { function P(x) { this.x = x; } P.prototype.get = function () { return this.x; }; return [new P(3).get(), new P(1) instanceof P, new P(1).constructor === P]; })(), [3, true, true]);
+check('delete/in', (() => { const o = { a: 1 }; delete o.a; return ['a' in o, o.a, 'toString' in o]; })(), [false, null, true]);
+check('regex literal after paren', (() => { if (true) /a/.test('a'); return 4 / 2 / 1; })(), 2);
+check('comma/void', [void 0 === undefined, (1, 2, 3)], [true, 3]);
+check('stack overflow', thrown(function f() { f(); }), 'RangeError');
+check('call error', (() => { try { const o = {}; o.a.b(); } catch (e) { return e.message; } })(), "Cannot read properties of undefined (reading 'b')");
+check('not a function', (() => { try { const o = {}; o.foo(); } catch (e) { return e.message; } })(), 'o.foo is not a function');
+check('frozen', (() => { const o = Object.freeze({ a: 1 }); o.a = 2; o.b = 3; return o; })(), { a: 1 });
+var asi = 1
+var asi2 = asi
+  + 1
+check('asi', asi2, 2);
+
+const order = [];
+setup();
+async function setup() {
+  order.push('a'); await null; order.push('c');
+  const v = await new Promise(r => queueMicrotask(() => r(5))); order.push(v);
+  try { await Promise.reject(new Error('x')); } catch (e) { order.push(e.message); }
+  const all = await Promise.all([1, Promise.resolve(2), (async () => 3)()]); order.push(all);
+  order.push((await Promise.allSettled([Promise.reject(1), 2])).map(x => x.status));
+  order.push(await Promise.race([new Promise(() => { }), 'fast']));
+  check('async', order, ['a', 'b', 'c', 5, 'x', [1, 2, 3], ['rejected', 'fulfilled'], 'fast']);
+  console.log(failures ? `${failures} failures` : 'language: ok');
+}
+order.push('b');
