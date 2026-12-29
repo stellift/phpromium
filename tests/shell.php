@@ -12,6 +12,8 @@ use Phpromium\Graphics\WebFontRegistry;
 use Phpromium\Net\Request;
 use Phpromium\Platform\Cursor;
 use Phpromium\Platform\Display;
+use Phpromium\Platform\KeyboardMap;
+use Phpromium\Platform\KeyComposer;
 use Phpromium\Shell\CommandKind;
 use Phpromium\Shell\Damage;
 use Phpromium\Shell\Dither\Bayer;
@@ -307,6 +309,20 @@ $store->save($list);
 $recovered = $store->recover();
 $check('tabs of a lost session come back once', array_column($recovered, 'url') === ['https://a.example/', 'https://b.example/'] && $recovered[1]['wasActive'] && $store->recover() === []);
 @rmdir($directory);
+
+$keyboard = new KeyboardMap(10, 6, [ord('a'), ord('A'), 0, 0, 0xaa, 0, 0xfe51, 0xfe50, 0x6c6, 0, 0, 0, 0xff95, 0xffb7, 0, 0, 0, 0, 0xe7, 0xc7, 0, 0, 0, 0, ord('e'), ord('E'), 0, 0, 0x20ac, 0]);
+$check('modifiers pick the keysym', $keyboard->keysym(10, 0) === ord('a') && $keyboard->keysym(10, 1) === ord('A') && $keyboard->keysym(10, 0x80) === 0xaa && $keyboard->keysym(11, 0x2000) === 0x6c6);
+$check('caps lock and num lock work', $keyboard->keysym(13, 2) === 0xc7 && $keyboard->keysym(12, 0x10) === ord('7') && $keyboard->keysym(12, 0) === 0xff95);
+$check('the euro sign is text', new Key($keyboard->keysym(14, 0x80), 0x80)->text === '€');
+$type = static function (array $keysyms, bool $isPortuguese = false): string {
+    $composer = new KeyComposer($isPortuguese);
+
+    return implode('', array_map(static fn(int $keysym) => new Key($keysym, 0)->text, array_merge(...array_map($composer->press(...), $keysyms))));
+};
+$check('dead keys compose letters', $type([0xfe53, ord('a'), 0xfe53, 0xffe1, ord('O'), 0xfe52, ord('e'), 0xfe50, ord('a'), 0xfe57, ord('u'), 0xfe5a, ord('z')]) === 'ãÕêàüž');
+$check('dead keys give their own sign', $type([0xfe51, ord(' '), 0xfe53, 0xfe53, 0xfe51, ord('t')]) === "'~'t");
+$check('acute and c follow the language', $type([0xfe51, ord('c')]) === 'ć' && $type([0xfe51, ord('c')], true) === 'ç');
+$check('the compose key works', $type([0xff20, ord(','), ord('c'), 0xff20, ord('a'), ord('~'), 0xff20, ord('='), ord('e'), 0xff20, ord('q'), ord('q'), ord('x')]) === 'çã€x');
 
 $regular = Typeface::text();
 $directory = dirname(__DIR__) . '/src/Shell/Fonts';
