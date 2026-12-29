@@ -7,10 +7,12 @@ use Phpromium\Css\Stylesheet;
 use Phpromium\Css\Viewport;
 use Phpromium\Dom\Node;
 use Phpromium\Html\Parser;
+use Phpromium\Html\Serializer;
 use Phpromium\Layout\Display\ImageItem;
 use Phpromium\Layout\Display\PopEffectItem;
 use Phpromium\Layout\Display\PushEffectItem;
 use Phpromium\Layout\Display\RectangleItem;
+use Phpromium\Layout\Display\SvgItem;
 use Phpromium\Layout\Display\TextItem;
 use Phpromium\Layout\HitTester;
 use Phpromium\Layout\LayoutEngine;
@@ -258,6 +260,8 @@ $boxes('ex and ch follow the font', '', '<div id=a style="width:20ch;height:3ex;
 $boxes('center and align move blocks', '', '<center><div id=a style="width:100px">x</div></center><div align=right><div id=b style="width:100px">x</div></div><div style="text-align:center"><div id=c style="width:100px">x</div></div>', ['a' => [450, 0, 100, 20], 'b' => [900, 20, 100, 20], 'c' => [0, 40, 100, 20]]);
 $boxes('selects ignore the line height', '', '<select id=a style="font-size:16px;line-height:40px;vertical-align:top"><option>one</select><select id=b style="font-size:16px;vertical-align:top;appearance:none;line-height:40px"><option>one</select><select id=c style="font-size:20px;vertical-align:top" multiple><option>one<option>two</select><select id=d style="vertical-align:top"></select>', ['a' => [0, 0, 49, 21], 'b' => [49, 0, 29, 42], 'c' => [78, 0, 39, 102], 'd' => [117, 0, 22, 19]]);
 $boxes('range, file and color have own sizes', '', '<input type=range id=a style="vertical-align:top"><input type=color id=b style="vertical-align:top"><input type=file id=c style="vertical-align:top"><input type=color id=d style="width:20px;height:30px;padding:0;vertical-align:top">', ['a' => [2, 2, 129, 16], 'b' => [133, 0, 50, 27], 'c' => [183, 0, 278, 21], 'd' => [461, 0, 20, 30]]);
+$boxes('native ticks ignore author boxes', '', '<input type=radio id=a style="border:5px solid;padding:5px;vertical-align:top"><input type=checkbox id=b style="appearance:none;border:2px solid;padding:3px;vertical-align:top">', ['a' => [5, 3, 13, 13], 'b' => [25, 3, 10, 10]]);
+$boxes('progress and meter have own sizes', '', '<progress id=a style="vertical-align:top">x</progress><meter id=b style="font-size:20px;vertical-align:top">x</meter><progress id=c style="width:50px;height:30px;border:1px solid;vertical-align:top"></progress>', ['a' => [0, 0, 100, 10], 'b' => [100, 0, 100, 20], 'c' => [200, 0, 50, 30]]);
 $boxes('a closed box ends before a forced break', '', "<pre style=\"margin:0\"><b id=a>x\n</b><b id=b>y\n</b></pre>", ['a' => [0, 3, 6, 14], 'b' => [0, 23, 6, 14]]);
 $long = implode(' ', array_fill(0, 40, 'aa bbb'));
 $boxes('long text wraps in runs', '', "<div id=a style=\"width:100px\">$long</div>", ['a' => [0, 0, 100, 280]]);
@@ -293,6 +297,22 @@ $drawnTexts = static function (string $html) use ($render): array {
 };
 $check('controls draw their own texts', $drawnTexts('<select><option>a<option selected>b</select><input type=date value=2024-03-09><input type=date value=x><input type=time value=10:20><input type=range value=3><select multiple><option>c<option>d</select>'), ['b', '09/03/2024', 'dd/mm/aaaa', '10:20', 'c', 'd']);
 $check('list markers count and hide', $drawnTexts('<ol reversed style="list-style-type:upper-roman"><li>a<li>b</ol><ol start=3><li>c</ol><details>hidden<summary>d</summary></details>'), ['II. ', 'I. ', '3. ', 'a', 'b', 'c', 'd']);
+
+$drawnShapes = static function (string $css, string $html) use ($render): string {
+    [$layout] = $render($css, $html);
+    $svg = new ReflectionProperty(SvgItem::class, 'svg');
+
+    return implode(array_map(static fn(SvgItem $item) => Serializer::outer($svg->getValue($item)), array_filter($layout->items, static fn(object $item) => $item instanceof SvgItem)));
+};
+foreach ([
+    ['light checkbox', '', '<input type=checkbox checked>', '#0075ff'], ['dark checkbox', 'html{color-scheme:dark}', '<input type=checkbox checked>', '#99c8ff'],
+    ['disabled radio', '', '<input type=radio checked disabled>', '#cbcbcb'], ['accent color', '', '<input type=range style="accent-color:red">', 'rgba(255,0,0,1)'],
+    ['bright accent on dark field', '', '<input type=checkbox checked style="accent-color:yellow">', '#3b3b3b'], ['half progress', '', '<progress value=1 max=2>', 'H50V'],
+    ['poor meter', '', '<meter value=.1 low=.3 high=.7 optimum=.9></meter>', '#d83b01'], ['no native look', '', '<input type=checkbox checked style="appearance:none">', ''],
+] as [$name, $css, $html, $expected]) {
+    $shapes = $drawnShapes($css, $html);
+    $check("draws $name", $expected === '' ? $shapes : str_contains($shapes, $expected), $expected === '' ? '' : true);
+}
 
 $cards = str_repeat('<div class=c><div class=t><img src=x></div><div class=m><div class=v></div><div class=d><h3>Some long video title here</h3><span>Channel name</span> <span>12 views</span></div></div></div>', 500);
 [$layout, $document] = $render('.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}.c{display:flex;flex-direction:column}.t{position:relative}.m{display:flex}.v{width:36px;height:36px;flex-shrink:0}.d{flex-grow:1;min-width:0}', "<div class=g>$cards</div>");
