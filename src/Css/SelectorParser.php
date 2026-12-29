@@ -7,17 +7,27 @@ namespace Phpromium\Css;
 final class SelectorParser
 {
     private const COMBINATOR = '/\G\s*([>+~])\s*|\G\s+/';
+    private const NAME = '(?:[\w-]|\\\\[0-9a-fA-F]{1,6}\s?|\\\\.|[^\x00-\x7f])+';
     private const SIMPLE_SELECTOR = '/\G(?:'
-        . '(?<tag>\*|[a-zA-Z][\w-]*)'
-        . '|#(?<id>(?:[\w-]|\\\\.|[^\x00-\x7f])+)'
-        . '|\.(?<class>(?:[\w-]|\\\\.|[^\x00-\x7f])+)'
-        . '|\[\s*(?<attribute>[\w-]+)\s*(?:(?<operator>[~|^$*]?=)\s*(?<expected>"[^"]*"|\'[^\']*\'|[^\]\s]+)[^\]]*)?\]'
-        . '|(?<colons>::?)(?<pseudo>[\w-]+)(?<argument>\((?:[^()]|\([^()]*\))*\))?'
-        . ')/';
-    private const PSEUDO_ELEMENTS = ['before', 'after', 'first-letter', 'first-line'];
+        . '(?<tag>(?:(?:\*|[\w-]*)\|)?(?:\*|(?!-?\d)' . self::NAME . '))'
+        . '|#(?<id>' . self::NAME . ')'
+        . '|\.(?<class>(?!-?\d)' . self::NAME . ')'
+        . '|\[\s*(?:[\w*-]*\|)?(?<attribute>' . self::NAME . ')\s*(?:(?<operator>[~|^$*]?=)\s*(?<expected>"(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\'|[^\]\s]+)\s*(?<flag>[iIsS])?\s*)?\]'
+        . '|(?<colons>::?)(?<pseudo>[\w-]+)(?<argument>\((?:[^()"\']++|"(?:[^"\\\\]|\\\\.)*+"|\'(?:[^\'\\\\]|\\\\.)*+\'|(?&argument))*+\))?'
+        . ')/s';
+    private const LEGACY_PSEUDO_ELEMENTS = ['before', 'after', 'first-letter', 'first-line'];
+    private const PSEUDO_ELEMENTS = [
+        'before', 'after', 'first-letter', 'first-line', 'placeholder', 'selection', 'marker', 'backdrop', 'file-selector-button',
+        'part', 'cue', 'view-transition', 'view-transition-group', 'view-transition-image-pair', 'view-transition-new',
+        'view-transition-old', 'details-content', 'highlight', 'target-text', 'spelling-error', 'grammar-error',
+    ];
+    private const LOGICAL = ['not' => 'not', 'is' => 'is', 'where' => 'where', 'matches' => 'is', '-webkit-any' => 'is'];
 
     private readonly int $length;
     private int $offset = 0;
+    private string $pseudoElement = '';
+    /** @var list<CompoundSelector> */
+    private array $compounds = [];
 
     private function __construct(private readonly string $source)
     {
@@ -26,92 +36,198 @@ final class SelectorParser
 
     public static function parse(string $source): ?Selector
     {
-        return (new self(trim($source)))->parseSelector();
+        return (new self(trim($source)))->parseSelector(false);
     }
 
-    private function parseSelector(): ?Selector
+    private static function parseRelative(string $source, SubjectReference $subject): ?Selector
     {
-        $compounds = [];
+        $parser = new self(trim($source));
+        $anchor = new CompoundSelector('');
+        $anchor->conditions[] = $subject;
+        $parser->compounds[] = $anchor;
+
+        return $parser->parseSelector(true);
+    }
+
+    private function parseSelector(bool $isRelative): ?Selector
+    {
         while ($this->offset < $this->length) {
             $combinator = $this->consumeCombinator();
-            if ($this->offset === $this->length) {
-                break;
+            if ($combinator === '' && $isRelative) {
+                $combinator = ' ';
             }
-            $compound = $this->parseCompound($combinator);
-            if ($compound === null) {
+            $isMisplaced = ($this->compounds === []) !== ($combinator === '');
+            $isRelative = false;
+            if ($isMisplaced || $this->pseudoElement !== '' || !$this->parseCompound($combinator)) {
                 return null;
             }
-            $compounds[] = $compound;
         }
 
-        return $compounds === [] ? null : new Selector(array_reverse($compounds));
+        return $this->compounds === [] ? null : new Selector(array_reverse($this->compounds), $this->pseudoElement);
     }
 
     private function consumeCombinator(): string
     {
-        $combinator = '';
-        while (preg_match(self::COMBINATOR, $this->source, $match, 0, $this->offset)) {
-            $combinator = $match[1] ?? ' ';
-            $this->offset += strlen($match[0]);
+        if (!preg_match(self::COMBINATOR, $this->source, $match, 0, $this->offset)) {
+            return '';
         }
+        $this->offset += strlen($match[0]);
 
-        return $combinator;
+        return $match[1] ?? ' ';
     }
 
-    private function parseCompound(string $leftCombinator): ?CompoundSelector
+    private function parseCompound(string $leftCombinator): bool
     {
         $start = $this->offset;
-        $compound = new CompoundSelector($leftCombinator);
+        $this->compounds[] = new CompoundSelector($leftCombinator);
         while (preg_match(self::SIMPLE_SELECTOR, $this->source, $match, PREG_UNMATCHED_AS_NULL, $this->offset)) {
             $isMisplacedTag = $match['tag'] !== null && $this->offset !== $start;
-            if ($isMisplacedTag || !self::addSimpleSelector($compound, $match)) {
-                return null;
+            if ($isMisplacedTag || !$this->addSimpleSelector($match)) {
+                return false;
             }
             $this->offset += strlen($match[0]);
         }
 
-        return $this->offset === $start ? null : $compound;
+        return $this->offset !== $start;
     }
 
     /** @param array<?string> $match */
-    private static function addSimpleSelector(CompoundSelector $compound, array $match): bool
+    private function addSimpleSelector(array $match): bool
     {
+        $compound = array_last($this->compounds);
         if ($match['tag'] !== null) {
-            $compound->tag = $match['tag'] === '*' ? '' : strtolower($match['tag']);
+            $name = strtolower(CssString::unescape(preg_replace('/^[^|]*\|/', '', $match['tag'])));
+            $compound->tag = $name === '*' ? '' : $name;
         } elseif ($match['id'] !== null) {
-            $compound->id = stripslashes($match['id']);
+            $id = CssString::unescape($match['id']);
+            $isConflicting = $compound->id !== '' && $compound->id !== $id;
+            $compound->id = $isConflicting ? "\0" : $id;
         } elseif ($match['class'] !== null) {
-            $compound->classes[] = stripslashes($match['class']);
+            $compound->classes[] = CssString::unescape($match['class']);
+        } elseif ($match['attribute'] !== null) {
+            $compound->conditions[] = self::createAttribute($match);
         } else {
-            $condition = $match['attribute'] !== null ? self::createAttribute($match) : self::createPseudoClass($match);
-            if ($condition === null) {
-                return false;
-            }
-            $compound->conditions[] = $condition;
+            return $this->addPseudo($match);
         }
 
-        return true;
+        return $this->pseudoElement === '';
     }
 
     /** @param array<?string> $match */
     private static function createAttribute(array $match): AttributeSelector
     {
-        return new AttributeSelector(strtolower($match['attribute']), $match['operator'], trim($match['expected'] ?? '', '"\''));
+        return new AttributeSelector(
+            strtolower(CssString::unescape($match['attribute'])),
+            $match['operator'],
+            CssString::unquote($match['expected'] ?? ''),
+            strtolower($match['flag'] ?? ''),
+        );
     }
 
     /** @param array<?string> $match */
-    private static function createPseudoClass(array $match): ?SimpleSelector
+    private function addPseudo(array $match): bool
     {
-        $name = $match['pseudo'];
-        if ($match['colons'] === '::' || in_array($name, self::PSEUDO_ELEMENTS, true)) {
-            return null;
+        $name = strtolower($match['pseudo']);
+        $argument = $match['argument'] === null ? null : trim(substr($match['argument'], 1, -1));
+        if ($match['colons'] === '::' || in_array($name, self::LEGACY_PSEUDO_ELEMENTS, true)) {
+            return $name === 'slotted' ? $this->addSlotted($argument) : $this->setPseudoElement($name);
         }
-        $argument = substr($match['argument'] ?? '', 1, -1);
-        if (!in_array($name, LogicalPseudoClass::NAMES, true)) {
-            return new PseudoClass($name, $argument);
+        if ($this->pseudoElement !== '') {
+            $this->pseudoElement .= ":$name";
+            return PseudoClass::create($name, '') !== null;
         }
-        $selectors = array_values(array_filter(array_map(self::parse(...), Splitter::split($argument, ','))));
+        if ($name === 'host' || $name === 'host-context') {
+            return $this->addHost($name, $argument);
+        }
+        $condition = $this->createPseudoClass($name, $argument);
+        if ($condition === null) {
+            return false;
+        }
+        $compound = array_last($this->compounds);
+        if ($condition instanceof RelationalPseudoClass) {
+            $compound->conditions[] = $condition;
+        } else {
+            array_unshift($compound->conditions, $condition);
+        }
 
-        return $selectors === [] ? null : new LogicalPseudoClass($name === 'not', $selectors);
+        return true;
+    }
+
+    private function setPseudoElement(string $name): bool
+    {
+        if ($this->pseudoElement !== '' || (!in_array($name, self::PSEUDO_ELEMENTS, true) && !str_starts_with($name, '-webkit-'))) {
+            return false;
+        }
+        $this->pseudoElement = $name;
+
+        return true;
+    }
+
+    private function addSlotted(?string $argument): bool
+    {
+        $selectors = Selector::parseList($argument ?? '');
+        if ($selectors === null || $selectors === []) {
+            return false;
+        }
+        $compound = new CompoundSelector(Selector::SLOT_COMBINATOR);
+        $compound->conditions[] = new LogicalPseudoClass('is', $selectors);
+        $this->compounds[] = $compound;
+
+        return true;
+    }
+
+    private function addHost(string $name, ?string $argument): bool
+    {
+        $compound = array_last($this->compounds);
+        $compound->isHost = true;
+        if ($argument === null) {
+            return $name === 'host';
+        }
+        $selectors = Selector::parseList($argument);
+        if ($selectors === null || $selectors === []) {
+            return false;
+        }
+        $compound->conditions[] = $name === 'host' ? new LogicalPseudoClass('is', $selectors) : new ShadowContext($selectors);
+
+        return true;
+    }
+
+    private function createPseudoClass(string $name, ?string $argument): ?SimpleSelector
+    {
+        if (isset(self::LOGICAL[$name])) {
+            return $argument === null ? null : self::createLogical(self::LOGICAL[$name], $argument);
+        }
+        if ($name === 'has') {
+            return self::createRelational($argument ?? '');
+        }
+        if (PositionalPseudoClass::isPositional($name)) {
+            return PositionalPseudoClass::create($name, $argument ?? '');
+        }
+
+        return PseudoClass::create($name, $argument ?? '');
+    }
+
+    private static function createLogical(string $name, string $argument): ?LogicalPseudoClass
+    {
+        $parsed = array_map(self::parse(...), Splitter::split($argument, ','));
+        $selectors = array_values(array_filter($parsed));
+        $isInvalid = $name === 'not' && ($selectors === [] || count($selectors) !== count($parsed));
+
+        return $isInvalid ? null : new LogicalPseudoClass($name, $selectors);
+    }
+
+    private static function createRelational(string $argument): ?RelationalPseudoClass
+    {
+        $subject = new SubjectReference();
+        $selectors = [];
+        foreach (Splitter::split($argument, ',') as $source) {
+            $selector = self::parseRelative($source, $subject);
+            if ($selector === null) {
+                return null;
+            }
+            $selectors[] = $selector;
+        }
+
+        return $selectors === [] ? null : new RelationalPseudoClass($subject, $selectors);
     }
 }

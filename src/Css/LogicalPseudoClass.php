@@ -8,19 +8,33 @@ use Phpromium\Dom\Node;
 
 final readonly class LogicalPseudoClass implements SimpleSelector
 {
-    public const NAMES = ['not', 'is', 'where'];
+    private int $weight;
 
-    /** @param non-empty-list<Selector> $selectors */
-    public function __construct(private bool $isNegated, private array $selectors) {}
+    /** @param list<Selector> $selectors */
+    public function __construct(private string $name, private array $selectors)
+    {
+        $this->weight = $name === 'where' ? 0 : Specificity::highest($selectors);
+    }
 
     public function matches(Node $node): bool
     {
+        $isNegated = $this->name === 'not';
         foreach ($this->selectors as $selector) {
             if ($selector->matches($node)) {
-                return !$this->isNegated;
+                return !$isNegated;
             }
         }
 
-        return $this->isNegated;
+        return $isNegated;
+    }
+
+    public function specificity(): int
+    {
+        return $this->weight;
+    }
+
+    public function isDecidedByPath(bool $knowsAttributes): bool
+    {
+        return array_all($this->selectors, static fn(Selector $selector) => $selector->isDecidedByPath($knowsAttributes));
     }
 }

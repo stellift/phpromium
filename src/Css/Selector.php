@@ -8,8 +8,19 @@ use Phpromium\Dom\Node;
 
 final readonly class Selector
 {
+    public const SLOT_COMBINATOR = '::slotted';
+
+    public int $specificity;
+
     /** @param non-empty-list<CompoundSelector> $compounds ordered from right to left */
-    public function __construct(private array $compounds) {}
+    public function __construct(private array $compounds, public string $pseudoElement = '')
+    {
+        $specificity = $pseudoElement === '' ? 0 : Specificity::TYPE;
+        foreach ($compounds as $compound) {
+            $specificity += $compound->specificity();
+        }
+        $this->specificity = min(Specificity::MAXIMUM, $specificity);
+    }
 
     /** @return ?list<Selector> */
     public static function parseList(string $source): ?array
@@ -26,51 +37,125 @@ final readonly class Selector
         return $selectors;
     }
 
+    public function length(): int
+    {
+        return count($this->compounds);
+    }
+
+    public function subjectCombinator(): string
+    {
+        return $this->compounds[count($this->compounds) - 2]->leftCombinator;
+    }
+
+    /** @return non-empty-list<string> */
+    public function indexKeys(): array
+    {
+        $subject = $this->compounds[0];
+        if ($subject->isHost || $subject->leftCombinator === self::SLOT_COMBINATOR) {
+            return [$subject->isHost ? SelectorKeys::HOST : SelectorKeys::SLOTTED];
+        }
+
+        return $subject->names() ?: [SelectorKeys::UNIVERSAL];
+    }
+
+    /** @return list<string> names every match needs in its ancestors */
+    public function ancestorNames(): array
+    {
+        $names = [];
+        $isAncestor = false;
+        foreach ($this->compounds as $compound) {
+            if ($isAncestor && !$compound->isHost) {
+                array_push($names, ...$compound->names());
+            }
+            $isAncestor = $compound->leftCombinator === ' ' || $compound->leftCombinator === '>';
+        }
+
+        return $names;
+    }
+
     public function matches(Node $node): bool
     {
-        return $this->matchesFrom(0, $node);
+        return $this->pseudoElement === '' && $this->matchesFrom(0, $node);
     }
 
-    public function specificity(): int
+    public function matchesNames(Node $node): bool
     {
-        return array_sum(array_map(static fn(CompoundSelector $compound) => $compound->specificity(), $this->compounds));
+        return $this->compounds[0]->matchesNames($node);
     }
 
-    public function indexKey(): string
+    public function matchesBeyondNames(Node $node): bool
     {
-        return $this->compounds[0]->indexKey();
+        return $this->compounds[0]->matchesConditions($node) && $this->matchesLeft(0, $node);
+    }
+
+    /** @param bool $knowsAttributes whether the names of the attributes of the node are part of what is known */
+    public function isDecidedByPath(bool $knowsAttributes): bool
+    {
+        foreach ($this->compounds as $index => $compound) {
+            $isAncestral = in_array($compound->leftCombinator, ['', ' ', '>'], true) && !$compound->isHost;
+            if (!$isAncestral || !$compound->isDecidedByPath($knowsAttributes && $index === 0)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function matchesFrom(int $index, Node $node): bool
     {
-        $compound = $this->compounds[$index];
-        if (!$compound->matches($node)) {
-            return false;
-        }
+        return $this->compounds[$index]->matches($node) && $this->matchesLeft($index, $node);
+    }
+
+    private function matchesLeft(int $index, Node $node): bool
+    {
         $next = $index + 1;
         if (!isset($this->compounds[$next])) {
             return true;
         }
 
-        return match ($compound->leftCombinator) {
+        return match ($this->compounds[$index]->leftCombinator) {
             '>' => $this->matchesParent($next, $node),
             ' ' => $this->matchesAncestor($next, $node),
             '+' => $this->matchesPreviousSibling($next, $node),
             '~' => $this->matchesAnyPrecedingSibling($next, $node),
+            self::SLOT_COMBINATOR => $this->matchesSlot($next, $node),
+            default => false,
         };
     }
 
     private function matchesParent(int $index, Node $node): bool
     {
-        $parent = $node->parent;
+        $parent = $this->compounds[$index]->isHost ? $node->parent?->host : $node->parent;
 
-        return $parent !== null && $parent->tag !== Node::DOCUMENT && $this->matchesFrom($index, $parent);
+        return $parent !== null && $parent->isElement() && $this->matchesFrom($index, $parent);
     }
 
     private function matchesAncestor(int $index, Node $node): bool
     {
-        for ($ancestor = $node->parent; $ancestor !== null && $ancestor->tag !== Node::DOCUMENT; $ancestor = $ancestor->parent) {
-            if ($this->matchesFrom($index, $ancestor)) {
+        $isHost = $this->compounds[$index]->isHost;
+        for ($ancestor = $node->parent; $ancestor !== null && $ancestor->isElement(); $ancestor = $ancestor->parent) {
+            if (!$isHost && $this->matchesFrom($index, $ancestor)) {
+                return true;
+            }
+        }
+
+        return $isHost && $ancestor?->host !== null && $this->matchesFrom($index, $ancestor->host);
+    }
+
+    private function matchesPreviousSibling(int $index, Node $node): bool
+    {
+        $previous = Siblings::previous($node);
+
+        return $previous !== null && $this->matchesFrom($index, $previous);
+    }
+
+    private function matchesAnyPrecedingSibling(int $index, Node $node): bool
+    {
+        foreach ($node->parent->children ?? [] as $sibling) {
+            if ($sibling === $node) {
+                return false;
+            }
+            if ($sibling->isElement() && $this->matchesFrom($index, $sibling)) {
                 return true;
             }
         }
@@ -78,31 +163,10 @@ final readonly class Selector
         return false;
     }
 
-    private function matchesPreviousSibling(int $index, Node $node): bool
+    private function matchesSlot(int $index, Node $node): bool
     {
-        $previous = array_last(self::precedingElements($node));
+        $slot = $node->renderedParent();
 
-        return $previous !== null && $this->matchesFrom($index, $previous);
-    }
-
-    private function matchesAnyPrecedingSibling(int $index, Node $node): bool
-    {
-        return array_any(self::precedingElements($node), fn(Node $sibling) => $this->matchesFrom($index, $sibling));
-    }
-
-    /** @return list<Node> */
-    private static function precedingElements(Node $node): array
-    {
-        $elements = [];
-        foreach ($node->parent->children ?? [] as $sibling) {
-            if ($sibling === $node) {
-                break;
-            }
-            if ($sibling->tag !== Node::TEXT) {
-                $elements[] = $sibling;
-            }
-        }
-
-        return $elements;
+        return $slot !== null && $this->matchesFrom($index, $slot);
     }
 }
