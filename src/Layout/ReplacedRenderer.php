@@ -8,6 +8,7 @@ use Phpromium\Dom\FormControl;
 use Phpromium\Dom\Node;
 use Phpromium\Dom\TextCaret;
 use Phpromium\Graphics\Font;
+use Phpromium\Layout\Controls\ControlText;
 use Phpromium\Layout\Display\DisplayList;
 use Phpromium\Layout\Display\ImageItem;
 use Phpromium\Layout\Display\PopEffectItem;

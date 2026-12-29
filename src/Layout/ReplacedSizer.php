@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace Phpromium\Layout;
 
-use Phpromium\Dom\FormControl;
 use Phpromium\Dom\Node;
 use Phpromium\Graphics\Font;
+use Phpromium\Layout\Controls\ControlSize;
 
 final class ReplacedSizer
 {
@@ -15,13 +15,6 @@ final class ReplacedSizer
     private const ALTERNATIVE_TEXT_HEIGHT = 20;
     private const MAX_ALTERNATIVE_TEXT_WIDTH = 300;
     public const DEFAULT_WIDTH = 300.0;
-    private const TICKABLE_SIZE = 13;
-    private const SCROLLBAR_WIDTH = 15;
-    private const DROPDOWN_ARROW_WIDTH = 20;
-    private const DROPDOWN_PADDING = 2;
-    private const DEFAULT_COLUMNS = 20;
-    private const DEFAULT_ROWS = 2;
-    private const LABELED_INPUT_TYPES = ['submit', 'button', 'reset'];
 
     /** @param array<string,array> $images */
     public function __construct(private readonly array $images) {}
@@ -118,41 +111,8 @@ final class ReplacedSizer
         $isBorderBox = BoxMetrics::isBorderBox($node);
 
         return [
-            $width === null ? self::naturalControlWidth($node) + $horizontalEdges : $width + ($isBorderBox ? 0 : $horizontalEdges),
-            $height === null ? self::naturalControlHeight($node) + $verticalEdges : $height + ($isBorderBox ? 0 : $verticalEdges),
+            $width === null ? ControlSize::naturalWidth($node) + $horizontalEdges : $width + ($isBorderBox ? 0 : $horizontalEdges),
+            $height === null ? ControlSize::naturalHeight($node) + $verticalEdges : $height + ($isBorderBox ? 0 : $verticalEdges),
         ];
-    }
-
-    private static function naturalControlWidth(Node $node): float
-    {
-        if (FormControl::isTickable($node)) {
-            return self::TICKABLE_SIZE - BoxMetrics::horizontalEdges($node);
-        }
-        $fontSize = $node->style['font-size'];
-        $font = Font::pick($node->style);
-        $character = round($font->averageWidth * $fontSize);
-        if ($node->tag === 'textarea') {
-            return max(1, (int) ($node->attribute('cols') ?? self::DEFAULT_COLUMNS)) * $character + self::SCROLLBAR_WIDTH;
-        }
-        if ($node->tag === 'select') {
-            $labels = array_map(static fn(Node $option) => $font->width(trim($option->textContent()), $fontSize), FormControl::options($node));
-
-            return max(0.0, ...$labels) + self::DROPDOWN_ARROW_WIDTH;
-        }
-        if (!in_array(FormControl::type($node), self::LABELED_INPUT_TYPES, true)) {
-            return (max(1, (int) ($node->attribute('size') ?? self::DEFAULT_COLUMNS)) - 1) * $character + max($character, round($font->maximumWidth * $fontSize));
-        }
-
-        return $font->width(ControlText::of($node), $fontSize);
-    }
-
-    private static function naturalControlHeight(Node $node): float
-    {
-        if (FormControl::isTickable($node)) {
-            return self::TICKABLE_SIZE - BoxMetrics::verticalEdges($node);
-        }
-        $rows = $node->tag === 'textarea' ? max(1, (int) ($node->attribute('rows') ?? self::DEFAULT_ROWS)) : 1;
-
-        return ($node->tag === 'select' ? self::DROPDOWN_PADDING : 0) + TextStyle::lineHeight($node->style, Font::pick($node->style)) * $rows;
     }
 }

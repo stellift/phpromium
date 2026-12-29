@@ -6,7 +6,7 @@ namespace Phpromium\Layout\Inline;
 
 use Phpromium\Dom\FormControl;
 use Phpromium\Layout\Box;
-use Phpromium\Layout\ControlText;
+use Phpromium\Layout\Controls\ControlText;
 use Phpromium\Layout\Fragment\BoxFragment;
 use Phpromium\Layout\StyleLength;
 
