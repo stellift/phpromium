@@ -79,6 +79,11 @@ foreach ([
 ] as [$selector, $body, $expected]) {
     $check("selector $selector", $matches($selector, $body), $expected);
 }
+$check('monospace shrinks the default size', $style('', 'font-size', '<div><code id=x></code></div>'), 13.0);
+$check('monospace shrinks relative sizes', $style('div{font-size:2em}code{font-size:1em}', 'font-size', '<div><code id=x></code></div>'), 26.0);
+$check('monospace keeps pixel sizes', $style('div{font-size:20px}', 'font-size', '<div><code id=x></code></div>'), 20.0);
+$check('a second family turns monospace scaling off', $style('code{font-family:monospace,monospace}', 'font-size', '<div><code id=x></code></div>'), 16.0);
+$check('leaving monospace restores the size', $style('b{font-family:serif}', 'font-size', '<code><b id=x></b></code>'), 16.0);
 $check('invalid selector drops only its rule', $style('.a{order:1}.a:bogus,.a{order:2}.a >{order:3}.b::{order:4}', 'order'), '1');
 $check('unknown pseudo-class is invalid', Selector::parseList('a:nope'), null);
 $check('forgiving :is()', $style('.a:is(:bogus,.b){order:5}', 'order'), '5');
