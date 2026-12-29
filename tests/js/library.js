@@ -10,6 +10,18 @@ async function transcript(name, body, expected) {
   expected.forEach((line, index) => check(`${name} ${index + 1}`, lines[index], line));
   check(`${name} length`, lines.length, expected.length);
 }
+check('proxy as a prototype', (() => {
+  const target = {}, kept = [];
+  function Wrapper() {}
+  Wrapper.prototype = new Proxy(target, { set(t, name, value, receiver) { kept.push(receiver !== t); t[name] = value; return true; } });
+  class Base { constructor() { this.a = 1; } }
+  const made = Reflect.construct(class extends Base { constructor() { super(); this.map = { x: 1 }; this.a += 5; } }, [], Wrapper);
+  const plain = Object.create(new Proxy({}, {})), refused = Object.create(new Proxy({}, { set: () => false }));
+  plain.x = 1; plain.x = 2;
+  const own = Object.create(Wrapper.prototype, { v: { value: 1, writable: true } });
+  own.v = 2;
+  return [target, Object.keys(made), kept, Object.keys(plain), plain.x, Reflect.set(refused, 'q', 1), Object.keys(refused), own.v];
+})(), [{ a: 6, map: { x: 1 } }, [], [true, true, true], ['x'], 2, false, [], 2]);
 check('array', [[3, 1, 2].sort(), [10, 9, 1].sort(), [3, 1, 2].sort((a, b) => b - a), [1, 2, 3, 4].splice(1, 2), [1, [2, [3, [4]]]].flat(Infinity), [1, 2, 3].reduceRight((a, b) => a + b), [1, 2, 3].at(-1), [1, 2, 3].indexOf(4), [NaN].includes(NaN), [1, 2, 3].findLast(x => x < 3), [, 1].length], [[1, 2, 3], [1, 10, 9], [3, 2, 1], [2, 3], [1, 2, 3, 4], 6, 3, -1, true, 2, 2]);
 check('array 2', [Array(3).fill(0), Array.from({ length: 3 }, (_, i) => i * i), [1, 2].concat(3, [4, 5]), [1, 2, 3].join('-'), String([1, [2, 3]]), [...'héy'], [...[1, 2].entries()], [3, 1].toSorted()], [[0, 0, 0], [0, 1, 4], [1, 2, 3, 4, 5], '1-2-3', '1,2,3', ['h', 'é', 'y'], [[0, 1], [1, 2]], [1, 3]]);
 check('array length', (() => { const a = [1, 2, 3]; a.length = 1; a[3] = 9; return [a, a.length]; })(), [[1, null, null, 9], 4]);

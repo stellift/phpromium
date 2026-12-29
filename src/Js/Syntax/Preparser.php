@@ -22,7 +22,7 @@ final class Preparser
     private const REGEXP = '~/(?:[^/\\\\\[\n]++|\\\\.|\[(?:[^\]\\\\\n]++|\\\\.)*+\])++/[a-z]*+~A';
     private const TEMPLATE_CHUNK = '~(?:[^`\\\\$]++|\\\\.|\$(?!\{))*+(`|\$\{)~As';
     private const CONTINUES = '~[^\w$)\]}"\'`\s](?<!\+\+|--)\s*+$~D';
-    private const REGEXP_PREFIX = '~(?:^|[^\w$.])(?:return|typeof|case|do|else|in|instanceof|new|delete|void|throw|of|yield|await)$~D';
+    private const REGEXP_PREFIX = '~(?:^|[^\w$.])(?:return|typeof|case|do|else|in|instanceof|new|delete|void|throw|yield|await)$~D';
     private const CONTROL_PREFIX = '~(?:^|[^\w$.])(?:if|while|for|with)$~D';
     private const BLOCK_PREFIX = '~(?:[);{}]|=>|(?:^|[^\w$.])(?:else|do|try|finally))$~D';
     private const LONGEST_KEYWORD = 12;
@@ -30,7 +30,7 @@ final class Preparser
 
     private const KEYWORDS = [
         'function' => 1, 'var' => 2, 'let' => 3, 'const' => 3, 'if' => 4, 'for' => 4, 'while' => 4, 'switch' => 4, 'with' => 4, 'catch' => 5,
-        'super' => 6, 'in' => 7, 'of' => 7, 'new' => 8, 'case' => 9, 'break' => 0, 'class' => 0, 'continue' => 0, 'debugger' => 0, 'default' => 0,
+        'super' => 6, 'in' => 7, 'new' => 8, 'case' => 9, 'break' => 0, 'class' => 0, 'continue' => 0, 'debugger' => 0, 'default' => 0,
         'delete' => 0, 'do' => 0, 'else' => 0, 'export' => 0, 'extends' => 0, 'false' => 0, 'finally' => 0, 'import' => 0, 'instanceof' => 0,
         'null' => 0, 'return' => 0, 'throw' => 0, 'true' => 0, 'try' => 0, 'typeof' => 0, 'void' => 0,
     ];
@@ -139,7 +139,9 @@ final class Preparser
             }
         }
         $keyword = self::KEYWORDS[$name] ?? null;
-        if ($keyword !== null) {
+        if ($name === 'of' && $this->isLoopHead()) {
+            $this->endDeclaration();
+        } elseif ($keyword !== null) {
             $keyword === 0 || $this->visitKeyword($keyword, $this->offset - strlen($name));
         } elseif ($frame->declarationDepth === $this->depth && $frame->expectsDeclarator) {
             $frame->expectsDeclarator = false;
@@ -149,6 +151,13 @@ final class Preparser
         } else {
             $frame->names[$name] = true;
         }
+    }
+
+    private function isLoopHead(): bool
+    {
+        return $this->depth > 0
+            && $this->kinds[$this->depth - 1] === self::CONTROL_PAREN
+            && ($this->frame->declarationDepth !== $this->depth || !$this->frame->expectsDeclarator);
     }
 
     private function visitNamedArrow(string $name, string $suffix): void
@@ -217,7 +226,6 @@ final class Preparser
                 break;
             case 7:
                 $this->endDeclaration();
-                $frame->names['of'] = true;
                 break;
             case 8:
                 if (preg_match('~\s*+\.\s*+target\b~A', $this->source, $match, 0, $this->offset) === 1) {
@@ -456,7 +464,7 @@ final class Preparser
             $last === '}' => preg_match(self::BLOCK_PREFIX, $this->textBefore($this->lastOpening, self::LONGEST_KEYWORD)) === 1,
             $last === ']', $last === '"', $last === "'", $last === '`' => false,
             $last === '+', $last === '-' => !str_ends_with($before, $last . $last),
-            preg_match('~[\w$.\x80-\xff]~', $last) === 1 => preg_match(self::REGEXP_PREFIX, $before) === 1,
+            preg_match('~[\w$.\x80-\xff]~', $last) === 1 => preg_match(self::REGEXP_PREFIX, $before) === 1 || ($this->isLoopHead() && preg_match('~[^\w$.]of$~D', $before) === 1),
             default => true,
         };
     }
