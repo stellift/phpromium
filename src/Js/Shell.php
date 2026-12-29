@@ -29,6 +29,7 @@ final class Shell
         $engine->tiers->isNativeEnabled = !in_array('--no-native', $options, true);
         $engine->tiers->traceOptimizations = in_array('--trace-opt', $options, true);
         $engine->tiers->traceDeoptimizations = in_array('--trace-deopt', $options, true);
+        $engine->parsesLazily = in_array('--lazy', $options, true) ? true : null;
         try {
             $engine->evaluate($source);
         } catch (JsThrow $thrown) {

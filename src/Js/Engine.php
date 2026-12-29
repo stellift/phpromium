@@ -13,6 +13,7 @@ use Phpromium\Js\Runtime\Conversions;
 use Phpromium\Js\Runtime\Inspector;
 use Phpromium\Js\Runtime\Iteration;
 use Phpromium\Js\Runtime\JsArray;
+use Phpromium\Js\Runtime\JsAsyncGenerator;
 use Phpromium\Js\Runtime\JsError;
 use Phpromium\Js\Runtime\JsFunction;
 use Phpromium\Js\Runtime\JsGenerator;
@@ -22,9 +23,11 @@ use Phpromium\Js\Runtime\JsThrow;
 use Phpromium\Js\Runtime\NativeFunction;
 use Phpromium\Js\Runtime\Operators;
 use Phpromium\Js\Runtime\PropertyAccess;
+use Phpromium\Js\Runtime\PropertyDescriptors;
 use Phpromium\Js\Runtime\RuntimeFunctions;
 use Phpromium\Js\Runtime\ScriptAborted;
 use Phpromium\Js\Runtime\ScriptFunction;
+use Phpromium\Js\Runtime\StackTrace;
 use Phpromium\Js\Syntax\Parser;
 use Phpromium\Js\Syntax\SyntaxError;
 
@@ -37,6 +40,7 @@ final class Engine
     public readonly Conversions $conversions;
     public readonly Operators $operators;
     public readonly PropertyAccess $properties;
+    public readonly PropertyDescriptors $descriptors;
     public readonly Iteration $iteration;
     public readonly RuntimeFunctions $runtime;
     public readonly TierManager $tiers;
@@ -44,6 +48,7 @@ final class Engine
 
     public int $depth = 0;
     public int $callBudget = self::LOOP_BUDGET;
+    public ?bool $parsesLazily = null;
     private float $deadline = INF;
 
     /** @var list<Closure> */
@@ -56,6 +61,7 @@ final class Engine
         $this->conversions = new Conversions($this);
         $this->operators = new Operators($this);
         $this->properties = new PropertyAccess($this);
+        $this->descriptors = new PropertyDescriptors($this);
         $this->iteration = new Iteration($this);
         $this->tiers = new TierManager();
         $this->interpreter = new Interpreter($this);
@@ -69,22 +75,33 @@ final class Engine
         return $this->runTask(fn() => $this->compile($source)->call(null, []));
     }
 
-    public function compile(string $source): ScriptFunction
+    public function compile(string $source, bool $returnsCompletion = false): ScriptFunction
     {
         try {
-            $code = new CodeObject(Parser::parseScript($source));
-            $code->ensureBytecode();
-        } catch (SyntaxError|LogicException $error) {
+            $literal = Parser::parseScript($source, $this->parsesLazily);
+            $literal->returnsCompletion = $returnsCompletion;
+            $code = new CodeObject($literal);
+        } catch (SyntaxError $error) {
             $this->throwError('SyntaxError', $error->getMessage());
         }
+        $this->prepare($code);
 
         return new ScriptFunction($this, $code, null);
     }
 
-    /** @param list<string> $parameters */
-    public function createFunction(array $parameters, string $body): ScriptFunction
+    private function prepare(CodeObject $code): void
     {
-        $source = 'function anonymous(' . implode(',', $parameters) . "\n) {\n$body\n}";
+        try {
+            $code->ensureBytecode();
+        } catch (SyntaxError|LogicException $error) {
+            $this->throwError('SyntaxError', $error->getMessage());
+        }
+    }
+
+    /** @param list<string> $parameters */
+    public function createFunction(array $parameters, string $body, string $keyword = 'function'): ScriptFunction
+    {
+        $source = "$keyword anonymous(" . implode(',', $parameters) . "\n) {\n$body\n}";
         $this->compile("($source)");
         $script = $this->compile($source);
 
@@ -170,44 +187,26 @@ final class Engine
         return $this->execute($function, $self, $arguments);
     }
 
-    /** @param list<mixed> $arguments */
-    public function constructScript(ScriptFunction $function, array $arguments, JsObject $newTarget): JsObject
-    {
-        if ($function->code->literal->kind === $function->code->literal::DERIVED_CONSTRUCTOR) {
-            return $this->execute($function, null, $arguments, $newTarget);
-        }
-        $self = $this->newObject([], $this->prototypeFor($newTarget, $this->realm->objectPrototype));
-        $this->initializeFields($function, $self);
-        $result = $this->execute($function, $self, $arguments, $newTarget);
-
-        return $result instanceof JsObject ? $result : $self;
-    }
-
-    public function initializeFields(ScriptFunction $class, JsObject $self): void
-    {
-        foreach ($class->fieldInitializers as $initializer) {
-            $this->execute($initializer, $self, []);
-        }
-    }
-
     public function prototypeFor(?JsObject $newTarget, JsObject $default): JsObject
     {
-        $prototype = $newTarget?->get('prototype');
+        $prototype = $newTarget?->properties['prototype'] ?? $newTarget?->get('prototype');
 
         return $prototype instanceof JsObject ? $prototype : $default;
     }
 
     /** @param list<mixed> $arguments */
-    private function execute(ScriptFunction $function, mixed $self, array $arguments, ?JsObject $newTarget = null): mixed
+    public function execute(ScriptFunction $function, mixed $self, array $arguments, ?JsObject $newTarget = null): mixed
     {
         $code = $function->code;
-        $code->ensureBytecode();
+        if ($code->instructions === null) {
+            $this->prepare($code);
+        }
         $compiled = $code->compiled ?? $this->tiers->onCall($code);
         if ($compiled !== null) {
             return $compiled($this, $function, $self, $arguments, $newTarget, null);
         }
         $registers = $code->registerCount > 0 ? array_fill(0, $code->registerCount, null) : [];
-        foreach ($code->literal->parameters as $index => $_) {
+        for ($index = $code->literal->parameterCount - 1; $index >= 0; $index--) {
             $registers[$index] = $arguments[$index] ?? null;
         }
 
@@ -226,10 +225,10 @@ final class Engine
         return $this->interpreter->run($frame);
     }
 
-    private function startGenerator(ScriptFunction $function, mixed $self, array $arguments): JsGenerator
+    private function startGenerator(ScriptFunction $function, mixed $self, array $arguments): JsGenerator|JsAsyncGenerator
     {
         if ($function->code->literal->isAsync) {
-            $this->throwError('SyntaxError', 'Async generators are not supported');
+            return new JsAsyncGenerator($this, $this->prototypeFor($function, $this->realm->asyncGeneratorPrototype), fn() => $this->execute($function, $self, $arguments));
         }
         $prototype = $this->prototypeFor($function, $this->realm->generatorPrototype);
 
@@ -308,7 +307,7 @@ final class Engine
     {
         $error = new JsError($this->realm->errorPrototypes[$type]);
         $error->define('message', $message, JsObject::HIDDEN);
-        $error->define('stack', "$type: $message", JsObject::HIDDEN);
+        $error->define('stack', "$type: $message" . StackTrace::capture(), JsObject::HIDDEN);
 
         return $error;
     }

@@ -7,8 +7,11 @@ namespace Phpromium\Js;
 use Phpromium\Js\Bytecode\Feedback;
 use Phpromium\Js\Bytecode\Op;
 use Phpromium\Js\Runtime\Conversions;
+use Phpromium\Js\Runtime\GeneratorReturn;
 use Phpromium\Js\Runtime\Hole;
+use Phpromium\Js\Runtime\JsBigInt;
 use Phpromium\Js\Runtime\JsNull;
+use Phpromium\Js\Runtime\JsObject;
 use Phpromium\Js\Runtime\JsThrow;
 use Phpromium\Js\Runtime\Scope;
 
@@ -23,6 +26,7 @@ final class Interpreter
         $operators = $engine->operators;
         $conversions = $engine->conversions;
         $properties = $engine->properties;
+        $global = $engine->realm->global;
 
         $callee = $frame->callee;
         $code = $callee->code;
@@ -50,7 +54,7 @@ final class Interpreter
                             $registers[$a] = $registers[$b];
                             break;
                         case Op::LOAD_GLOBAL:
-                            $registers[$a] = $runtime->loadGlobal($b);
+                            $registers[$a] = $global->properties[$b] ?? $runtime->loadGlobal($b);
                             break;
                         case Op::STORE_GLOBAL:
                             $runtime->storeGlobal($a, $registers[$b], $c);
@@ -218,7 +222,7 @@ final class Interpreter
                             $registers[$a] = $operators->negate($registers[$b]);
                             break;
                         case Op::TO_NUMBER:
-                            $registers[$a] = $conversions->toNumber($registers[$b]);
+                            $registers[$a] = $conversions->toNumeric($registers[$b]);
                             break;
                         case Op::NOT:
                             $registers[$a] = !Conversions::truthy($registers[$b]);
@@ -270,7 +274,8 @@ final class Interpreter
                             continue 2;
 
                         case Op::GET_NAMED:
-                            $registers[$a] = $properties->getNamed($registers[$b], $c);
+                            $object = $registers[$b];
+                            $registers[$a] = $object instanceof JsObject ? $object->properties[$c] ?? $object->get($c) : $properties->getNamed($object, $c);
                             break;
                         case Op::SET_NAMED:
                             $properties->setNamed($registers[$a], $b, $registers[$c]);
@@ -321,6 +326,13 @@ final class Interpreter
                         case Op::NEW_OBJECT:
                             $registers[$a] = $engine->newObject();
                             break;
+                        case Op::NEW_LITERAL:
+                            $fields = [];
+                            foreach ($b as $index => $key) {
+                                $fields[$key] = $registers[$c[$index]];
+                            }
+                            $registers[$a] = $engine->newObject($fields);
+                            break;
                         case Op::NEW_ARRAY:
                             $items = [];
                             foreach ($b as $register) {
@@ -330,6 +342,9 @@ final class Interpreter
                             break;
                         case Op::ARRAY_PUSH:
                             $registers[$a]->items[] = $registers[$b];
+                            break;
+                        case Op::APPEND_HOLE:
+                            $registers[$a]->appendHoles(1);
                             break;
                         case Op::ARRAY_SPREAD:
                             $runtime->spreadInto($registers[$a], $registers[$b]);
@@ -363,7 +378,7 @@ final class Interpreter
                             $registers[$a] = $runtime->newClass($code, $b, $scope, $c !== null, $c === null ? null : $registers[$c], $d);
                             break;
                         case Op::TEMPLATE_OBJECT:
-                            $registers[$a] = $runtime->templateObject($b, $c);
+                            $registers[$a] = $runtime->templateObject($code, $b);
                             break;
                         case Op::CONCAT:
                             $parts = [];
@@ -395,12 +410,48 @@ final class Interpreter
                             $engine->depth = $depth - 1;
                             return $registers[$a];
                         case Op::THROW:
-                            throw new JsThrow($registers[$a]);
+                            throw $registers[$a] instanceof GeneratorReturn ? $registers[$a] : new JsThrow($registers[$a]);
                         case Op::THROW_CONST_ASSIGN:
                             $runtime->throwConstAssign();
-                            // no break
+                            break;
                         case Op::SET_HANDLER:
                             $handler = $a;
+                            break;
+                        case Op::ASYNC_YIELD:
+                            $registers[$a] = $runtime->asyncYield($registers[$b]);
+                            break;
+                        case Op::ASYNC_YIELD_DELEGATE:
+                            $registers[$a] = $runtime->asyncYieldDelegate($registers[$b]);
+                            break;
+                        case Op::GET_ASYNC_ITERATOR:
+                            $registers[$a] = $engine->iteration->openAsync($registers[$b]);
+                            break;
+                        case Op::ASYNC_ITERATOR_NEXT:
+                            $registers[$a] = $registers[$b]->advance();
+                            break;
+                        case Op::UNPACK_ITERATOR_RESULT:
+                            if ($engine->iteration->isDone($registers[$b])) {
+                                $pc = $c;
+                                continue 2;
+                            }
+                            $registers[$a] = $registers[$b]->get('value');
+                            break;
+                        case Op::ASYNC_ITERATOR_CLOSE:
+                            $registers[$a] = $registers[$b]->close();
+                            break;
+                        case Op::RETHROW_RETURN:
+                            if ($registers[$a] instanceof GeneratorReturn) {
+                                throw $registers[$a];
+                            }
+                            break;
+                        case Op::NEW_BIGINT:
+                            $registers[$a] = JsBigInt::parse($b);
+                            break;
+                        case Op::TO_OBJECT:
+                            $registers[$a] = $conversions->toObject($registers[$b]);
+                            break;
+                        case Op::HAS_BINDING:
+                            $registers[$a] = $runtime->hasBinding($registers[$b], $c);
                             break;
                         case Op::YIELD:
                             $registers[$a] = $runtime->yieldValue($registers[$b]);
@@ -414,12 +465,12 @@ final class Interpreter
                     }
                     $pc++;
                 }
-            } catch (JsThrow $thrown) {
+            } catch (JsThrow|GeneratorReturn $thrown) {
                 if ($handler === Frame::NO_HANDLER) {
                     throw $thrown;
                 }
                 $engine->depth = $depth;
-                $exception = $thrown->value;
+                $exception = $thrown instanceof JsThrow ? $thrown->value : $thrown;
                 $pc = $handler;
             }
         }
