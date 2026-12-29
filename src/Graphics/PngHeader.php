@@ -9,7 +9,7 @@ use RuntimeException;
 final class PngHeader
 {
     private const MAX_PIXELS = 8_000_000;
-    private const BIT_DEPTHS = [1, 2, 4, 8];
+    private const BIT_DEPTHS = [1, 2, 4, 8, 16];
 
     public readonly int $bytesPerPixel;
     public readonly int $stride;
@@ -19,6 +19,7 @@ final class PngHeader
         public readonly int $height,
         public readonly int $bitDepth,
         public readonly PngColorType $colorType,
+        public readonly bool $isInterlaced = false,
     ) {
         $bitsPerPixel = $colorType->channels() * $bitDepth;
         $this->bytesPerPixel = max(1, $bitsPerPixel >> 3);
@@ -30,7 +31,8 @@ final class PngHeader
         $fields = $chunk === '' ? false : unpack('Nwidth/Nheight/CbitDepth/CcolorType/Ccompression/Cfilter/Cinterlace', $chunk);
         if (
             $fields === false
-            || $fields['interlace'] !== 0
+            || $fields['interlace'] > 1
+            || $fields['width'] * $fields['height'] === 0
             || !in_array($fields['bitDepth'], self::BIT_DEPTHS, true)
             || $fields['width'] * $fields['height'] > self::MAX_PIXELS
         ) {
@@ -41,6 +43,16 @@ final class PngHeader
             throw new RuntimeException('Invalid PNG');
         }
 
-        return new self($fields['width'], $fields['height'], $fields['bitDepth'], $colorType);
+        return new self($fields['width'], $fields['height'], $fields['bitDepth'], $colorType, $fields['interlace'] === 1);
+    }
+
+    public function withSize(int $width, int $height): self
+    {
+        return new self($width, $height, $this->bitDepth, $this->colorType);
+    }
+
+    public function withByteSamples(): self
+    {
+        return new self($this->width, $this->height, min(8, $this->bitDepth), $this->colorType);
     }
 }
