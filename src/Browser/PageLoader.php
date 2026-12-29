@@ -9,13 +9,14 @@ use Phpromium\Net\HttpClient;
 use Phpromium\Net\Request;
 use Phpromium\Net\Response;
 use Phpromium\Net\Url;
+use Phpromium\Shell\InternalPages;
 use RuntimeException;
 
 final class PageLoader
 {
     public const HOME_URL = 'about:phpromium';
 
-    public function __construct(private readonly HttpClient $client, private readonly bool $isScripting) {}
+    public function __construct(private readonly HttpClient $client, private readonly bool $isScripting, private readonly InternalPages $internalPages) {}
 
     public function load(Request $request, int $width, string $referrer = ''): Page
     {
@@ -26,7 +27,7 @@ final class PageLoader
             [$url, $markup] = $this->fetchMarkup($request);
         } catch (RuntimeException $error) {
             $url = $requested;
-            $markup = '<title>Error</title><body style="font-family:sans-serif;margin:60px"><h1>Something went wrong</h1><p>' . htmlspecialchars($error->getMessage());
+            $markup = $this->internalPages->error($error->getMessage(), $url);
         }
         $fragment = Url::fragment($requested);
         if ($fragment !== '' && !str_contains($url, '#')) {
@@ -39,8 +40,9 @@ final class PageLoader
     /** @return array{string,string} */
     private function fetchMarkup(Request $request): array
     {
-        if (Url::withoutFragment($request->url) === self::HOME_URL) {
-            return [$request->url, file_get_contents(__DIR__ . '/home.html')];
+        $internal = $this->internalPages->find(Url::withoutFragment($request->url));
+        if ($internal !== null) {
+            return [$request->url, $internal];
         }
         $response = $this->client->fetch($request);
 

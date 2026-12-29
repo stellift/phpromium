@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Phpromium\Platform;
 
-use Phpromium\Graphics\Canvas;
-
 interface Display
 {
     public int $width { get; }
@@ -13,7 +11,16 @@ interface Display
 
     public function setTitle(string $title): void;
 
-    public function present(Canvas $canvas): void;
+    /** @param list<string> $rows pixels of an area of the window, all rows of the same width */
+    public function present(array $rows, int $left, int $top): void;
+
+    public function setCursor(Cursor $cursor): void;
+
+    public function requestClipboard(): void;
+
+    public function offerClipboard(string $text): void;
+
+    public function close(): void;
 
     /** @return list<string|int>|null */
     public function nextEvent(float $wait): ?array;

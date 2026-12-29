@@ -12,8 +12,11 @@ enum X11Event: int
     case ButtonPress = 4;
     case ButtonRelease = 5;
     case MotionNotify = 6;
+    case LeaveNotify = 8;
     case Expose = 12;
     case ConfigureNotify = 22;
+    case SelectionRequest = 30;
+    case SelectionNotify = 31;
     case ClientMessage = 33;
 
     private const SENT_BY_CLIENT = 0x80;

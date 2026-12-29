@@ -16,6 +16,10 @@ use Phpromium\Net\Request;
 use Phpromium\Net\Url;
 use Phpromium\Platform\Display;
 use Phpromium\Platform\TimingDisplay;
+use Phpromium\Shell\Command;
+use Phpromium\Shell\CommandKind;
+use Phpromium\Shell\Shell;
+use Phpromium\Shell\Tabs\Tab;
 use Phpromium\Web\ScriptHost;
 use Phpromium\Web\Storage\StorageAreas;
 use RuntimeException;
@@ -37,16 +41,20 @@ final class Browser
     private const ARROW_STEP = 50;
     private const PAGE_OVERLAP = 40;
     private const LEFT_BUTTON = 1;
+    private const MIDDLE_BUTTON = 2;
     private const WHEEL_UP = 4;
     private const WHEEL_DOWN = 5;
     private const WHEEL_LEFT = 6;
     private const WHEEL_RIGHT = 7;
-    private const BACK_BUTTON = 8;
-    private const FORWARD_BUTTON = 9;
 
     private readonly PageLoader $loader;
-    private readonly History $history;
-    private readonly Toolbar $toolbar;
+    private readonly HttpClient $client;
+    private readonly Shell $shell;
+    private Tab $tab;
+    private History $history {
+        get => $this->tab->history;
+    }
+    private string $loadTime = '';
     private Canvas $canvas;
     private ?Display $window = null;
     private ?EventQueue $events = null;
@@ -57,29 +65,32 @@ final class Browser
     private float $nextRepaint = 0;
     private float $nextBusyRepaint = 0;
     private float $scroll = 0;
+    private ?float $restoredScroll = null;
     private bool $isRunning = false;
+    private bool $isShellBusy = false;
+    private bool $isFetching = false;
 
-    public function __construct(private int $width, private int $height, private readonly bool $isScripting)
+    public function __construct(private int $width, int $height, private readonly bool $isScripting, ?Shell $shell = null)
     {
-        $this->loader = new PageLoader(new HttpClient(), $isScripting);
-        $this->history = new History();
+        $this->shell = $shell ?? new Shell($width, $height);
+        $this->tab = $this->shell->tabs->active;
+        $this->client = new HttpClient();
+        $this->loader = new PageLoader($this->client, $isScripting, $this->shell->internalPages);
         $this->storage = new StorageAreas();
-        $this->toolbar = new Toolbar();
-        $this->useSize($width, $height);
+        $this->useViewport();
     }
 
-    private function useSize(int $width, int $height): void
+    private function useViewport(): void
     {
-        $this->width = $width;
-        $this->height = $height;
-        $this->canvas = new Canvas($width, $height);
-        Viewport::$width = $width;
+        $this->width = $this->shell->viewportWidth;
+        $this->canvas = new Canvas($this->width, $this->shell->viewportHeight);
+        Viewport::$width = $this->width;
         Viewport::$height = $this->viewHeight();
     }
 
     private function viewHeight(): int
     {
-        return $this->height - Toolbar::HEIGHT;
+        return $this->canvas->height;
     }
 
     public function screenshot(string $url, string $file): void
@@ -92,26 +103,37 @@ final class Browser
         $this->page->loadImages(microtime(true) + self::SCREENSHOT_TIMEOUT);
         $this->scrollTo($this->scripts?->takeScrollRequest() ?? $this->scroll);
         $this->scrollToAnchor();
+        $this->shell->settle($this->tab, $this->page);
         $start = microtime(true);
         $this->paint();
         $paintTime = (microtime(true) - $start) * 1000;
-        if (@file_put_contents($file, Png::encode($this->width, $this->canvas->rows)) === false) {
+        if (@file_put_contents($file, self::encode($this->shell->compose())) === false) {
             throw new RuntimeException("Could not write $file");
         }
         fprintf(
             STDERR,
             "%s: load %s, paint %d ms, height %d px, peak memory %.1f MB\n",
             $this->page->url,
-            $this->toolbar->status,
+            $this->loadTime,
             $paintTime,
             $this->page->layout->height,
             memory_get_peak_usage(true) / 1048576,
         );
     }
 
+    /** @param list<string> $rows */
+    private static function encode(array $rows): string
+    {
+        return Png::encode(intdiv(strlen($rows[0]), 4), $rows);
+    }
+
     public function run(string $url, Display $display): void
     {
         $this->window = $display;
+        $this->tab = $this->shell->tabs->active;
+        $this->tab->url = $url;
+        $this->shell->attach($display);
+        $this->client->onWait = $this->keepShellAlive(...);
         $this->events = new EventQueue($this->window);
         $this->window->setTitle('phpromium');
         $this->isRunning = true;
@@ -121,17 +143,21 @@ final class Browser
         $hasNewImages = false;
         $lastRepaint = microtime(true);
         while ($this->isRunning) {
-            $hasInput = $this->processEvents($hasPendingImages ? 0 : $this->timeUntilWork());
+            $hasInput = $this->processEvents($hasPendingImages ? 0 : min($this->timeUntilWork(), $this->shell->timeUntilFrame()));
+            $this->shell->tick();
             $this->nextBusyRepaint = max($this->nextBusyRepaint, microtime(true) + self::BUSY_REPAINT_INTERVAL);
             $this->scripts?->runDueTasks();
             $this->followScriptNavigation();
             $isDirty = ($hasInput || microtime(true) >= $this->nextRepaint) && $this->update() || $hasInput;
             if (!$isDirty) {
                 $hasPendingImages = $this->page->loadNextImage($this->scroll);
+                $hasPendingImages || $this->shell->settle($this->tab, $this->page);
+                $hasPendingImages = $hasPendingImages || $this->shell->loadIcon();
                 $hasNewImages = $this->page->takeNewResources() || $hasNewImages;
             }
             if ($hasNewImages && (!$hasPendingImages || microtime(true) - $lastRepaint > self::IMAGE_REPAINT_INTERVAL)) {
                 $this->page->relayout();
+                $this->restoredScroll === null || $this->scrollTo($this->restoredScroll);
                 $hasNewImages = false;
                 $isDirty = true;
                 $lastRepaint = microtime(true);
@@ -159,8 +185,11 @@ final class Browser
                 $this->movePointer(...$motion);
                 $motion = null;
             }
+            if (!in_array($event[0], ['key', 'press', 'release', 'move'], true) && $this->shell->handle($event)) {
+                $this->obeyShell();
+                continue;
+            }
             match ($event[0]) {
-                'quit' => $this->isRunning = false,
                 'resize' => $isResized = true,
                 'key' => $this->pressKey(new Key($event[1], $event[2])),
                 'press' => $this->press($event[1], $event[2], $event[3]),
@@ -168,33 +197,110 @@ final class Browser
                 'move' => $motion = [$event[1], $event[2]],
                 default => null,
             };
-            $isDirty = $isDirty || !in_array($event[0], ['none', 'move', 'release'], true);
+            $isDirty = $isDirty || (!$this->isShellBusy && in_array($event[0], ['key', 'press'], true));
         }
         $motion === null || $this->movePointer(...$motion);
-        if ($isResized) {
-            $this->useSize(max(200, $this->window->width), max(120, $this->window->height));
-            $this->page->resize($this->width);
-            $this->scripts?->dispatchToWindow('resize');
-            $this->scrollTo($this->scroll);
-        }
+        $isResized && $this->shell->resize(max(200, $this->window->width), max(120, $this->window->height));
 
-        return $isDirty;
+        return $this->followViewport() || $isDirty;
+    }
+
+    private function followViewport(): bool
+    {
+        if ($this->shell->viewportWidth === $this->canvas->width && $this->shell->viewportHeight === $this->canvas->height) {
+            return false;
+        }
+        $this->useViewport();
+        $this->page->resize($this->width);
+        $this->scripts?->dispatchToWindow('resize');
+        $this->scrollTo($this->scroll);
+
+        return true;
+    }
+
+    private function keepShellAlive(): void
+    {
+        $this->events->handleArrived($this->shell->handle(...));
+        $this->shell->tick();
+        if ($this->isFetching && $this->isLeavingPage()) {
+            throw new LoadInterrupted('Page load stopped by the user');
+        }
+    }
+
+    private function isLeavingPage(): bool
+    {
+        return $this->shell->hasCommand() || $this->shell->tabs->active !== $this->tab;
+    }
+
+    private function obeyShell(): void
+    {
+        while ($this->isRunning || $this->window === null) {
+            $command = $this->shell->takeCommand();
+            if ($this->shell->tabs->active !== $this->tab) {
+                $this->switchTab($this->shell->tabs->active);
+            } elseif ($command !== null) {
+                $this->obey($command);
+            } else {
+                return;
+            }
+        }
+    }
+
+    private function obey(Command $command): void
+    {
+        match ($command->kind) {
+            CommandKind::Open => $this->navigate(new Request($command->url)),
+            CommandKind::Travel => $this->travel($command->steps),
+            CommandKind::Reload => $this->reload(),
+            CommandKind::Quit => $this->quit(),
+        };
+    }
+
+    private function quit(): void
+    {
+        $this->isRunning = false;
+        $this->shell->close();
+    }
+
+    private function switchTab(Tab $tab): void
+    {
+        if ($this->page !== null) {
+            $this->tab->scroll = $this->scroll;
+            $this->shell->suspend($this->tab, $this->canvas);
+            $this->scripts?->dispatchToWindow('pagehide');
+            $this->input?->forgetPointer();
+        }
+        $this->tab = $tab;
+        $this->scripts = $this->input = $this->page = null;
+        $this->shell->showSnapshot($tab);
+        $this->shell->tick();
+        gc_collect_cycles();
+        $scroll = $tab->scroll;
+        $this->navigate(new Request($tab->url), $tab->history->length() === 0);
+        if ($this->tab === $tab && $this->page !== null && $scroll > 0) {
+            $this->restoredScroll = $scroll;
+            $this->scrollTo($scroll);
+        }
+        $this->page === null || $this->paint();
     }
 
     private function stayResponsive(): void
     {
         $isDirty = false;
-        $isLeaving = false;
-        $this->events->handleArrived(function (array $event) use (&$isDirty, &$isLeaving): bool {
-            $isLeaving = $isLeaving || $this->leavesPage($event);
-            $isConsumed = !$isLeaving && $this->handleWithoutScripts($event);
-            $isDirty = $isDirty || $isConsumed;
+        $this->events->handleArrived(function (array $event) use (&$isDirty): bool {
+            if ($this->shell->handle($event)) {
+                return true;
+            }
+            $isScrolling = $event[0] === 'press' && $event[1] >= self::WHEEL_UP && $event[1] <= self::WHEEL_RIGHT;
+            $isScrolling && $this->press($event[1], $event[2], $event[3]);
+            $isDirty = $isDirty || $isScrolling;
 
-            return $isConsumed;
+            return $isScrolling;
         });
         $isDirty = $this->updateWhileBusy() || $isDirty;
         $isDirty && $this->paint();
-        $isLeaving && $this->scripts->interrupt('Script stopped because the page is being left');
+        $this->shell->tick();
+        $this->isLeavingPage() && $this->scripts->interrupt('Script stopped because the page is being left');
     }
 
     private function updateWhileBusy(): bool
@@ -215,44 +321,6 @@ final class Browser
         return $isUpdated;
     }
 
-    /** @param list<string|int> $event */
-    private function leavesPage(array $event): bool
-    {
-        if ($event[0] === 'press' && $event[1] === self::LEFT_BUTTON && $event[3] < Toolbar::HEIGHT) {
-            return Toolbar::controlAt($event[2]) === Toolbar::RELOAD;
-        }
-        $key = $event[0] === 'key' ? new Key($event[1], $event[2]) : null;
-
-        return $event[0] === 'quit' || ($key !== null && match (true) {
-            $key->hasControl => $key->is('q') || $key->is('w') || $key->is('r'),
-            $key->symbol === Key::F5 => true,
-            default => $this->toolbar->isFocused && $key->isEnter(),
-        });
-    }
-
-    /** @param list<string|int> $event */
-    private function handleWithoutScripts(array $event): bool
-    {
-        if ($event[0] === 'expose') {
-            return true;
-        }
-        if ($event[0] === 'press' && $event[1] >= self::WHEEL_UP && $event[1] <= self::WHEEL_RIGHT) {
-            $this->press($event[1], $event[2], $event[3]);
-            return true;
-        }
-        if ($event[0] === 'press' && $event[1] === self::LEFT_BUTTON && $event[3] < Toolbar::HEIGHT && Toolbar::controlAt($event[2]) === Toolbar::ADDRESS) {
-            $this->toolbar->focus();
-            return true;
-        }
-        $key = $event[0] === 'key' ? new Key($event[1], $event[2]) : null;
-        if ($key === null || $key->hasControl || $key->hasAlt || !$this->toolbar->isFocused) {
-            return false;
-        }
-        $this->typeInToolbar($key);
-
-        return true;
-    }
-
     private function update(): bool
     {
         $isChanged = $this->scripts?->consumeChanges() ?? false;
@@ -267,9 +335,7 @@ final class Browser
         $this->scripts?->refreshLayout();
         $this->scrollTo($this->scripts?->takeScrollRequest() ?? $this->scroll);
         $this->window?->setTitle("{$this->page->title} - phpromium");
-        if (!$this->toolbar->isFocused) {
-            $this->toolbar->address = $this->page->url;
-        }
+        $this->shell->describe($this->tab, $this->page);
         $end = microtime(true);
         $this->nextRepaint = $end + ($end - $start) * self::REPAINT_COST_FACTOR;
 
@@ -295,17 +361,17 @@ final class Browser
     private function navigate(Request $request, bool $isNewEntry = true): void
     {
         $start = microtime(true);
-        $this->toolbar->address = $request->url;
-        $this->toolbar->blur();
-        if ($this->window !== null && $this->page !== null) {
-            $this->toolbar->status = 'Loading…';
-            $this->paint();
-        }
         $referrer = $this->page !== null && Url::isHttp($this->page->url) ? $this->page->url : '';
         $this->scripts?->dispatchToWindow('pagehide');
+        $this->shell->startLoading($this->tab, $request->url);
+        $page = $this->fetch($request, $referrer);
+        if ($page === null) {
+            return;
+        }
         $this->input?->forgetPointer();
         $this->scripts = null;
-        $this->page = $this->loader->load($request, $this->width, $referrer);
+        $this->page = $page;
+        $this->restoredScroll = null;
         $this->window instanceof TimingDisplay && $this->window->report('HTML received');
         $isNewEntry ? $this->history->push($this->page->url, $this->page) : $this->history->replace($this->page->url, $this->page);
         $this->scroll = 0;
@@ -320,16 +386,29 @@ final class Browser
             $this->input = new PageInput($this->page, null);
         }
         $this->update();
-        $this->toolbar->address = $this->page->url;
-        $this->toolbar->status = sprintf('%d ms', (microtime(true) - $start) * 1000);
+        $this->loadTime = sprintf('%d ms', (microtime(true) - $start) * 1000);
+        $this->shell->finishLoading($this->tab, $this->page, $this->loadTime);
         $this->window?->setTitle("{$this->page->title} - phpromium");
         $this->scrollToAnchor();
         $this->followScriptNavigation();
     }
 
+    private function fetch(Request $request, string $referrer): ?Page
+    {
+        $this->isFetching = $this->window !== null;
+        try {
+            return $this->loader->load($request, $this->width, $referrer);
+        } catch (LoadInterrupted) {
+            $this->shell->stopLoading($this->tab, $this->page->url ?? $request->url);
+            return null;
+        } finally {
+            $this->isFetching = false;
+        }
+    }
+
     private function reload(): void
     {
-        $this->navigate(new Request($this->page->url), false);
+        $this->navigate(new Request($this->page->url ?? $this->tab->url), false);
     }
 
     private function travel(int $steps): void
@@ -342,12 +421,12 @@ final class Browser
         if ($entry === null) {
             return;
         }
-        if (!$entry->belongsTo($this->page)) {
+        if ($this->page === null || !$entry->belongsTo($this->page)) {
             $this->navigate(new Request($entry->url), false);
             return;
         }
         $previous = $this->page->url;
-        $this->page->url = $this->toolbar->address = $entry->url;
+        $this->page->url = $entry->url;
         $this->scripts?->dispatchToWindow('popstate', ['state' => $entry->state ?? JsNull::Null]);
         $this->announceFragment($previous);
         $this->update();
@@ -369,7 +448,7 @@ final class Browser
             return;
         }
         if (!preg_match('~^(https?|file|about|data):~i', $url)) {
-            $this->toolbar->status = 'unsupported';
+            $this->shell->setStatus('unsupported');
             return;
         }
         if (!str_contains($url, '#') || Url::withoutFragment($url) !== Url::withoutFragment($previous)) {
@@ -377,7 +456,7 @@ final class Browser
             $this->navigate(new Request($url), !$isReplacing);
             return;
         }
-        $this->page->url = $this->toolbar->address = $url;
+        $this->page->url = $url;
         $isReplacing || $url === $previous ? $this->history->replace($url, $this->page) : $this->history->push($url, $this->page);
         $this->scrollToAnchor();
         $this->announceFragment($previous);
@@ -400,52 +479,21 @@ final class Browser
     private function paint(): void
     {
         if ($this->page !== null) {
-            (new Painter($this->canvas, Toolbar::HEIGHT))->paint($this->page, $this->scroll);
+            (new Painter($this->canvas, 0))->paint($this->page, $this->scroll);
+            $this->shell->describe($this->tab, $this->page);
+            $this->shell->presentPage($this->canvas);
         }
-        $this->toolbar->paint($this->canvas, $this->history);
-        $this->window?->present($this->canvas);
     }
 
     private function pressKey(Key $key): void
     {
-        if ($key->hasControl) {
-            $this->pressShortcut($key);
-        } elseif ($key->hasAlt && ($key->symbol === Key::LEFT || $key->symbol === Key::RIGHT)) {
-            $this->travel($key->symbol === Key::LEFT ? -1 : 1);
-        } elseif ($key->symbol === Key::F5) {
-            $this->reload();
-        } elseif ($this->toolbar->isFocused) {
-            $this->typeInToolbar($key);
+        $this->isShellBusy = $this->shell->pressKey($key);
+        if ($this->isShellBusy) {
+            $this->obeyShell();
+        } elseif ($key->hasControl) {
+            $this->input->keyDown($key);
         } else {
             $this->pressKeyInPage($key);
-        }
-    }
-
-    private function pressShortcut(Key $key): void
-    {
-        if ($key->is('q') || $key->is('w')) {
-            $this->isRunning = false;
-        } elseif ($key->is('l')) {
-            $this->input->focus(null);
-            $this->toolbar->focus();
-        } elseif ($key->is('r')) {
-            $this->reload();
-        } else {
-            $this->input->keyDown($key);
-        }
-    }
-
-    private function typeInToolbar(Key $key): void
-    {
-        if ($key->isEnter()) {
-            $this->navigate(new Request(Url::fromUserInput($this->toolbar->address)));
-        } elseif ($key->symbol === Key::ESCAPE) {
-            $this->toolbar->blur();
-            $this->toolbar->address = $this->page->url;
-        } elseif ($key->symbol === Key::BACKSPACE) {
-            $this->toolbar->erase();
-        } else {
-            $this->toolbar->type($key->text);
         }
     }
 
@@ -497,6 +545,7 @@ final class Browser
     private function scrollBy(float $distance): void
     {
         if ($distance != 0) {
+            $this->restoredScroll = null;
             $this->scrollTo($this->scroll + $distance);
             $this->scripts?->announceScroll($this->page->document);
         }
@@ -504,14 +553,20 @@ final class Browser
 
     private function press(int $button, int $x, int $y): void
     {
+        $this->isShellBusy = $this->shell->press($button, $x, $y);
+        if ($this->isShellBusy) {
+            $this->obeyShell();
+            return;
+        }
+        $x -= $this->shell->page->left;
+        $y -= $this->shell->page->top;
         match ($button) {
-            self::LEFT_BUTTON => $y < Toolbar::HEIGHT ? $this->pressToolbar($x) : $this->pressPage($x, $y - Toolbar::HEIGHT),
+            self::LEFT_BUTTON => $this->pressPage($x, $y),
+            self::MIDDLE_BUTTON => $this->openInBackground($x, $y),
             self::WHEEL_UP => $this->turnWheel($x, $y, 0, -self::WHEEL_STEP),
             self::WHEEL_DOWN => $this->turnWheel($x, $y, 0, self::WHEEL_STEP),
             self::WHEEL_LEFT => $this->turnWheel($x, $y, -self::WHEEL_STEP, 0),
             self::WHEEL_RIGHT => $this->turnWheel($x, $y, self::WHEEL_STEP, 0),
-            self::BACK_BUTTON => $this->travel(-1),
-            self::FORWARD_BUTTON => $this->travel(1),
             default => null,
         };
     }
@@ -524,15 +579,15 @@ final class Browser
 
     private function movePointer(int $x, int $y): void
     {
-        if ($y >= Toolbar::HEIGHT) {
-            $y -= Toolbar::HEIGHT;
+        if (!$this->shell->movePointer($x, $y)) {
+            $x -= $this->shell->page->left;
+            $y -= $this->shell->page->top;
             $this->input->move($this->nodeAt($x, $y), $this->position($x, $y));
         }
     }
 
     private function pressPage(int $x, int $y): void
     {
-        $this->toolbar->blur();
         $this->input->press($this->nodeAt($x, $y), $this->position($x, $y));
         $this->followScriptNavigation();
         $this->update();
@@ -540,10 +595,11 @@ final class Browser
 
     private function release(int $button, int $x, int $y): void
     {
-        if ($button !== self::LEFT_BUTTON || $y < Toolbar::HEIGHT) {
+        if ($this->shell->release() || $button !== self::LEFT_BUTTON) {
             return;
         }
-        $y -= Toolbar::HEIGHT;
+        $x -= $this->shell->page->left;
+        $y -= $this->shell->page->top;
         $clicked = $this->input->release($this->nodeAt($x, $y), $this->position($x, $y));
         if ($clicked !== null && $this->scripts === null) {
             $this->activate($clicked);
@@ -554,8 +610,7 @@ final class Browser
 
     private function turnWheel(int $x, int $y, float $dx, float $dy): void
     {
-        $target = $y < Toolbar::HEIGHT ? null : $this->nodeAt($x, $y - Toolbar::HEIGHT);
-        $scroller = $target === null ? null : $this->page->layout->scrollInnermost($target, $dx, $dy);
+        $scroller = $this->page->layout->scrollInnermost($this->nodeAt($x, $y), $dx, $dy);
         if ($scroller === null) {
             $this->scrollBy($dy);
         } else {
@@ -568,15 +623,14 @@ final class Browser
         return HitTester::find($this->page->layout->items, $x, $y + $this->scroll, $this->scroll) ?? $this->page->root();
     }
 
-    private function pressToolbar(int $x): void
+    private function openInBackground(int $x, int $y): void
     {
-        $this->input->focus(null);
-        match (Toolbar::controlAt($x)) {
-            Toolbar::BACK => $this->travel(-1),
-            Toolbar::FORWARD => $this->travel(1),
-            Toolbar::RELOAD => $this->reload(),
-            Toolbar::ADDRESS => $this->toolbar->focus(),
-        };
+        $link = $this->nodeAt($x, $y)->closest('a');
+        $reference = $link?->attribute('href');
+        $url = $reference === null ? '' : Url::resolve($this->page->baseUrl, $reference);
+        if (Url::isHttp($url) || (Url::isLocalFile($url) && Url::isLocalFile($this->page->url))) {
+            $this->shell->open(new Tab($url, trim($link->textContent())), false);
+        }
     }
 
     private function activate(Node $target): void

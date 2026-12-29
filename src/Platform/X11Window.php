@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Phpromium\Platform;
 
-use Phpromium\Graphics\Canvas;
 use RuntimeException;
 
 final class X11Window implements Display
@@ -21,10 +20,13 @@ final class X11Window implements Display
     private const KEY_PRESS_MASK = 0x1;
     private const BUTTON_PRESS_MASK = 0x4;
     private const BUTTON_RELEASE_MASK = 0x8;
+    private const LEAVE_WINDOW_MASK = 0x20;
     private const POINTER_MOTION_MASK = 0x40;
     private const EXPOSURE_MASK = 0x8000;
     private const STRUCTURE_NOTIFY_MASK = 0x20000;
     private const Z_PIXMAP = 2;
+    private const CURSOR_ATTRIBUTE = 0x4000;
+    private const WHITE = 0xffff;
 
     private const ATOM_TYPE = 4;
     private const STRING_TYPE = 31;
@@ -38,6 +40,9 @@ final class X11Window implements Display
     private readonly int $deleteWindowAtom;
     private readonly int $titleAtom;
     private readonly int $utf8StringAtom;
+    private readonly Clipboard $clipboard;
+    /** @var array<int,int> */
+    private array $cursors = [];
 
     public function __construct(public int $width, public int $height)
     {
@@ -50,13 +55,14 @@ final class X11Window implements Display
         $this->graphicsContext = $setup->resourceBase + 1;
         $this->createWindow($setup->rootWindow);
         $this->describeWindow();
+        $this->clipboard = new Clipboard($this->connection, $this->window, $this->utf8StringAtom);
         $this->keyboard = KeyboardMap::load($this->connection);
         $this->connection->request(X11Request::MapWindow, 0, pack('V', $this->window));
     }
 
     private function createWindow(int $parent): void
     {
-        $eventMask = self::KEY_PRESS_MASK | self::BUTTON_PRESS_MASK | self::BUTTON_RELEASE_MASK | self::POINTER_MOTION_MASK | self::EXPOSURE_MASK | self::STRUCTURE_NOTIFY_MASK;
+        $eventMask = self::KEY_PRESS_MASK | self::BUTTON_PRESS_MASK | self::BUTTON_RELEASE_MASK | self::LEAVE_WINDOW_MASK | self::POINTER_MOTION_MASK | self::EXPOSURE_MASK | self::STRUCTURE_NOTIFY_MASK;
         $geometry = pack('vvvvv', 0, 0, $this->width, $this->height, 0);
         $this->connection->request(
             X11Request::CreateWindow,
@@ -81,9 +87,7 @@ final class X11Window implements Display
 
     private function changeProperty(int $property, int $type, int $bitsPerItem, string $data): void
     {
-        $itemCount = intdiv(strlen($data) * 8, $bitsPerItem);
-        $header = pack('VVVCx3V', $this->window, $property, $type, $bitsPerItem, $itemCount);
-        $this->connection->request(X11Request::ChangeProperty, 0, $header . $data);
+        $this->connection->changeProperty($this->window, $property, $type, $bitsPerItem, $data);
     }
 
     public function setTitle(string $title): void
@@ -91,20 +95,57 @@ final class X11Window implements Display
         $this->changeProperty($this->titleAtom, $this->utf8StringAtom, 8, substr($title, 0, self::MAX_TITLE_LENGTH));
     }
 
-    public function present(Canvas $canvas): void
+    public function present(array $rows, int $left, int $top): void
     {
+        $width = intdiv(strlen($rows[0] ?? ''), self::BYTES_PER_PIXEL);
+        if ($width === 0) {
+            return;
+        }
         $availableSize = self::MAX_REQUEST_SIZE - self::PUT_IMAGE_HEADER_SIZE;
-        $rowsPerRequest = max(1, intdiv($availableSize, $canvas->width * self::BYTES_PER_PIXEL));
-        for ($top = 0; $top < $canvas->height; $top += $rowsPerRequest) {
-            $this->putRows(array_slice($canvas->rows, $top, $rowsPerRequest), $canvas->width, $top);
+        $rowsPerRequest = max(1, intdiv($availableSize, $width * self::BYTES_PER_PIXEL));
+        for ($start = 0, $count = count($rows); $start < $count; $start += $rowsPerRequest) {
+            $this->putRows(array_slice($rows, $start, $rowsPerRequest), $width, $left, $top + $start);
         }
     }
 
+    public function setCursor(Cursor $cursor): void
+    {
+        $this->cursors[$cursor->value] ??= $this->createCursor($cursor->value);
+        $this->connection->request(X11Request::ChangeWindowAttributes, 0, pack('V3', $this->window, self::CURSOR_ATTRIBUTE, $this->cursors[$cursor->value]));
+    }
+
+    private function createCursor(int $glyph): int
+    {
+        $font = $this->window + 2;
+        if ($this->cursors === []) {
+            $this->connection->request(X11Request::OpenFont, 0, pack('Vvx2', $font, strlen('cursor')) . 'cursor');
+        }
+        $cursor = $font + 1 + count($this->cursors);
+        $this->connection->request(X11Request::CreateGlyphCursor, 0, pack('V3v8', $cursor, $font, $font, $glyph, $glyph + 1, 0, 0, 0, self::WHITE, self::WHITE, self::WHITE));
+
+        return $cursor;
+    }
+
+    public function requestClipboard(): void
+    {
+        $this->clipboard->request();
+    }
+
+    public function offerClipboard(string $text): void
+    {
+        $this->clipboard->offer($text);
+    }
+
+    public function close(): void
+    {
+        $this->connection->close();
+    }
+
     /** @param list<string> $rows */
-    private function putRows(array $rows, int $width, int $top): void
+    private function putRows(array $rows, int $width, int $left, int $top): void
     {
         $target = pack('VV', $this->window, $this->graphicsContext);
-        $area = pack('vvvvCCx2', $width, count($rows), 0, $top, 0, self::SUPPORTED_DEPTH);
+        $area = pack('vvvvCCx2', $width, count($rows), $left, $top, 0, self::SUPPORTED_DEPTH);
         $this->connection->request(X11Request::PutImage, self::Z_PIXMAP, $target . $area . implode('', $rows));
     }
 
@@ -122,8 +163,11 @@ final class X11Window implements Display
             X11Event::ButtonPress => ['press', ord($packet[1]), ...self::position($packet)],
             X11Event::ButtonRelease => ['release', ord($packet[1]), ...self::position($packet)],
             X11Event::MotionNotify => ['move', ...self::position($packet)],
+            X11Event::LeaveNotify => ['leave'],
             X11Event::Expose => ['expose'],
             X11Event::ConfigureNotify => $this->resizeEvent($packet),
+            X11Event::SelectionNotify => ['paste', $this->clipboard->receive($packet)],
+            X11Event::SelectionRequest => $this->shareClipboard($packet),
             X11Event::ClientMessage => $this->clientMessageEvent($packet),
             default => ['none'],
         };
@@ -139,6 +183,14 @@ final class X11Window implements Display
     private static function reportError(string $packet): array
     {
         fprintf(STDERR, "X11 error %d (opcode %d)\n", ord($packet[1]), ord($packet[10]));
+
+        return ['none'];
+    }
+
+    /** @return array{string} */
+    private function shareClipboard(string $packet): array
+    {
+        $this->clipboard->answer($packet);
 
         return ['none'];
     }

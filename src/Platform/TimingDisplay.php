@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Phpromium\Platform;
 
-use Phpromium\Graphics\Canvas;
-
 final class TimingDisplay implements Display
 {
     private const QUIET_TIME = 3.0;
@@ -27,6 +25,7 @@ final class TimingDisplay implements Display
     {
         $this->start = $this->lastWork = microtime(true);
         $this->processorTime = self::usedProcessorTime();
+        $this->rows = array_fill(0, $height, str_repeat("\xff", $width * self::BYTES_PER_PIXEL));
     }
 
     public function setTitle(string $title): void {}
@@ -36,31 +35,40 @@ final class TimingDisplay implements Display
         printf("%8.0f ms  %s\n", (microtime(true) - $this->start) * 1000, $milestone);
     }
 
-    public function present(Canvas $canvas): void
+    public function setCursor(Cursor $cursor): void {}
+
+    public function requestClipboard(): void {}
+
+    public function offerClipboard(string $text): void {}
+
+    public function close(): void {}
+
+    public function present(array $rows, int $left, int $top): void
     {
-        $change = $this->changedShare($canvas->rows);
+        $before = array_slice($this->rows, $top, count($rows));
+        $change = $this->changedShare($rows, $before);
         if ($change < self::NOTICEABLE_CHANGE) {
             return;
         }
         $this->report(sprintf('%s, %.0f%% of the window changed', $this->hasPainted ? 'paint' : 'first paint', $change * 100));
         $this->hasPainted = true;
-        $this->rows = $canvas->rows;
+        array_splice($this->rows, $top, count($rows), $rows);
     }
 
-    /** @param list<string> $rows */
-    private function changedShare(array $rows): float
+    /**
+     * @param list<string> $rows
+     * @param list<string> $before
+     */
+    private function changedShare(array $rows, array $before): float
     {
-        $changed = $total = 0;
-        $blank = str_repeat("\xff", $this->width * self::BYTES_PER_PIXEL);
-        for ($y = 0; $y < $this->height; $y += self::SAMPLE_STEP) {
-            $total += $this->width;
-            $previous = $this->rows[$y] ?? $blank;
-            if ($rows[$y] !== $previous) {
-                $changed += count(array_filter(unpack('V*', $rows[$y] ^ $previous)));
+        $changed = 0;
+        for ($y = 0; $y < count($rows); $y += self::SAMPLE_STEP) {
+            if ($rows[$y] !== $before[$y]) {
+                $changed += count(array_filter(unpack('V*', $rows[$y] ^ $before[$y])));
             }
         }
 
-        return max(0, $changed) / $total;
+        return $changed * self::SAMPLE_STEP / ($this->width * $this->height);
     }
 
     public function nextEvent(float $wait): ?array

@@ -89,6 +89,17 @@ final class X11Connection
         return unpack('V', $this->awaitReply(), 8)[1];
     }
 
+    public function changeProperty(int $window, int $property, int $type, int $bitsPerItem, string $data): void
+    {
+        $itemCount = intdiv(strlen($data) * 8, $bitsPerItem);
+        $this->request(X11Request::ChangeProperty, 0, pack('VVVCx3V', $window, $property, $type, $bitsPerItem, $itemCount) . $data);
+    }
+
+    public function close(): void
+    {
+        fclose($this->socket);
+    }
+
     public function nextPacket(float $wait): ?string
     {
         if ($this->pendingEvents !== []) {
