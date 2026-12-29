@@ -31,7 +31,7 @@ final class VerticalAlignment
 
     public static function inlineShift(Box $box, InlineMetrics $metrics, InlineState $parent): float
     {
-        return self::shift($box, $parent, $metrics->contentAscent, $metrics->contentAscent + $metrics->contentDescent);
+        return self::shift($box, $parent, $metrics->ascent, $metrics->ascent + $metrics->descent);
     }
 
     public static function atomicTop(Box $box, InlineState $parent, float $baseline, float $height): float
@@ -46,7 +46,7 @@ final class VerticalAlignment
 
         return $parent->shift + match ($keyword) {
             'baseline', 'top', 'bottom', 'initial', 'unset', 'inherit' => 0.0,
-            'middle' => $baseline - $height / 2 - round($parent->metrics->font->xHeight * $size / 2),
+            'middle' => $baseline - $height / 2 - $parent->metrics->font->xHeight * $size / 2,
             'super' => -$size / self::SUPERSCRIPT_RISE - 1,
             'sub' => $size / self::SUBSCRIPT_DROP + 1,
             'text-top' => $baseline - $parent->metrics->contentAscent,
