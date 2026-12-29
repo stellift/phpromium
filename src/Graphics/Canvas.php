@@ -9,6 +9,7 @@ use Closure;
 final class Canvas
 {
     private const BYTES_PER_PIXEL = 4;
+    private const MIN_TEXT_SIZE = 0.5;
     private const MAX_IMAGE_WIDTH = 4000;
     private const MAX_IMAGE_HEIGHT = 8000;
 
@@ -108,6 +109,9 @@ final class Canvas
     {
         [$x, $baseline] = $this->transform->apply($x, $baseline);
         $scale = $this->transform->d;
+        if ($size * abs($scale) < self::MIN_TEXT_SIZE) {
+            return;
+        }
         TextRenderer::draw($this, $x, (int) floor($baseline + 0.5), $text, $font, $size * $scale, $color, $letterSpacing * $scale);
     }
 
