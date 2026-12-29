@@ -13,14 +13,25 @@ final class FunctionLiteral
     public const CONSTRUCTOR = 'constructor';
     public const DERIVED_CONSTRUCTOR = 'derivedConstructor';
 
-    public StaticScope $scope;
+    public ?StaticScope $scope = null;
+    public ?StaticScope $outerScope = null;
     /** @var list<array> */
     public array $parameters = [];
     /** @var list<array> */
     public array $body = [];
     public bool $isStrict = false;
+    public bool $isParsed = true;
+    public bool $returnsCompletion = false;
+    public bool $isImplicitConstructor = false;
+    public ?string $selfName = null;
     public ?Variable $selfReference = null;
-    public string $sourceText = '';
+    public int $parameterCount = 0;
+    public int $parametersStart = 0;
+    private int $arity = PreparsedFunction::UNKNOWN_ARITY;
+
+    private ?ScriptSource $source = null;
+    private int $start = 0;
+    private int $end = 0;
 
     public function __construct(
         public string $name,
@@ -44,7 +55,43 @@ final class FunctionLiteral
         return $this->isClassConstructor() || ($this->kind === self::NORMAL && !$this->isAsync && !$this->isGenerator);
     }
 
+    public function locate(ScriptSource $source, int $start, int $end): void
+    {
+        [$this->source, $this->start, $this->end] = [$source, $start, $end];
+    }
+
+    public function sourceText(): string
+    {
+        return $this->source === null ? '' : substr($this->source->text, $this->start, $this->end - $this->start);
+    }
+
+    public function defer(PreparsedFunction $function, int $parametersStart, StaticScope $outerScope): void
+    {
+        $this->isParsed = false;
+        $this->arity = $function->arity;
+        $this->parametersStart = $parametersStart;
+        $this->outerScope = $outerScope;
+    }
+
+    public function ensureParsed(): void
+    {
+        if (!$this->isParsed) {
+            Parser::parseDeferred($this, $this->source);
+            $this->isParsed = true;
+        }
+    }
+
     public function arity(): int
+    {
+        if ($this->arity === PreparsedFunction::UNKNOWN_ARITY) {
+            $this->ensureParsed();
+            $this->arity = $this->countRequiredParameters();
+        }
+
+        return $this->arity;
+    }
+
+    private function countRequiredParameters(): int
     {
         foreach ($this->parameters as $index => $parameter) {
             if ($parameter['type'] === 'AssignmentPattern' || $parameter['type'] === 'RestElement') {
@@ -53,5 +100,13 @@ final class FunctionLiteral
         }
 
         return count($this->parameters);
+    }
+
+    public function releaseSyntax(): void
+    {
+        $this->arity();
+        $this->scope?->keepCaptured();
+        $this->parameters = $this->body = [];
+        $this->scope = $this->outerScope = $this->selfReference = null;
     }
 }

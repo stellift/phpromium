@@ -10,16 +10,24 @@ final class StaticScope
     public const ARGUMENTS = 'arguments';
     public const NEW_TARGET = 'new.target';
     public const HOME_OBJECT = '%home';
+    public const WITH_OBJECT = '%with';
     private const IMPLICIT = [self::THIS => true, self::ARGUMENTS => true, self::NEW_TARGET => true, self::HOME_OBJECT => true];
 
     /** @var array<string,Variable> */
     public array $variables = [];
+    /** @var array<string,bool> whether each unresolved name comes from an inner function */
+    public array $references = [];
+    public int $heapSize = 0;
+    public readonly bool $isInsideWith;
 
     public function __construct(
         public readonly ?StaticScope $parent,
         public readonly FunctionLiteral $function,
         public readonly bool $isFunctionScope = false,
-    ) {}
+        public readonly bool $isWith = false,
+    ) {
+        $this->isInsideWith = $isWith || ($parent !== null && $parent->isInsideWith);
+    }
 
     public function declare(string $name, string $kind, int $position): Variable
     {
@@ -55,6 +63,24 @@ final class StaticScope
         return null;
     }
 
+    public function refer(string $name, bool $isInnerFunction = false): void
+    {
+        $this->references[$name] = $isInnerFunction || ($this->references[$name] ?? false);
+    }
+
+    public function resolveReferences(bool $isOutermost): void
+    {
+        foreach ($this->references as $name => $isInnerFunction) {
+            $variable = $this->variables[$name] ?? $this->declareImplicit($name);
+            if ($variable !== null) {
+                $variable->captured = $variable->captured || $isInnerFunction;
+            } elseif (!$isOutermost) {
+                $this->parent?->refer($name, $isInnerFunction || $this->isFunctionScope);
+            }
+        }
+        $this->references = [];
+    }
+
     public function isScript(): bool
     {
         return $this->isFunctionScope && $this->function->kind === FunctionLiteral::SCRIPT;
@@ -68,7 +94,23 @@ final class StaticScope
     /** @return list<Variable> */
     public function capturedVariables(): array
     {
-        return array_values(array_filter($this->variables, fn(Variable $variable) => $variable->captured && !$this->isGlobal($variable)));
+        $captured = [];
+        foreach ($this->variables as $variable) {
+            if ($variable->captured && !$this->isGlobal($variable)) {
+                $captured[] = $variable;
+            }
+        }
+
+        return $captured;
+    }
+
+    public function keepCaptured(): void
+    {
+        foreach ($this->variables as $name => $variable) {
+            if (!$variable->captured) {
+                unset($this->variables[$name]);
+            }
+        }
     }
 
     private function declareImplicit(string $name): ?Variable

@@ -28,17 +28,17 @@ final class Parser
     private StaticScope $scope;
     private FunctionLiteral $function;
     private bool $inAllowed = true;
-    /** @var list<array{StaticScope,string}> */
-    private array $references = [];
+    private ?FunctionLiteral $deferredFunction = null;
 
-    private function __construct(private readonly string $source)
+    private function __construct(private readonly ScriptSource $source, int $start = 0, ?int $end = null)
     {
-        [$this->tokens, $this->matching] = Lexer::tokenize($source);
+        [$this->tokens, $this->matching] = Lexer::tokenize($source, $start, $end);
         $this->token = $this->tokens[0];
     }
 
-    public static function parseScript(string $source): FunctionLiteral
+    public static function parseScript(string $text, ?bool $isLazy = null): FunctionLiteral
     {
+        $source = new ScriptSource($text, $isLazy);
         $parser = new self($source);
         $script = new FunctionLiteral('', FunctionLiteral::SCRIPT);
         $script->scope = new StaticScope(null, $script, true);
@@ -48,19 +48,20 @@ final class Parser
         while ($parser->token->type !== Token::END) {
             $script->body[] = $parser->parseStatement();
         }
-        $parser->markCapturedVariables();
+        $script->scope->resolveReferences(true);
 
         return $script;
     }
 
-    private function markCapturedVariables(): void
+    public static function parseDeferred(FunctionLiteral $function, ScriptSource $source): void
     {
-        foreach ($this->references as [$scope, $name]) {
-            $variable = $scope->find($name);
-            if ($variable !== null && $variable->scope->function !== $scope->function) {
-                $variable->captured = true;
-            }
-        }
+        $start = $function->parametersStart;
+        $parser = new self($source, $start, $source->functions[$start]->end);
+        unset($source->functions[$start]);
+        $parser->function = $function->outerScope->function;
+        $parser->scope = $function->outerScope;
+        $parser->deferredFunction = $function;
+        $function->isArrow() ? $parser->parseArrowRest($function, $start) : $parser->parseFunctionRest($function, $start);
     }
 
     private function next(): Token
@@ -123,15 +124,17 @@ final class Parser
     private function fail(string $message): never
     {
         $found = is_string($this->token->value) ? " near '{$this->token->value}'" : '';
-        throw SyntaxError::at($message . $found, $this->source, $this->token->start);
+        throw SyntaxError::at($message . $found, $this->source->text, $this->token->start);
     }
 
-    private function withBlockScope(callable $parse): array
+    private function withBlockScope(callable $parse, bool $isWith = false): array
     {
         $outer = $this->scope;
-        $scope = $this->scope = new StaticScope($outer, $this->function);
+        $scope = $this->scope = new StaticScope($outer, $this->function, false, $isWith);
         try {
-            return [$parse(), $scope];
+            $result = $parse();
+            $scope->resolveReferences(false);
+            return [$result, $scope];
         } finally {
             $this->scope = $outer;
         }
@@ -145,7 +148,7 @@ final class Parser
 
     private function reference(string $name): void
     {
-        $this->references[] = [$this->scope, $name];
+        $this->scope->references[$name] ??= false;
     }
 
     private function parseStatement(): array
@@ -199,7 +202,7 @@ final class Parser
             'switch' => $this->parseSwitch(),
             'debugger' => $this->parseDebugger(),
             'import', 'export' => $this->fail('ES modules are not supported'),
-            'with' => $this->fail("'with' is not supported"),
+            'with' => $this->parseWith(),
             default => null,
         };
     }
@@ -337,6 +340,22 @@ final class Parser
         $this->next();
 
         return ['type' => 'WhileStatement', 'test' => $this->parseParenthesized(), 'body' => $this->parseStatement()];
+    }
+
+    private function parseWith(): array
+    {
+        $this->next();
+        if ($this->function->isStrict) {
+            $this->fail("Strict mode code may not include a 'with' statement");
+        }
+        $object = $this->parseParenthesized();
+        [$body, $scope] = $this->withBlockScope(function (): array {
+            $this->scope->declare(StaticScope::WITH_OBJECT, 'const', 0)->captured = true;
+
+            return $this->parseStatement();
+        }, true);
+
+        return ['type' => 'WithStatement', 'object' => $object, 'body' => $body, 'scope' => $scope];
     }
 
     private function parseDoWhile(): array
@@ -544,17 +563,36 @@ final class Parser
         return ['type' => 'ObjectPattern', 'properties' => $properties, 'rest' => $rest];
     }
 
-    private function parseFunctionRest(FunctionLiteral $function, int $start, ?Token $selfName = null): FunctionLiteral
+    private function parseFunctionRest(FunctionLiteral $function, int $start): FunctionLiteral
     {
-        return $this->withFunction($function, $start, function () use ($function, $selfName): void {
+        if ($this->token->type === Token::FUNCTION) {
+            return $this->deferFunction($function, $start);
+        }
+
+        return $this->withFunction($function, $start, function () use ($function): void {
             $this->expect('(');
             $this->parseParameters($function);
             $function->isStrict = $function->isStrict || ($this->token->is('{') && $this->hasStrictDirective(1));
             $function->body = $this->parseStatementList();
-            if ($selfName !== null && !isset($function->scope->variables[$selfName->value])) {
-                $function->selfReference = $function->scope->declare($selfName->value, 'self', $selfName->start);
+            if ($function->selfName !== null && !isset($function->scope->variables[$function->selfName])) {
+                $function->selfReference = $function->scope->declare($function->selfName, 'self', 0);
             }
         });
+    }
+
+    private function deferFunction(FunctionLiteral $function, int $start): FunctionLiteral
+    {
+        $token = $this->next();
+        $function->isStrict = $this->function->isStrict;
+        $function->defer($token->value, $token->start, $this->scope);
+        $function->locate($this->source, $start, $token->end);
+        foreach ($token->value->freeNames() as $name) {
+            if ($name !== $function->selfName) {
+                $this->scope->refer($name, true);
+            }
+        }
+
+        return $function;
     }
 
     private function parseParameters(FunctionLiteral $function): void
@@ -565,6 +603,7 @@ final class Parser
                 : $this->parseBindingElement('param');
             $this->token->is(')') || $this->expect(',');
         }
+        $function->parameterCount = count($function->parameters);
     }
 
     private function withFunction(FunctionLiteral $function, int $start, callable $parse): FunctionLiteral
@@ -575,8 +614,11 @@ final class Parser
         [$this->function, $this->scope, $this->inAllowed] = [$function, $function->scope, true];
         $parse();
         [$this->function, $this->scope, $this->inAllowed] = [$outerFunction, $outerScope, $outerIn];
-        $end = $this->tokens[$this->index - 1]->end;
-        $function->sourceText = substr($this->source, $start, $end - $start);
+        $isDeferred = $function === $this->deferredFunction;
+        $function->scope->resolveReferences($isDeferred);
+        if (!$isDeferred) {
+            $function->locate($this->source, $start, $this->tokens[$this->index - 1]->end);
+        }
 
         return $function;
     }
@@ -596,8 +638,9 @@ final class Parser
         $isGenerator = $this->eat('*');
         $name = $this->token->type === Token::NAME ? $this->next() : null;
         $function = new FunctionLiteral($name->value ?? '', FunctionLiteral::NORMAL, $isAsync, $isGenerator);
+        $function->selfName = $name?->value;
 
-        return self::functionNode($this->parseFunctionRest($function, $start, $name));
+        return self::functionNode($this->parseFunctionRest($function, $start));
     }
 
     private function parseArrowFunction(): array
@@ -606,17 +649,24 @@ final class Parser
         $isAsync = $this->token->isName('async') && !$this->peek()->is('=>') && $this->next();
         $function = new FunctionLiteral('', FunctionLiteral::ARROW, $isAsync);
 
-        return self::functionNode($this->withFunction($function, $start, function () use ($function): void {
+        return self::functionNode($this->token->isPreparsedArrow() ? $this->deferFunction($function, $start) : $this->parseArrowRest($function, $start));
+    }
+
+    private function parseArrowRest(FunctionLiteral $function, int $start): FunctionLiteral
+    {
+        return $this->withFunction($function, $start, function () use ($function): void {
             if ($this->eat('(')) {
                 $this->parseParameters($function);
             } else {
                 $function->parameters[] = $this->parseBindingTarget('param');
+                $function->parameterCount = 1;
             }
             $this->expect('=>');
+            $function->isStrict = $function->isStrict || ($this->token->is('{') && $this->hasStrictDirective(1));
             $function->body = $this->token->is('{')
                 ? $this->parseStatementList()
                 : [['type' => 'ReturnStatement', 'argument' => $this->parseAssignment()]];
-        }));
+        });
     }
 
     private function parseMethod(string $name, string $kind = FunctionLiteral::METHOD, bool $isAsync = false, bool $isGenerator = false): array
@@ -640,6 +690,8 @@ final class Parser
     private function parseClass(): array
     {
         $start = $this->next()->start;
+        $isOuterStrict = $this->function->isStrict;
+        $this->function->isStrict = true;
         [$class, $scope] = $this->withBlockScope(function () use ($start): array {
             $name = $this->token->type === Token::NAME ? $this->next() : null;
             if ($name !== null) {
@@ -649,6 +701,7 @@ final class Parser
 
             return ['type' => 'ClassExpression', 'name' => $name?->value, 'superclass' => $superclass] + $this->parseClassBody($name->value ?? '', $superclass !== null, $start);
         });
+        $this->function->isStrict = $isOuterStrict;
 
         return $class + ['scope' => $scope];
     }
@@ -671,7 +724,7 @@ final class Parser
             };
         }
         $constructor ??= $this->synthesizeConstructor($className, $isDerived);
-        $constructor['function']->sourceText = substr($this->source, $start, $this->tokens[$this->index - 1]->end - $start);
+        $constructor['function']->locate($this->source, $start, $this->tokens[$this->index - 1]->end);
 
         return [
             'constructor' => $constructor,
@@ -689,7 +742,7 @@ final class Parser
         }
         [$kind, $isAsync, $isGenerator] = $this->parseMemberModifiers();
         $key = $this->parsePropertyKey();
-        if (!$this->token->is('(')) {
+        if (!$this->token->startsParameters()) {
             return ['kind' => 'field', 'static' => $isStatic, 'statement' => $this->parseField($key)];
         }
         $name = $key['type'] === 'Literal' ? (string) $key['value'] : '';
@@ -717,7 +770,7 @@ final class Parser
 
     private function startsMemberValue(Token $token): bool
     {
-        return $token->type === Token::PUNCTUATOR && in_array($token->value, ['(', '=', ';', '}', ',', ':'], true);
+        return $token->type === Token::FUNCTION || ($token->type === Token::PUNCTUATOR && in_array($token->value, ['(', '=', ';', '}', ',', ':'], true));
     }
 
     private function parseField(array $key): array
@@ -751,6 +804,7 @@ final class Parser
     private function synthesizeConstructor(string $name, bool $isDerived): array
     {
         $function = new FunctionLiteral($name, $isDerived ? FunctionLiteral::DERIVED_CONSTRUCTOR : FunctionLiteral::CONSTRUCTOR);
+        $function->isImplicitConstructor = true;
         $this->withFunction($function, $this->token->start, function () use ($function, $isDerived): void {
             $function->isStrict = true;
             if (!$isDerived) {
@@ -759,6 +813,7 @@ final class Parser
             $function->scope->declare('args', 'param', 0);
             $target = ['type' => 'Identifier', 'name' => 'args', 'position' => 0];
             $function->parameters = [['type' => 'RestElement', 'target' => $target]];
+            $function->parameterCount = 1;
             $function->body = [['type' => 'ExpressionStatement', 'expression' => $this->superCall([['type' => 'SpreadElement', 'argument' => $target]])]];
         });
 
@@ -812,8 +867,15 @@ final class Parser
 
     private function startsArrowFunction(): bool
     {
-        $offset = $this->token->isName('async') && !$this->peek()->newlineBefore && ($this->peek()->is('(') || $this->peek()->type === Token::NAME) ? 1 : 0;
+        $type = $this->token->type;
+        if ($type !== Token::NAME && $type !== Token::PUNCTUATOR && $type !== Token::FUNCTION) {
+            return false;
+        }
+        $offset = $this->token->isName('async') && !$this->peek()->newlineBefore && ($this->peek()->startsParameters() || $this->peek()->type === Token::NAME) ? 1 : 0;
         $token = $this->peek($offset);
+        if ($token->isPreparsedArrow()) {
+            return true;
+        }
         if ($token->type === Token::NAME) {
             return $this->peek($offset + 1)->is('=>');
         }
@@ -908,7 +970,7 @@ final class Parser
                 $expression = self::member($expression, $this->parseMemberName());
             } elseif ($this->eat('[')) {
                 $expression = self::member($expression, $this->parseComputedKey());
-            } elseif ($this->token->type === Token::TEMPLATE && $this->token->isHead) {
+            } elseif ($this->token->isTemplateHead()) {
                 $expression = ['type' => 'TaggedTemplate', 'tag' => $expression, 'template' => $this->parseTemplate()];
             } elseif ($allowCalls && $this->token->is('(')) {
                 $expression = ['type' => 'CallExpression', 'callee' => $expression, 'arguments' => $this->parseArguments(), 'optional' => false];
@@ -998,6 +1060,9 @@ final class Parser
             case Token::STRING:
                 $this->next();
                 return ['type' => 'Literal', 'value' => $token->value];
+            case Token::BIGINT:
+                $this->next();
+                return ['type' => 'BigIntLiteral', 'digits' => $token->value];
             case Token::TEMPLATE:
                 return $this->parseTemplate();
             case Token::REGEXP:
@@ -1101,9 +1166,9 @@ final class Parser
             $chunk = $this->token;
             $chunk->type === Token::TEMPLATE || $this->fail('Malformed template');
             $this->next();
-            $cooked[] = $chunk->value;
-            $raw[] = $chunk->raw;
-            if ($chunk->isTail) {
+            $cooked[] = $chunk->value->cooked;
+            $raw[] = $chunk->value->raw;
+            if ($chunk->value->isTail) {
                 return ['type' => 'TemplateLiteral', 'cooked' => $cooked, 'raw' => $raw, 'expressions' => $expressions];
             }
             $expressions[] = $this->parseExpression();
@@ -1146,7 +1211,7 @@ final class Parser
         }
         [$kind, $isAsync, $isGenerator] = $this->parseMemberModifiers();
         $key = $this->parsePropertyKey();
-        if ($this->token->is('(')) {
+        if ($this->token->startsParameters()) {
             $name = $key['type'] === 'Literal' ? (string) $key['value'] : '';
             return ['kind' => $kind, 'key' => $key, 'value' => $this->parseMethod($name, FunctionLiteral::METHOD, $isAsync, $isGenerator)];
         }
@@ -1175,7 +1240,7 @@ final class Parser
         if ($this->token->type === Token::PRIVATE_NAME) {
             return self::privateKey($this->next()->value);
         }
-        if ($this->token->isPropertyName() || $this->token->type === Token::STRING || $this->token->type === Token::NUMBER) {
+        if ($this->token->isPropertyName() || $this->token->type === Token::STRING || $this->token->type === Token::NUMBER || $this->token->type === Token::BIGINT) {
             return ['type' => 'Literal', 'value' => $this->next()->value];
         }
         $this->fail('Invalid property name');
