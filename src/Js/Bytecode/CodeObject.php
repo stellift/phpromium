@@ -70,6 +70,27 @@ final class CodeObject
         }
     }
 
+    /** @return bool false if a constant is missing or the code does not use the old one as often as expected */
+    public function replaceConstant(LiteralTemplate|string|null $old, LiteralTemplate|string|null $new, int $copy, int $copyCount): bool
+    {
+        $this->ensureBytecode();
+        $isText = is_string($old) && is_string($new);
+        $positions = $isText
+            ? array_keys(array_filter($this->instructions, static fn(array $instruction) => $instruction[0] === Op::LOAD_CONST && $instruction[2] === $old))
+            : array_keys(array_map(serialize(...), $this->literals), serialize($old), true);
+        if (count($positions) !== $copyCount || (!$isText && !$new instanceof LiteralTemplate)) {
+            return false;
+        }
+        if ($isText) {
+            $this->instructions[$positions[$copy]][2] = $new;
+        } else {
+            $this->literals[$positions[$copy]] = $new;
+        }
+        $this->store();
+
+        return true;
+    }
+
     public function releaseUnusedInstructions(): bool
     {
         if ($this->compiled === null && $this->hotness !== $this->hotnessAtLastRelease) {

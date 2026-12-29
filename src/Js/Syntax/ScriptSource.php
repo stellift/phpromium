@@ -11,6 +11,8 @@ final class ScriptSource
     /** @var ?array<int,PreparsedFunction> */
     private ?array $functions;
     private string $storedFunctions = '';
+    /** @var list<array{int,string,string}> offset, text in the parsed source and text in the script itself */
+    private array $edits = [];
 
     public function __construct(public private(set) string $text, ?bool $isLazy = null)
     {
@@ -29,6 +31,29 @@ final class ScriptSource
         unset($this->functions[$start]);
 
         return $function;
+    }
+
+    public function hasUnparsedFunctionAt(int $offset): bool
+    {
+        return array_any($this->functions(), static fn(PreparsedFunction $function, int $start) => $start <= $offset && $offset < $function->end);
+    }
+
+    /** @param list<array{int,string,string}> $edits in the order of their offsets */
+    public function edit(array $edits): void
+    {
+        $this->edits = $edits;
+    }
+
+    public function slice(int $start, int $end): string
+    {
+        $slice = substr($this->text, $start, $end - $start);
+        foreach (array_reverse($this->edits) as [$offset, $old, $new]) {
+            if ($start <= $offset && $offset < $end) {
+                $slice = substr_replace($slice, $new, $offset - $start, strlen($old));
+            }
+        }
+
+        return $slice;
     }
 
     public function storedFunctions(): string

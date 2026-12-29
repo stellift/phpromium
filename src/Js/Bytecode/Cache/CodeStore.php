@@ -12,6 +12,9 @@ final class CodeStore
     private const LENGTHS_LENGTH = 16;
     private const FOOTER_LENGTH = self::LENGTHS_LENGTH + 32;
     private const EXTENSION = '.code';
+    private const SOURCE_EXTENSION = '.source';
+    private const SIMILAR_LENGTH = 65_536;
+    private const START_LENGTH = 64;
 
     private ?string $version = null;
 
@@ -86,7 +89,31 @@ final class CodeStore
             @unlink($temporary);
             return;
         }
-        $this->discardOldest();
+        if (strlen($source) >= self::SIMILAR_LENGTH) {
+            $this->writeSource($source);
+        }
+    }
+
+    private function writeSource(string $source): void
+    {
+        $temporary = $this->directory . '/' . bin2hex(random_bytes(8)) . '.partial';
+        if (@file_put_contents($temporary, hash('sha256', $source, true) . $source) !== strlen($source) + 32 || !@rename($temporary, $this->fileOfSimilar($source))) {
+            @unlink($temporary);
+        }
+    }
+
+    /** @return ?string the source stored last among those that look like the given one from afar */
+    public function similarSource(string $source): ?string
+    {
+        $path = strlen($source) >= self::SIMILAR_LENGTH ? $this->fileOfSimilar($source) : '';
+        $content = is_file($path) ? (string) @file_get_contents($path) : '';
+        $known = substr($content, 32);
+        if ($known === '' || !is_file($this->fileOf($known)) || !hash_equals(substr($content, 0, 32), hash('sha256', $known, true))) {
+            return null;
+        }
+        @touch($path);
+
+        return $known;
     }
 
     /** @param resource $file */
@@ -107,10 +134,18 @@ final class CodeStore
         return $this->directory . '/' . hash('sha256', $this->version . $source) . self::EXTENSION;
     }
 
-    private function discardOldest(): void
+    private function fileOfSimilar(string $source): string
+    {
+        $this->version ??= self::engineVersion();
+        $traits = [$this->version, substr_count($source, "\n"), substr($source, 0, self::START_LENGTH)];
+
+        return $this->directory . '/' . hash('sha256', implode("\0", $traits)) . self::SOURCE_EXTENSION;
+    }
+
+    public function discardOldest(): void
     {
         $ages = [];
-        foreach (glob($this->directory . '/*' . self::EXTENSION) as $file) {
+        foreach ([...glob($this->directory . '/*' . self::EXTENSION), ...glob($this->directory . '/*' . self::SOURCE_EXTENSION)] as $file) {
             $ages[$file] = (int) @filemtime($file);
         }
         arsort($ages);

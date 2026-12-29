@@ -9,9 +9,11 @@ use Phpromium\Js\Bytecode\CodeObject;
 final class BytecodeStorage
 {
     private const MAX_BYTES_IN_MEMORY = 1024 * 1024;
+    private const WORTHWHILE_FUNCTIONS = 20;
+    private const WORTHWHILE_GROWTH = 0.02;
 
     public int $length = 0;
-    public int $addedCount = 0;
+    private int $addedCount = 0;
     private int $savedLength = 0;
     /** @var list<CodeObject> */
     private array $loaded = [];
@@ -69,9 +71,11 @@ final class BytecodeStorage
         }
     }
 
-    public function growth(): float
+    public function isWorthSaving(): bool
     {
-        return $this->savedLength === 0 ? INF : ($this->length - $this->savedLength) / $this->savedLength;
+        return $this->savedLength === 0
+            ? $this->addedCount > 0
+            : $this->addedCount >= self::WORTHWHILE_FUNCTIONS && $this->length - $this->savedLength >= $this->savedLength * self::WORTHWHILE_GROWTH;
     }
 
     public function __serialize(): array

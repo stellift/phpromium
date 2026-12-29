@@ -76,7 +76,12 @@ final class FunctionLiteral
 
     public function sourceText(): string
     {
-        return $this->source === null ? '' : substr($this->source->text, $this->start, $this->end - $this->start);
+        return $this->source?->slice($this->start, $this->end) ?? '';
+    }
+
+    public function spans(int $offset): bool
+    {
+        return $this->start <= $offset && $offset < $this->end;
     }
 
     public function defer(PreparsedFunction $function, int $parametersStart, StaticScope $outerScope): void
