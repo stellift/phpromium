@@ -30,6 +30,9 @@ final class Interpreter
 
         $callee = $frame->callee;
         $code = $callee->code;
+        if ($code->instructions === null) {
+            $code->ensureBytecode();
+        }
         $instructions = $code->instructions;
         $registers = $frame->registers;
         $scope = $frame->scope;
@@ -325,6 +328,9 @@ final class Interpreter
 
                         case Op::NEW_OBJECT:
                             $registers[$a] = $engine->newObject();
+                            break;
+                        case Op::INSTANTIATE_TEMPLATE:
+                            $registers[$a] = $code->literals[$b]->instantiate($engine);
                             break;
                         case Op::NEW_LITERAL:
                             $fields = [];

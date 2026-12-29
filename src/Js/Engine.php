@@ -7,9 +7,11 @@ namespace Phpromium\Js;
 use Closure;
 use Fiber;
 use LogicException;
+use Phpromium\Js\Bytecode\Cache\CodeCache;
 use Phpromium\Js\Bytecode\CodeObject;
 use Phpromium\Js\Jit\TierManager;
 use Phpromium\Js\Runtime\Conversions;
+use Phpromium\Js\Runtime\GarbageCollector;
 use Phpromium\Js\Runtime\Inspector;
 use Phpromium\Js\Runtime\Iteration;
 use Phpromium\Js\Runtime\JsArray;
@@ -30,6 +32,7 @@ use Phpromium\Js\Runtime\ScriptFunction;
 use Phpromium\Js\Runtime\StackTrace;
 use Phpromium\Js\Syntax\Parser;
 use Phpromium\Js\Syntax\SyntaxError;
+use SplQueue;
 
 final class Engine
 {
@@ -49,15 +52,26 @@ final class Engine
     public int $depth = 0;
     public int $callBudget = self::LOOP_BUDGET;
     public ?bool $parsesLazily = null;
+    /** @var ?Closure(mixed): bool */
+    public ?Closure $onUncaught = null;
+    public ?Closure $onInterrupt = null;
+    /** @var ?Closure(JsPromise):bool */
+    public ?Closure $onUnhandledRejection = null;
+    /** @var list<JsPromise> */
+    private array $rejections = [];
     private float $deadline = INF;
 
-    /** @var list<Closure> */
-    private array $microtasks = [];
+    /** @var SplQueue<Closure> */
+    private SplQueue $microtasks;
+    private readonly GarbageCollector $garbageCollector;
     private bool $isDraining = false;
 
     /** @param Closure(string, string): void $log */
     public function __construct(private readonly Closure $log, private readonly float $timeLimit = 10.0)
     {
+        CodeCache::shared()->flush();
+        $this->garbageCollector = new GarbageCollector(CodeCache::shared());
+        $this->microtasks = new SplQueue();
         $this->conversions = new Conversions($this);
         $this->operators = new Operators($this);
         $this->properties = new PropertyAccess($this);
@@ -78,9 +92,13 @@ final class Engine
     public function compile(string $source, bool $returnsCompletion = false): ScriptFunction
     {
         try {
-            $literal = Parser::parseScript($source, $this->parsesLazily);
-            $literal->returnsCompletion = $returnsCompletion;
-            $code = new CodeObject($literal);
+            $code = $returnsCompletion || $this->parsesLazily !== null ? null : CodeCache::shared()->find($source);
+            if ($code === null) {
+                $literal = Parser::parseScript($source, $this->parsesLazily);
+                $literal->returnsCompletion = $returnsCompletion;
+                $code = new CodeObject($literal);
+                $returnsCompletion || CodeCache::shared()->remember($source, $code);
+            }
         } catch (SyntaxError $error) {
             $this->throwError('SyntaxError', $error->getMessage());
         }
@@ -118,12 +136,13 @@ final class Engine
             $this->depth = 0;
             $this->drainMicrotasks();
             $this->deadline = INF;
+            $this->garbageCollector->collectIfGrown();
         }
     }
 
     public function enqueueMicrotask(Closure $job): void
     {
-        $this->microtasks[] = $job;
+        $this->microtasks->enqueue($job);
     }
 
     private function drainMicrotasks(): void
@@ -133,17 +152,36 @@ final class Engine
         }
         $this->isDraining = true;
         try {
-            for ($index = 0; isset($this->microtasks[$index]); $index++) {
+            while (!$this->microtasks->isEmpty()) {
                 try {
-                    ($this->microtasks[$index])();
+                    ($this->microtasks->dequeue())();
                 } catch (JsThrow $thrown) {
                     $this->reportUnhandled($thrown->value);
                 }
                 $this->depth = 0;
             }
         } finally {
-            $this->microtasks = [];
+            $this->microtasks = new SplQueue();
             $this->isDraining = false;
+        }
+        $this->reportRejections();
+    }
+
+    public function trackRejection(JsPromise $promise): void
+    {
+        $this->rejections[] = $promise;
+        if (count($this->rejections) === 1) {
+            $this->enqueueMicrotask(static fn() => null);
+        }
+    }
+
+    private function reportRejections(): void
+    {
+        [$rejections, $this->rejections] = [$this->rejections, []];
+        foreach ($rejections as $promise) {
+            if (!$promise->isHandled && ($this->onUnhandledRejection === null || !($this->onUnhandledRejection)($promise))) {
+                $this->logUncaught($promise->result);
+            }
         }
     }
 
@@ -198,10 +236,13 @@ final class Engine
     public function execute(ScriptFunction $function, mixed $self, array $arguments, ?JsObject $newTarget = null): mixed
     {
         $code = $function->code;
-        if ($code->instructions === null) {
-            $this->prepare($code);
+        $compiled = $code->compiled;
+        if ($compiled === null) {
+            if ($code->instructions === null) {
+                $this->prepare($code);
+            }
+            $compiled = $this->tiers->onCall($code);
         }
-        $compiled = $code->compiled ?? $this->tiers->onCall($code);
         if ($compiled !== null) {
             return $compiled($this, $function, $self, $arguments, $newTarget, null);
         }
@@ -275,6 +316,10 @@ final class Engine
 
     public function checkInterrupts(): int
     {
+        if ($this->onInterrupt !== null) {
+            ($this->onInterrupt)();
+        }
+        $this->garbageCollector->collectIfGrown();
         if (microtime(true) > $this->deadline) {
             throw new ScriptAborted("Script terminated after {$this->timeLimit} s");
         }
@@ -323,6 +368,13 @@ final class Engine
     }
 
     public function reportUnhandled(mixed $error): void
+    {
+        if ($this->onUncaught === null || !($this->onUncaught)($error)) {
+            $this->logUncaught($error);
+        }
+    }
+
+    public function logUncaught(mixed $error): void
     {
         $this->log('error', 'Uncaught ' . Inspector::format($error));
     }
