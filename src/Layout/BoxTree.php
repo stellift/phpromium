@@ -1,0 +1,267 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Phpromium\Layout;
+
+use Phpromium\Css\InheritedProperties;
+use Phpromium\Dom\Node;
+
+final class BoxTree
+{
+    private const WHITESPACE = " \t\r\n\f";
+    private const LEGACY_FLEX = ['-webkit-box' => true, '-webkit-inline-box' => true];
+    private const DISPLAY_ALIASES = ['-webkit-flex' => 'flex', '-webkit-inline-flex' => 'inline-flex', 'flow-root' => 'flow-root', 'flow' => 'block'];
+    private const KNOWN_DISPLAYS = [
+        'inline', 'block', 'inline-block', 'list-item', 'flow-root', 'flex', 'inline-flex', 'grid', 'inline-grid',
+        'table', 'inline-table', 'table-row', 'table-row-group', 'table-header-group', 'table-footer-group', 'table-cell',
+    ];
+    private const VIEWPORT_PROPERTIES = ['overflow-x' => true, 'overflow-y' => true];
+    private const SPLIT_INLINE_IGNORES = [
+        'width', 'height', 'min-width', 'max-width', 'min-height', 'max-height', 'margin-top', 'margin-bottom', 'margin-left', 'margin-right',
+        'padding-top', 'padding-bottom', 'padding-left', 'padding-right', 'border-top-style', 'border-bottom-style', 'border-left-style',
+        'border-right-style', 'overflow-x', 'overflow-y',
+    ];
+
+    /** @var array<int,bool> */
+    private array $splitInlines = [];
+
+    public static function root(Node $node): Box
+    {
+        $style = $node->style;
+        unset($style['overflow-x'], $style['overflow-y'], $style['position'], $style['float']);
+
+        return new Box($node, $style, self::blockLevel(self::display($node->style)));
+    }
+
+    /** @return list<Box> */
+    public function children(Box $box): array
+    {
+        return $box->children ??= $this->build($box);
+    }
+
+    /** @return list<Box> */
+    private function build(Box $box): array
+    {
+        $nodes = [];
+        self::flatten($box->node, $nodes);
+
+        return match ($box->display) {
+            'flex', 'inline-flex', 'grid', 'inline-grid' => self::createItems($box, $nodes),
+            'inline' => array_map(self::createInline(...), $nodes),
+            'table', 'inline-table', 'table-row', 'table-row-group', 'table-header-group', 'table-footer-group' => self::createTableParts($nodes),
+            default => $this->createFlow($box, $nodes),
+        };
+    }
+
+    /** @param list<Node> $nodes */
+    private static function flatten(Node $parent, array &$nodes): void
+    {
+        foreach ([$parent->before, ...$parent->renderedChildren(), $parent->after] as $node) {
+            $display = $node?->style['display'] ?? 'none';
+            if ($display === 'none') {
+                continue;
+            }
+            if ($display === 'contents' && $node->tag !== Node::TEXT) {
+                self::flatten($node, $nodes);
+            } else {
+                $nodes[] = $node;
+            }
+        }
+    }
+
+    /** @param array<string,mixed> $style */
+    private static function display(array $style): string
+    {
+        $display = $style['display'] ?? 'inline';
+        if (isset(self::LEGACY_FLEX[$display])) {
+            $isClamped = ($style['-webkit-line-clamp'] ?? 'none') !== 'none';
+            $inner = $isClamped ? 'block' : 'flex';
+
+            return $display === '-webkit-box' ? ($isClamped ? 'flow-root' : 'flex') : "inline-$inner";
+        }
+        $display = self::DISPLAY_ALIASES[$display] ?? $display;
+
+        return in_array($display, self::KNOWN_DISPLAYS, true) ? $display : 'block';
+    }
+
+    private static function blockLevel(string $display): string
+    {
+        return match ($display) {
+            'inline', 'inline-block', 'table-cell', 'table-row', 'table-row-group', 'table-header-group', 'table-footer-group' => 'block',
+            'inline-flex' => 'flex',
+            'inline-grid' => 'grid',
+            'inline-table' => 'table',
+            default => $display,
+        };
+    }
+
+    private static function createInline(Node $node): Box
+    {
+        $style = $node->style;
+        $isOutOfFlow = BoxType::isOutOfFlow($node);
+        $display = $node->tag === Node::TEXT ? 'inline' : self::display($style);
+        if (str_starts_with($display, 'table-')) {
+            $display = 'inline-block';
+        }
+
+        return new Box($node, $style, $isOutOfFlow ? self::blockLevel($display) : $display);
+    }
+
+    /**
+     * @param list<Node> $nodes
+     * @return list<Box>
+     */
+    private static function createItems(Box $container, array $nodes): array
+    {
+        $items = $text = [];
+        foreach ($nodes as $node) {
+            if ($node->tag === Node::TEXT) {
+                $text[] = $node;
+                continue;
+            }
+            self::flushTextItem($container, $text, $items);
+            $items[] = new Box($node, $node->style, self::blockLevel(self::display($node->style)), isItem: true);
+        }
+        self::flushTextItem($container, $text, $items);
+        usort($items, static fn(Box $first, Box $second) => (int) ($first->style['order'] ?? 0) <=> (int) ($second->style['order'] ?? 0));
+
+        return $items;
+    }
+
+    /**
+     * @param list<Node> $text
+     * @param list<Box> $items
+     */
+    private static function flushTextItem(Box $container, array &$text, array &$items): void
+    {
+        if (array_any($text, static fn(Node $node) => !self::isBlank($node))) {
+            $items[] = $item = new Box($container->node, self::inheritedStyle($container->style), 'block', isItem: true, isAnonymous: true, owner: $container);
+            $item->children = array_map(self::createInline(...), $text);
+            $item->hasInlineChildren = true;
+        }
+        $text = [];
+    }
+
+    /**
+     * @param array<string,mixed> $style
+     * @return array<string,mixed>
+     */
+    private static function inheritedStyle(array $style): array
+    {
+        return InheritedProperties::select($style) + ['display' => 'block'];
+    }
+
+    private static function isBlank(Node $node): bool
+    {
+        return $node->tag === Node::TEXT && strspn($node->text, self::WHITESPACE) === strlen($node->text);
+    }
+
+    private static function isCollapsibleBlank(Node $node): bool
+    {
+        return self::isBlank($node) && !str_starts_with($node->style['white-space'], 'pre');
+    }
+
+    /**
+     * @param list<Node> $nodes
+     * @return list<Box>
+     */
+    private static function createTableParts(array $nodes): array
+    {
+        $parts = [];
+        foreach ($nodes as $node) {
+            if (!self::isBlank($node)) {
+                $parts[] = $node->tag === Node::TEXT ? self::createInline($node) : new Box($node, $node->style, self::display($node->style), isItem: true);
+            }
+        }
+
+        return $parts;
+    }
+
+    /**
+     * @param list<Node> $nodes
+     * @return list<Box>
+     */
+    private function createFlow(Box $container, array $nodes): array
+    {
+        if (!array_any($nodes, $this->bringsBlock(...))) {
+            $container->hasInlineChildren = true;
+
+            return array_map(self::createInline(...), $nodes);
+        }
+        $boxes = $run = [];
+        foreach ($nodes as $node) {
+            if ($this->bringsBlock($node)) {
+                self::flushRun($container, $run, $boxes);
+                $boxes[] = $this->createBlock($node);
+            } elseif ($run === [] && BoxType::isOutOfFlow($node)) {
+                $boxes[] = self::createInline($node);
+            } elseif ($run !== [] || !self::isCollapsibleBlank($node)) {
+                $run[] = $node;
+            }
+        }
+        self::flushRun($container, $run, $boxes);
+
+        return $boxes;
+    }
+
+    private function bringsBlock(Node $node): bool
+    {
+        if ($node->tag === Node::TEXT || BoxType::isOutOfFlow($node)) {
+            return false;
+        }
+        $display = self::display($node->style);
+        if (!str_starts_with($display, 'inline')) {
+            return true;
+        }
+
+        return $display === 'inline' && !BoxType::isReplaced($node) && $this->isSplit($node);
+    }
+
+    private function isSplit(Node $inline): bool
+    {
+        $id = spl_object_id($inline);
+        if (!isset($this->splitInlines[$id])) {
+            $nodes = [];
+            self::flatten($inline, $nodes);
+            $this->splitInlines[$id] = array_any($nodes, $this->bringsBlock(...));
+        }
+
+        return $this->splitInlines[$id];
+    }
+
+    private function createBlock(Node $node): Box
+    {
+        $display = self::display($node->style);
+        if ($display !== 'inline') {
+            return new Box($node, self::propagatesOverflow($node) ? array_diff_key($node->style, self::VIEWPORT_PROPERTIES) : $node->style, $display);
+        }
+        $style = array_diff_key($node->style, array_flip(self::SPLIT_INLINE_IGNORES));
+
+        return new Box($node, $style, 'block', isAnonymous: true);
+    }
+
+    private static function propagatesOverflow(Node $node): bool
+    {
+        if ($node->tag !== 'body' || $node->parent?->tag !== 'html') {
+            return false;
+        }
+        $root = $node->parent->style;
+
+        return ($root['overflow-x'] ?? 'visible') === 'visible' && ($root['overflow-y'] ?? 'visible') === 'visible';
+    }
+
+    /**
+     * @param list<Node> $run
+     * @param list<Box> $boxes
+     */
+    private static function flushRun(Box $container, array &$run, array &$boxes): void
+    {
+        if ($run !== []) {
+            $boxes[] = $box = new Box($container->node, self::inheritedStyle($container->style), 'block', isAnonymous: true, owner: $container);
+            $box->children = array_map(self::createInline(...), $run);
+            $box->hasInlineChildren = true;
+        }
+        $run = [];
+    }
+}

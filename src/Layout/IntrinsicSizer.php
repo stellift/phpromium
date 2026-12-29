@@ -4,164 +4,190 @@ declare(strict_types=1);
 
 namespace Phpromium\Layout;
 
-use Phpromium\Dom\Node;
-use Phpromium\Graphics\Font;
+use Phpromium\Layout\Grid\GridIntrinsicSizer;
+use Phpromium\Layout\Inline\InlineIntrinsicSizer;
+use Phpromium\Layout\Inline\InlineItemCollector;
 use Phpromium\Layout\Table\TableGrid;
+use WeakReference;
 
 final class IntrinsicSizer
 {
-    private const ROUNDING_SLACK = 0.01;
+    private const LAYOUT_UNIT = 1 / 64;
 
-    public function __construct(private readonly ReplacedSizer $replaced) {}
+    /** @var ?WeakReference<BoxLayout> */
+    private ?WeakReference $boxes = null;
+
+    public function __construct(private readonly ReplacedBoxSizer $replaced, private readonly BoxTree $tree) {}
+
+    public function attach(BoxLayout $boxes): void
+    {
+        $this->boxes = WeakReference::create($boxes);
+    }
 
     /** @return array{float,float} */
-    public function measure(Node $node): array
+    public function outerSizes(Box $box): array
     {
-        if ($node->intrinsic !== null) {
-            return $node->intrinsic;
-        }
-        if (BoxType::isHidden($node)) {
-            return [0.0, 0.0];
-        }
+        return $box->outerSizes ??= $this->measureOuter($box);
+    }
 
-        return $node->intrinsic = match (true) {
-            $node->tag === Node::TEXT => self::measureText($node),
-            BoxType::isReplaced($node) => $this->measureReplaced($node),
-            default => $this->measureBox($node),
+    /** @return array{float,float} */
+    private function measureOuter(Box $box): array
+    {
+        $margins = $box->margin('left', 0) + $box->margin('right', 0);
+        if ($box->isReplaced) {
+            [$minimum, $width] = $this->contentSizes($box);
+            return [$minimum + $margins, $width + $margins];
+        }
+        $edges = $box->edges(0)->horizontal;
+        $width = $this->specifiedWidth($box, 'width', $edges);
+        [$minimum, $maximum] = $width === null ? $this->contentSizes($box) : [$width, $width];
+        $upperLimit = $this->specifiedWidth($box, 'max-width', $edges) ?? INF;
+        $lowerLimit = $this->specifiedWidth($box, 'min-width', $edges) ?? 0.0;
+
+        return [max(min($minimum, $upperLimit), $lowerLimit) + $margins, max(min($maximum, $upperLimit), $lowerLimit) + $margins];
+    }
+
+    private function specifiedWidth(Box $box, string $property, float $edges): ?float
+    {
+        return match ($box->style[$property] ?? null) {
+            null, 'auto', 'none' => null,
+            'min-content' => $this->contentSizes($box)[0],
+            'max-content' => $this->contentSizes($box)[1],
+            default => $box->borderBoxLength($property, null, $edges),
         };
     }
 
     /** @return array{float,float} */
-    private static function measureText(Node $node): array
+    public function contentSizes(Box $box): array
     {
-        $style = $node->style;
-        $font = Font::pick($style);
-        $size = $style['font-size'];
-        $text = TextStyle::transform($node->text, $style);
-        if (str_starts_with($style['white-space'], 'pre')) {
-            $widest = self::widest(explode("\n", $text), $font, $size);
-            return [$widest, $widest];
-        }
-        $text = preg_replace('/[ \t\r\n\f]+/', ' ', $text);
-        $width = $font->width($text, $size);
-
-        return [$style['white-space'] === 'nowrap' ? $width : self::widest(explode(' ', $text), $font, $size), $width];
-    }
-
-    /** @param list<string> $fragments */
-    private static function widest(array $fragments, Font $font, float $size): float
-    {
-        $widest = 0.0;
-        foreach ($fragments as $fragment) {
-            $widest = max($widest, $font->width($fragment, $size));
-        }
-
-        return $widest;
+        return $box->contentSizes ??= $box->isReplaced ? $this->measureReplaced($box) : $this->measureBox($box);
     }
 
     /** @return array{float,float} */
-    private function measureReplaced(Node $node): array
+    private function measureReplaced(Box $box): array
     {
-        $width = $this->replaced->size($node, null)[0] + BoxMetrics::horizontalMargins($node);
+        $isElastic = str_contains($box->style['width'] ?? '', '%') || str_contains($box->style['max-width'] ?? '', '%');
+        $width = $this->replaced->size($box, new Constraints(0.0))[0];
+        if ($isElastic) {
+            $natural = new Box($box->node, array_diff_key($box->style, ['width' => true, 'max-width' => true]), $box->display);
+            $width = max($width, $this->replaced->size($natural, new Constraints($box->length('width', null) ?? PHP_INT_MAX))[0]);
+            $width = $width >= PHP_INT_MAX / 100 ? 0.0 : $width;
+        }
 
-        return [$width, $width];
+        return [$isElastic ? 0.0 : $width, $width];
     }
 
     /** @return array{float,float} */
-    private function measureBox(Node $node): array
+    private function measureBox(Box $box): array
     {
-        $margins = BoxMetrics::horizontalMargins($node);
-        $edges = BoxMetrics::horizontalEdges($node);
-        $width = $node->style['display'] === 'inline' ? null : self::specifiedWidth($node, 'width', $edges);
-        if ($width !== null) {
-            return [$width + $margins, $width + $margins];
+        $edges = $box->edges(0)->horizontal;
+        $height = isset($box->style['aspect-ratio']) ? $box->borderBoxLength('height', null, $box->edges(0)->vertical) : null;
+        $ratio = $height === null ? null : $box->aspectRatio();
+        if ($ratio !== null) {
+            return [$height * $ratio, $height * $ratio];
         }
-        [$minimum, $maximum] = $this->measureContent($node);
-        $minimum += $edges;
-        $maximum += $edges;
-        $upperLimit = self::specifiedWidth($node, 'max-width', $edges) ?? INF;
-        $lowerLimit = self::specifiedWidth($node, 'min-width', $edges) ?? -INF;
-        $minimum = max(min($minimum, $upperLimit), $lowerLimit);
-        $maximum = max(min($maximum, $upperLimit), $lowerLimit);
+        [$minimum, $maximum] = array_map(static fn(float $size) => max(0.0, $size), $this->measureContent($box));
 
-        return [$minimum + $margins, $maximum + $margins + self::ROUNDING_SLACK];
+        return [self::roundUp($minimum + $edges), self::roundUp(max($minimum, $maximum) + $edges)];
     }
 
-    private static function specifiedWidth(Node $node, string $property, float $edges): ?float
+    private static function roundUp(float $width): float
     {
-        $width = BoxMetrics::length($node, $property, null);
-        if ($width === null) {
-            return null;
-        }
-
-        return BoxMetrics::isBorderBox($node) ? max($width, $edges) : $width + $edges;
+        return ceil(round($width / self::LAYOUT_UNIT, 3)) * self::LAYOUT_UNIT;
     }
 
     /** @return array{float,float} */
-    private function measureContent(Node $node): array
+    private function measureContent(Box $box): array
     {
+        $children = $this->tree->children($box);
+
         return match (true) {
-            BoxType::isTable($node) => $this->measureTable($node),
-            BoxType::isFlexRow($node) => $this->measureFlexRow($node),
-            default => $this->measureFlow($node),
+            $box->hasInlineChildren => InlineIntrinsicSizer::measure(InlineItemCollector::collect($box, $this->tree), $this),
+            $box->display === 'table', $box->display === 'inline-table' => $this->measureTable($box),
+            $box->display === 'grid', $box->display === 'inline-grid' => GridIntrinsicSizer::measure($box, $children, $this, $this->tree),
+            $box->display === 'flex', $box->display === 'inline-flex' => $this->measureFlex($box, $children),
+            default => $this->measureBlocks($children),
         };
     }
 
     /** @return array{float,float} */
-    private function measureTable(Node $table): array
+    private function measureTable(Box $table): array
     {
-        $grid = new TableGrid($this, $table, 0);
+        $grid = new TableGrid($this, $this->tree, $table, 0);
         $spacing = $grid->spacing * ($grid->columnCount() + 1);
 
         return [array_sum($grid->minimums) + $spacing, array_sum($grid->maximums) + $spacing];
     }
 
-    /** @return array{float,float} */
-    private function measureFlexRow(Node $container): array
+    /**
+     * @param list<Box> $children
+     * @return array{float,float}
+     */
+    private function measureFlex(Box $container, array $children): array
     {
-        $gap = BoxMetrics::lengthOrZero($container, 'column-gap');
+        $wraps = str_starts_with($container->style['flex-wrap'] ?? '', 'wrap');
+        if (str_starts_with($container->style['flex-direction'] ?? '', 'column')) {
+            $sizes = $this->measureBlocks($children);
+
+            return $wraps ? [$sizes[0], $this->boxes->get()->measureColumnLines($container, $sizes[1] + $container->edges(0)->horizontal)] : $sizes;
+        }
         $minimum = $maximum = 0.0;
-        foreach (self::inFlowChildren($container) as $child) {
-            if ($child->tag === 'br') {
-                $maximum = max($maximum, 0.0);
+        $count = 0;
+        foreach ($children as $child) {
+            if ($child->isAbsolute) {
                 continue;
             }
-            [$childMinimum, $childMaximum] = $this->measure($child);
-            $minimum = max($minimum, $childMinimum);
-            if ($childMaximum) {
-                $maximum += $childMaximum + ($maximum ? $gap : 0);
-            }
+            [$childMinimum, $childMaximum] = $this->measureFlexItem($child);
+            $minimum = $wraps ? max($minimum, $this->outerSizes($child)[0]) : $minimum + $childMinimum;
+            $maximum += $childMaximum;
+            $count++;
         }
+        $gaps = max(0, $count - 1) * ($container->length('column-gap', 0) ?? 0.0);
 
-        return [$minimum, max($maximum, $minimum)];
+        return [$minimum + ($wraps ? 0 : $gaps), $maximum + $gaps];
     }
 
     /** @return array{float,float} */
-    private function measureFlow(Node $container): array
+    private function measureFlexItem(Box $item): array
     {
-        $minimum = $maximum = $inlineRun = 0.0;
-        foreach (self::inFlowChildren($container) as $child) {
-            if ($child->tag === 'br') {
-                $maximum = max($maximum, $inlineRun);
-                $inlineRun = 0.0;
-                continue;
-            }
-            [$childMinimum, $childMaximum] = $this->measure($child);
-            $minimum = max($minimum, $childMinimum);
-            if (BoxType::isInlineLevel($child) || BoxType::isFloating($child)) {
-                $inlineRun += $childMaximum;
-            } else {
-                $maximum = max($maximum, $inlineRun, $childMaximum);
-                $inlineRun = 0.0;
-            }
-        }
+        [$minimum, $maximum] = $this->outerSizes($item);
+        $margins = $item->margin('left', 0) + $item->margin('right', 0);
+        $edges = $item->edges(0)->horizontal;
+        $base = $item->borderBoxLength('flex-basis', null, $edges);
+        $content = $this->contentSizes($item);
+        $specified = $item->isReplaced ? $content[1] : $this->specifiedWidth($item, 'width', $edges);
+        $base ??= $specified;
+        $upperLimit = $this->specifiedWidth($item, 'max-width', $edges) ?? INF;
+        $lowerLimit = $this->specifiedWidth($item, 'min-width', $edges)
+            ?? ($item->isScrollContainer() || ($item->style['min-width'] ?? 'auto') !== 'auto' ? $edges : min($content[0], $specified ?? INF, $upperLimit));
+        $grows = (float) ($item->style['flex-grow'] ?? 0) > 0;
+        $shrinks = (float) ($item->style['flex-shrink'] ?? 1) > 0;
 
-        return [$minimum, max($maximum, $inlineRun, $minimum)];
+        return array_map(static function (float $size) use ($base, $grows, $shrinks, $margins, $upperLimit, $lowerLimit): float {
+            $size = $grows || $base === null ? $size : min($size, $base + $margins);
+            $size = $shrinks || $base === null ? $size : max($size, $base + $margins);
+
+            return max(min($size, $upperLimit + $margins), $lowerLimit + $margins);
+        }, [$minimum, $maximum]);
     }
 
-    /** @return array<int,Node> */
-    private static function inFlowChildren(Node $container): array
+    /**
+     * @param list<Box> $children
+     * @return array{float,float}
+     */
+    private function measureBlocks(array $children): array
     {
-        return array_filter($container->children, static fn(Node $child) => !BoxType::isHidden($child) && !BoxType::isAbsolute($child));
+        $minimum = $maximum = $floats = 0.0;
+        foreach ($children as $child) {
+            if ($child->isAbsolute) {
+                continue;
+            }
+            [$childMinimum, $childMaximum] = $this->outerSizes($child);
+            $minimum = max($minimum, $childMinimum);
+            $floats = $child->isFloating ? $floats + $childMaximum : 0.0;
+            $maximum = max($maximum, $floats, $childMaximum);
+        }
+
+        return [$minimum, $maximum];
     }
 }

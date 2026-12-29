@@ -1,0 +1,188 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Phpromium\Layout;
+
+use Phpromium\Dom\Node;
+use Phpromium\Layout\Inline\InlineItem;
+use Phpromium\Layout\Inline\InlineMetrics;
+
+final class Box
+{
+    private const POSITIONED = ['relative' => true, 'absolute' => true, 'fixed' => true, 'sticky' => true];
+    private const CONTAINING = ['transform', 'translate', 'scale', 'rotate', 'perspective', 'filter', 'backdrop-filter'];
+
+    public readonly float $fontSize;
+    public readonly string $position;
+    public readonly bool $isText;
+    public readonly bool $isReplaced;
+    public readonly bool $isAbsolute;
+    public readonly bool $isFloating;
+    public readonly bool $isInline;
+    public readonly bool $isInlineLevel;
+    public readonly bool $isIsolated;
+    public readonly bool $usesContainerHeight;
+    /** @var ?list<Box> */
+    public ?array $children = null;
+    public bool $hasInlineChildren = false;
+    /** @var ?array{float,float} */
+    public ?array $outerSizes = null;
+    /** @var ?array{float,float} */
+    public ?array $contentSizes = null;
+    public ?CollapsedMargin $marginBefore = null;
+    /** @var ?list<InlineItem> */
+    public ?array $inlineItems = null;
+    public ?InlineMetrics $inlineMetrics = null;
+    public readonly LayoutCache $cache;
+    private ?BoxEdges $edges = null;
+    private float $edgesBase = 0.0;
+
+    /** @param array<string,mixed> $style */
+    public function __construct(
+        public readonly Node $node,
+        public readonly array $style,
+        public readonly string $display,
+        public readonly bool $isItem = false,
+        public readonly bool $isAnonymous = false,
+        public readonly ?Box $owner = null,
+    ) {
+        $this->cache = new LayoutCache();
+        $this->fontSize = $style['font-size'];
+        $this->isText = $node->tag === Node::TEXT && !$isAnonymous;
+        $this->isReplaced = !$isAnonymous && BoxType::isReplaced($node);
+        $this->position = $style['position'] ?? 'static';
+        $this->isAbsolute = $this->position === 'absolute' || $this->position === 'fixed';
+        $float = $style['float'] ?? 'none';
+        $this->isFloating = !$isItem && !$this->isAbsolute && ($float === 'left' || $float === 'right');
+        $this->isInline = $display === 'inline' && !$this->isText && !$this->isReplaced;
+        $this->isInlineLevel = $this->isText || str_starts_with($display, 'inline');
+        $this->isIsolated = !$isAnonymous && ($isItem || $this->isAbsolute || $this->isFloating || $this->isReplaced
+            || ($display !== 'block' && $display !== 'list-item') || $node->tag === 'html' || $this->clips() || $this->isContained());
+        $this->usesContainerHeight = $isAnonymous || str_contains(($style['height'] ?? '') . ($style['min-height'] ?? '') . ($style['max-height'] ?? ''), '%');
+    }
+
+    public function length(string $property, ?float $percentageBase): ?float
+    {
+        return isset($this->style[$property]) ? StyleLength::resolve($this->style[$property], $this->fontSize, $percentageBase) : null;
+    }
+
+    public function margin(string $side, float $containerWidth): float
+    {
+        $value = $this->style["margin-$side"] ?? null;
+
+        return $value === null ? 0.0 : StyleLength::resolve($value, $this->fontSize, $containerWidth) ?? 0.0;
+    }
+
+    public function hasAutoMargin(string $side): bool
+    {
+        return ($this->style["margin-$side"] ?? '') === 'auto';
+    }
+
+    public function edges(float $containerWidth): BoxEdges
+    {
+        if ($this->edges !== null && $this->edgesBase === $containerWidth) {
+            return $this->edges;
+        }
+        $this->edgesBase = $containerWidth;
+
+        return $this->edges = $this->isAnonymous ? BoxEdges::none() : new BoxEdges(
+            $this->borderWidth('top'),
+            $this->borderWidth('right'),
+            $this->borderWidth('bottom'),
+            $this->borderWidth('left'),
+            $this->padding('top', $containerWidth),
+            $this->padding('right', $containerWidth),
+            $this->padding('bottom', $containerWidth),
+            $this->padding('left', $containerWidth),
+        );
+    }
+
+    private function padding(string $side, float $containerWidth): float
+    {
+        $value = $this->style["padding-$side"] ?? null;
+
+        return $value === null ? 0.0 : max(0.0, StyleLength::resolve($value, $this->fontSize, $containerWidth) ?? 0.0);
+    }
+
+    private function borderWidth(string $side): float
+    {
+        return ($this->style["border-$side-style"] ?? 'none') !== 'none' ? BoxMetrics::borderWidth($this->node, $side) : 0.0;
+    }
+
+    public function isBorderBox(): bool
+    {
+        return ($this->style['box-sizing'] ?? '') === 'border-box';
+    }
+
+    public function borderBoxLength(string $property, ?float $percentageBase, float $edges): ?float
+    {
+        $length = $this->length($property, $percentageBase);
+
+        return $length === null ? null : max($edges, $this->isBorderBox() ? $length : $length + $edges);
+    }
+
+    public function aspectRatio(): ?float
+    {
+        if ($this->isReplaced || !preg_match('~([\d.]+)(?:\s*/\s*([\d.]+))?~', $this->style['aspect-ratio'] ?? '', $match)) {
+            return null;
+        }
+        $ratio = (float) $match[1] / ((float) ($match[2] ?? 1) ?: 1);
+
+        return $ratio > 0 ? $ratio : null;
+    }
+
+    public function overflow(string $axis): string
+    {
+        $own = $this->style["overflow-$axis"] ?? 'visible';
+        if ($own !== 'visible') {
+            return $own;
+        }
+        $other = $this->style[$axis === 'x' ? 'overflow-y' : 'overflow-x'] ?? 'visible';
+
+        return $other === 'visible' || $other === 'clip' ? 'visible' : 'auto';
+    }
+
+    public function isScrollContainer(): bool
+    {
+        $overflow = $this->overflow('y');
+
+        return $overflow !== 'visible' && $overflow !== 'clip' && !$this->isAnonymous;
+    }
+
+    public function clips(): bool
+    {
+        return isset($this->style['overflow-x']) || isset($this->style['overflow-y'])
+            ? $this->overflow('x') !== 'visible' || $this->overflow('y') !== 'visible'
+            : false;
+    }
+
+    private function isContained(): bool
+    {
+        return isset($this->style['contain']) && preg_match('/layout|paint|content|strict/', $this->style['contain']) === 1;
+    }
+
+    public function isPositioned(): bool
+    {
+        return isset(self::POSITIONED[$this->position]);
+    }
+
+    public function containsFixed(): bool
+    {
+        if ($this->isAnonymous || $this->isInline) {
+            return false;
+        }
+        foreach (self::CONTAINING as $property) {
+            if (isset($this->style[$property]) && $this->style[$property] !== 'none') {
+                return true;
+            }
+        }
+
+        return $this->isContained() || str_contains($this->style['will-change'] ?? '', 'transform');
+    }
+
+    public function isVisible(): bool
+    {
+        return ($this->style['visibility'] ?? 'visible') === 'visible';
+    }
+}
