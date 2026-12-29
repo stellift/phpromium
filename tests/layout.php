@@ -242,6 +242,12 @@ $boxes('columns fill a fixed height in order', '', '<div style="columns:3;width:
 $boxes('a padded box is cut between lines', '', '<div style="columns:2;width:300px" id=a><section id=b style="padding:7px;border:1px solid"><p id=c>one</p><p id=d>two</p><p id=e>three</p></section></div>', ['a' => [0, 0, 300, 68], 'b' => [0, 0, 300, 68], 'c' => [8, 18, 129, 20], 'd' => [8, 48, 129, 20], 'e' => [163, 0, 129, 20]]);
 $boxes('orphans and widows keep lines together', '', '<div style="columns:2;width:300px" id=a><p id=b style="margin:0">a<br>b<br>c</p><p id=c style="margin:0">a<br>b</p></div>', ['a' => [0, 0, 300, 60], 'b' => [0, 0, 145, 60], 'c' => [155, 0, 145, 40]]);
 $boxes('columns widen a shrunken box', '', '<div style="float:left;columns:2" id=a>hello world</div><div style="float:left;columns:100px 3" id=b>hello</div>', ['a' => [0, 0, 106, 20], 'b' => [106, 0, 320, 20]]);
+$boxes('a legend sits on the border', '', '<fieldset id=a style="margin:0;border:1px solid;padding:5px"><legend id=b style="padding:4px;margin:3px 10px 7px 20px">Title</legend><i id=c style="display:block;height:10px"></i></fieldset>', ['a' => [0, 0, 1000, 56], 'b' => [26, 0, 27, 28], 'c' => [6, 40, 988, 10]]);
+$boxes('a small legend is centered in the border', '', '<fieldset id=a style="margin:0;border:10px solid;padding:0"><legend id=b style="padding:0;font-size:5px;line-height:4px">Tiny</legend><i id=c style="display:block;height:10px"></i></fieldset>', ['a' => [0, 0, 1000, 30], 'b' => [10, 3, 9, 4], 'c' => [10, 10, 980, 10]]);
+$boxes('a fieldset with a height keeps it below the legend', '', '<fieldset id=a style="margin:0;height:80px;position:relative"><legend id=b>T</legend><i id=c style="display:block;height:100%"></i><b id=d style="position:absolute;top:0;left:0">a</b></fieldset>', ['a' => [0, 0, 1000, 94], 'b' => [10, 0, 10, 20], 'c' => [10, 24, 981, 62], 'd' => [2, 20, 6, 20]]);
+$boxes('a fieldset is as wide as its legend', '', '<div style="float:left"><fieldset id=a style="margin:0"><legend id=b>A much longer title</legend>x</fieldset></div>', ['a' => [0, 0, 105, 52], 'b' => [10, 0, 86, 20]]);
+$boxes('only the first legend in the flow is rendered', '', '<fieldset id=a style="display:flex"><legend id=b style="float:left">f</legend><legend id=c style="margin:auto">c</legend><i id=d>a</i></fieldset>', ['a' => [2, 0, 996, 52], 'b' => [12, 24, 7, 20], 'c' => [496, 0, 9, 20], 'd' => [18, 24, 6, 20]]);
+$boxes('fieldsets hold their content and margins', '', '<div style="width:50px"><fieldset id=a style="margin:0;border:0;padding:0"><p id=b style="margin:9px 0;width:90px">x</p></fieldset></div>', ['a' => [0, 0, 90, 38], 'b' => [0, 9, 90, 20]]);
 $boxes('a closed box ends before a forced break', '', "<pre style=\"margin:0\"><b id=a>x\n</b><b id=b>y\n</b></pre>", ['a' => [0, 3, 6, 14], 'b' => [0, 23, 6, 14]]);
 $long = implode(' ', array_fill(0, 40, 'aa bbb'));
 $boxes('long text wraps in runs', '', "<div id=a style=\"width:100px\">$long</div>", ['a' => [0, 0, 100, 280]]);
@@ -258,6 +264,17 @@ $boxes('tables shrink beside floats', 'td{padding:0}b{display:inline-block;width
 $boxes('fractional border widths round down', '', '<div id=a style="border:2.7px solid;width:20px;height:10px"></div><div id=b style="border:.4px solid;width:20px;height:10px"></div>', ['a' => [0, 0, 24, 14], 'b' => [0, 14, 22, 12]]);
 $boxes('an empty inline adds no height', '', '<div id=a> <span id=b></span> </div><div id=c style="height:5px"></div>', ['a' => [0, 0, 1000, 0], 'b' => [0, 0, 0, 0], 'c' => [0, 0, 1000, 5]]);
 $boxes('the border attribute of a table', '', '<table id=a border=3 cellspacing=2 cellpadding=0><tr><td id=b style="width:20px;height:10px"></td></tr></table><table id=c border=0 cellspacing=2 cellpadding=0><tr><td id=d style="width:20px;height:10px"></td></tr></table>', ['a' => [0, 0, 32, 22], 'b' => [5, 5, 22, 12], 'c' => [0, 22, 24, 14], 'd' => [2, 24, 20, 10]]);
+
+$quirky = Parser::parseDocument('<html><body style="margin:0;font:20px/40px sans-serif"><div id=a><img width=10 height=10></div><div id=b><span style="line-height:12px">x</span></div>'
+    . '<div id=c><b style="line-height:9px">x</b><br></div><div id=d><br></div><table id=e cellpadding=0 cellspacing=0><tr><td>x</table><div><p id=f style="height:50%;margin:0"></p></div></body></html>', false);
+$sheet = new Stylesheet();
+$sheet->replaceSheets([], [], '');
+$sheet->apply($quirky->elements()[0]);
+$layout = new LayoutEngine([], 1000);
+$layout->run($quirky->elements()[0]);
+$heights = array_map(static fn(string $id) => $layout->bounds($byId($quirky, $id))[3], ['a', 'b', 'c', 'd', 'f']);
+$check('quirks mode ignores empty struts and passes heights', $heights, [10.0, 12.0, 9.0, 40.0, Viewport::$height / 2]);
+$check('quirks mode resets table fonts', $byId($quirky, 'e')->style['font-size'], 16.0);
 
 $cards = str_repeat('<div class=c><div class=t><img src=x></div><div class=m><div class=v></div><div class=d><h3>Some long video title here</h3><span>Channel name</span> <span>12 views</span></div></div></div>', 500);
 [$layout, $document] = $render('.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}.c{display:flex;flex-direction:column}.t{position:relative}.m{display:flex}.v{width:36px;height:36px;flex-shrink:0}.d{flex-grow:1;min-width:0}', "<div class=g>$cards</div>");
