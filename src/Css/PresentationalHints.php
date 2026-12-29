@@ -8,7 +8,7 @@ use Phpromium\Dom\Node;
 
 final class PresentationalHints
 {
-    private const ATTRIBUTES = ['bgcolor' => true, 'color' => true, 'align' => true, 'width' => true, 'height' => true, 'cellspacing' => true];
+    private const ATTRIBUTES = ['bgcolor' => true, 'color' => true, 'align' => true, 'width' => true, 'height' => true, 'cellspacing' => true, 'border' => true];
     private const SIZED = ['table', 'td', 'th', 'img', 'hr', 'svg', 'video', 'iframe', 'embed', 'object'];
 
     public static function mayApplyTo(Node $node): bool
@@ -63,9 +63,15 @@ final class PresentationalHints
     /** @return array<string,string> */
     private static function tableSpacing(Node $node): array
     {
-        $spacing = $node->tag === 'table' ? $node->attribute('cellspacing') : null;
+        if ($node->tag !== 'table') {
+            return [];
+        }
+        $spacing = $node->attribute('cellspacing');
+        $border = $node->attribute('border');
+        $width = is_numeric($border) ? (int) $border : 1;
 
-        return $spacing === null ? [] : ['border-spacing' => (int) $spacing . 'px'];
+        return ($spacing === null ? [] : ['border-spacing' => (int) $spacing . 'px'])
+            + ($border === null || $width <= 0 ? [] : ['border' => $width . 'px outset #808080']);
     }
 
     /** @return array<string,string> */
@@ -73,9 +79,10 @@ final class PresentationalHints
     {
         $table = $node->tag === 'td' || $node->tag === 'th' ? $node->closest('table') : null;
         $padding = $table?->attribute('cellpadding');
-        $hasBorder = (int) $table?->attribute('border') !== 0;
+        $border = $table?->attribute('border');
+        $hasBorder = $border !== null && (!is_numeric($border) || (int) $border > 0);
 
         return ($padding === null ? [] : ['padding' => (int) $padding . 'px'])
-            + ($hasBorder ? ['border' => '1px solid #888'] : []);
+            + ($hasBorder ? ['border' => '1px inset #808080'] : []);
     }
 }
