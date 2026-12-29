@@ -51,6 +51,23 @@ final class LayoutEngine
         return $box;
     }
 
+    public function repaint(): self
+    {
+        $repainted = clone $this;
+        self::restyle($this->root);
+        $repainted->buildDisplayList();
+
+        return $repainted;
+    }
+
+    private static function restyle(BoxFragment $fragment): void
+    {
+        $fragment->box->restyle();
+        foreach ($fragment->children as $child) {
+            $child instanceof BoxFragment ? self::restyle($child) : $child->box->restyle();
+        }
+    }
+
     private function buildDisplayList(): void
     {
         $this->root->pageX = $this->root->x;

@@ -19,7 +19,8 @@ final class BoxTree
         'table', 'inline-table', 'table-row', 'table-row-group', 'table-header-group', 'table-footer-group', 'table-cell', 'table-caption',
     ];
     private const COLUMN_TAGS = ['col' => true, 'colgroup' => true];
-    private const VIEWPORT_PROPERTIES = ['overflow-x' => true, 'overflow-y' => true];
+    private const VIEWPORT_PROPERTIES = ['overflow-x', 'overflow-y'];
+    private const ROOT_IGNORES = [...self::VIEWPORT_PROPERTIES, 'position', 'float'];
     private const SPLIT_INLINE_IGNORES = [
         'width', 'height', 'min-width', 'max-width', 'min-height', 'max-height', 'margin-top', 'margin-bottom', 'margin-left', 'margin-right',
         'padding-top', 'padding-bottom', 'padding-left', 'padding-right', 'border-top-style', 'border-bottom-style', 'border-left-style',
@@ -31,10 +32,7 @@ final class BoxTree
 
     public static function root(Node $node): Box
     {
-        $style = $node->style;
-        unset($style['overflow-x'], $style['overflow-y'], $style['position'], $style['float']);
-
-        return new Box($node, $style, self::blockLevel(self::display($node->style)));
+        return new Box($node, self::omit($node->style, self::ROOT_IGNORES), self::blockLevel(self::display($node->style)), omitted: self::ROOT_IGNORES);
     }
 
     /** @return list<Box> */
@@ -169,7 +167,7 @@ final class BoxTree
     private static function flushTextItem(Box $container, array &$text, array &$items): void
     {
         if (array_any($text, static fn(Node $node) => !self::isBlank($node))) {
-            $items[] = $item = new Box($container->node, self::inheritedStyle($container->style), 'block', isItem: true, isAnonymous: true, owner: $container);
+            $items[] = $item = new Box($container->node, self::anonymousStyle($container->style), 'block', isItem: true, isAnonymous: true, owner: $container);
             $item->children = array_map(self::createInline(...), $text);
             $item->hasInlineChildren = true;
         }
@@ -180,7 +178,7 @@ final class BoxTree
      * @param array<string,mixed> $style
      * @return array<string,mixed>
      */
-    private static function inheritedStyle(array $style): array
+    public static function anonymousStyle(array $style): array
     {
         return InheritedProperties::select($style) + ['display' => 'block'];
     }
@@ -224,7 +222,7 @@ final class BoxTree
     private function flushCell(Box $container, array &$run, array &$parts): void
     {
         if ($run !== []) {
-            $parts[] = $cell = new Box($container->node, self::inheritedStyle($container->style), 'table-cell', isItem: true, isAnonymous: true, owner: $container);
+            $parts[] = $cell = new Box($container->node, self::anonymousStyle($container->style), 'table-cell', isItem: true, isAnonymous: true, owner: $container);
             $cell->children = $this->createFlow($cell, $run);
         }
         $run = [];
@@ -286,11 +284,22 @@ final class BoxTree
     {
         $display = self::display($node->style);
         if ($display !== 'inline') {
-            return new Box($node, self::propagatesOverflow($node) ? array_diff_key($node->style, self::VIEWPORT_PROPERTIES) : $node->style, $display);
+            return self::propagatesOverflow($node)
+                ? new Box($node, self::omit($node->style, self::VIEWPORT_PROPERTIES), $display, omitted: self::VIEWPORT_PROPERTIES)
+                : new Box($node, $node->style, $display);
         }
-        $style = array_diff_key($node->style, array_flip(self::SPLIT_INLINE_IGNORES));
 
-        return new Box($node, $style, 'block', isAnonymous: true);
+        return new Box($node, self::omit($node->style, self::SPLIT_INLINE_IGNORES), 'block', isAnonymous: true, omitted: self::SPLIT_INLINE_IGNORES);
+    }
+
+    /**
+     * @param array<string,mixed> $style
+     * @param list<string> $properties
+     * @return array<string,mixed>
+     */
+    private static function omit(array $style, array $properties): array
+    {
+        return array_diff_key($style, array_flip($properties));
     }
 
     private static function propagatesOverflow(Node $node): bool
@@ -310,7 +319,7 @@ final class BoxTree
     private static function flushRun(Box $container, array &$run, array &$boxes): void
     {
         if ($run !== []) {
-            $boxes[] = $box = new Box($container->node, self::inheritedStyle($container->style), 'block', isAnonymous: true, owner: $container);
+            $boxes[] = $box = new Box($container->node, self::anonymousStyle($container->style), 'block', isAnonymous: true, owner: $container);
             $box->children = array_map(self::createInline(...), $run);
             $box->hasInlineChildren = true;
         }

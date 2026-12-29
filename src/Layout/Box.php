@@ -51,14 +51,18 @@ final class Box
     private float $edgesBase = 0.0;
     private bool $hasRelativePadding = false;
 
-    /** @param array<string,mixed> $style */
+    /**
+     * @param array<string,mixed> $style
+     * @param list<string> $omitted properties of the node that the box ignores
+     */
     public function __construct(
         public readonly Node $node,
-        public readonly array $style,
+        public private(set) array $style,
         public readonly string $display,
         public readonly bool $isItem = false,
         public readonly bool $isAnonymous = false,
         public readonly ?Box $owner = null,
+        private readonly array $omitted = [],
     ) {
         $this->cache = new LayoutCache();
         $this->fontSize = $style['font-size'];
@@ -78,6 +82,14 @@ final class Box
         $this->isIsolated = !$isAnonymous && ($isItem || $this->isAbsolute || $this->isFloating || $this->isReplaced
             || ($display !== 'block' && $display !== 'list-item') || $node->tag === 'html' || $this->isFieldset || $this->clips() || $this->isContained() || $this->hasContainedWidth || $this->isMulticol || ($style['column-span'] ?? 'none') === 'all');
         $this->usesContainerHeight = $isAnonymous || str_contains(($style['height'] ?? '') . ($style['min-height'] ?? '') . ($style['max-height'] ?? ''), '%');
+    }
+
+    public function restyle(): void
+    {
+        $this->owner?->restyle();
+        $this->style = $this->owner === null
+            ? ($this->omitted === [] ? $this->node->style : array_diff_key($this->node->style, array_flip($this->omitted)))
+            : BoxTree::anonymousStyle($this->owner->style);
     }
 
     public function release(): void
