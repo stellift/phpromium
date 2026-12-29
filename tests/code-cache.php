@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Phpromium\Js\Bytecode\Cache\CodeCache;
 use Phpromium\Js\Engine;
+use Phpromium\Js\Jit\TierManager;
 use Phpromium\Js\Modules\Module;
 use Phpromium\Js\Modules\ModuleGraph;
 
@@ -71,6 +72,21 @@ $check('scans variables named "of"', $evaluate(<<<'JS'
     const loop = () => { let sum = 0; for (var of of [e()]) sum += of; return sum; };
     return [size(), other(), loop()];
     JS) === '[[2,true],11,5]');
+
+foreach ([true, false] as $hasPhpTier) {
+    TierManager::$isPhpEnabled = $hasPhpTier;
+    $output = '';
+    $engine = new Engine(static function (string $level, string $message) use (&$output): void {
+        $output .= $message;
+    });
+    $engine->evaluate('const step = value => { let sum = 0; for (let i = 0; i < 3; i++) sum += value; return sum; }; const first = count => { let sum = 0; for (let i = 0; i < count; i++) sum += step(i); return sum; }; const second = count => { let sum = 0; for (let i = 0; i < count; i++) sum += step(i) + first(2); return sum; }; first(5000);' . str_repeat(' ', 20_000));
+    for ($round = 0; $round < 3; $round++) {
+        CodeCache::shared()->releaseUnusedInstructions();
+        $engine->evaluate('console.log([step(0.5), second(3000), first(3000), step("a")].join());');
+    }
+    $check('compiles functions whose bytecode was released' . ($hasPhpTier ? '' : ' without the PHP tier'), $output === str_repeat('1.5,13504500,13495500,0aaa', 3));
+}
+TierManager::$isPhpEnabled = true;
 
 $first = $run(20);
 $check('runs without a stored copy', str_contains($first, '"TypeError"'));
