@@ -10,7 +10,7 @@ use Phpromium\Layout\TextStyle;
 
 final class InlineItemCollector
 {
-    private const WHITESPACE = " \t\r\n\f";
+    private const MIN_RUN = 3;
     private const SPLIT_FLAGS = PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY;
     private const TAB = '        ';
 
@@ -113,20 +113,76 @@ final class InlineItemCollector
     {
         $metrics = InlineMetrics::of($box);
         $isSplittable = $wraps && ($breaksAnywhere || WordSplitter::hasBreaks($text));
-        $space = new InlineItem(InlineKind::Space, $box, $metrics->width(' '), ' ', $wraps);
-        $parts = preg_split('/([ \t\r\n\f]+)/', $text, -1, self::SPLIT_FLAGS);
-        [$afterLetter, $beforeLetter] = $metrics->font->spaceKerning();
-        foreach ($parts as $index => $part) {
-            if (strspn($part, self::WHITESPACE) > 0) {
-                $kerning = isset($parts[$index - 1], $parts[$index + 1])
-                    ? ($afterLetter[$parts[$index - 1][-1]] ?? 0.0) + ($beforeLetter[$parts[$index + 1][0]] ?? 0.0)
-                    : 0.0;
-                $this->items[] = $kerning === 0.0 ? $space : new InlineItem(InlineKind::Space, $box, $space->width + $kerning * $metrics->size, ' ', $wraps);
+        $words = preg_split('/[ \t\r\n\f]+/', $text);
+        $last = count($words) - 1;
+        $spaces = $this->spaces($box, $metrics, $words, $wraps);
+        $canRun = $wraps && !$breaksAnywhere && $metrics->wordSpacing === 0.0 && $last > self::MIN_RUN && ($box->style['text-align'] ?? '') !== 'justify';
+        for ($index = 0; $index <= $last; $index++) {
+            if ($index > 0) {
+                $this->items[] = $spaces[$index - 1];
                 $this->lastWord = '';
-            } else {
-                $this->addWord($box, $metrics, $part, $wraps, $breaksAnywhere, $isSplittable);
+            }
+            if ($canRun && $index > 0 && ($end = $this->runEnd($words, $index, $isSplittable)) - $index >= self::MIN_RUN) {
+                $this->addRun($box, $metrics, array_slice($words, $index, $end - $index), array_slice($spaces, $index, $end - $index - 1));
+                $index = $end - 1;
+            } elseif ($words[$index] !== '') {
+                $this->addWord($box, $metrics, $words[$index], $wraps, $breaksAnywhere, $isSplittable);
             }
         }
+    }
+
+    /**
+     * @param list<string> $words
+     * @return list<InlineItem>
+     */
+    private function spaces(Box $box, InlineMetrics $metrics, array $words, bool $wraps): array
+    {
+        $count = count($words) - 1;
+        if ($count === 0) {
+            return [];
+        }
+        $space = new InlineItem(InlineKind::Space, $box, $metrics->width(' '), ' ', $wraps);
+        $spaces = array_fill(0, $count, $space);
+        [$afterLetter, $beforeLetter] = $metrics->font->spaceKerning();
+        if ($afterLetter === [] && $beforeLetter === []) {
+            return $spaces;
+        }
+        for ($index = 0; $index < $count; $index++) {
+            if ($words[$index] !== '' && $words[$index + 1] !== '') {
+                $kerning = ($afterLetter[$words[$index][-1]] ?? 0.0) + ($beforeLetter[$words[$index + 1][0]] ?? 0.0);
+                if ($kerning !== 0.0) {
+                    $spaces[$index] = new InlineItem(InlineKind::Space, $box, $space->width + $kerning * $metrics->size, ' ', $wraps);
+                }
+            }
+        }
+
+        return $spaces;
+    }
+
+    /** @param list<string> $words */
+    private function runEnd(array $words, int $start, bool $isSplittable): int
+    {
+        $last = count($words) - 1;
+        if (!$isSplittable) {
+            return $last;
+        }
+        $end = $start;
+        while ($end < $last && !WordSplitter::hasBreaks($words[$end])) {
+            $end++;
+        }
+
+        return $end;
+    }
+
+    /**
+     * @param list<string> $words
+     * @param list<InlineItem> $spaces
+     */
+    private function addRun(Box $box, InlineMetrics $metrics, array $words, array $spaces): void
+    {
+        $run = new WordRun($words, array_map($metrics->width(...), $words), array_column($spaces, 'width'));
+        $this->items[] = new InlineItem(InlineKind::Run, $box, $run->width, run: $run);
+        $this->canBreakAfterWord = true;
     }
 
     private function addWord(Box $box, InlineMetrics $metrics, string $word, bool $wraps, bool $breaksAnywhere, bool $isSplittable = true): void

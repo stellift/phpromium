@@ -7,6 +7,7 @@ namespace Phpromium\Layout\Inline;
 enum InlineKind
 {
     case Word;
+    case Run;
     case Space;
     case PreservedSpace;
     case LineBreak;

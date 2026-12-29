@@ -19,6 +19,7 @@ final class InlineFormatter extends Formatter
     private float $right;
     private float $indent;
     private bool $isFirstLine = true;
+    private ?InlineItem $forcedBreak = null;
 
     public function format(): float
     {
@@ -32,7 +33,16 @@ final class InlineFormatter extends Formatter
             if ($this->context->lineClamp?->isExhausted()) {
                 break;
             }
+            if ($this->forcedBreak !== null && $item->kind !== InlineKind::Close) {
+                $this->forceBreak($this->forcedBreak);
+                if ($this->context->lineClamp?->isExhausted()) {
+                    break;
+                }
+            }
             $this->process($item);
+        }
+        if ($this->forcedBreak !== null && !$this->context->lineClamp?->isExhausted()) {
+            $this->forceBreak($this->forcedBreak);
         }
         $this->flushSegment();
         if ($this->context->lineClamp?->isExhausted()) {
@@ -60,6 +70,9 @@ final class InlineFormatter extends Formatter
                     array_map($this->breaker->add(...), $openings);
                 }
                 $this->breaker->add($item);
+                break;
+            case InlineKind::Run:
+                $this->addRun($item->run, $item->box);
                 break;
             case InlineKind::Space:
                 if (!$item->wraps && $this->breaker->hasSegment()) {
@@ -90,11 +103,35 @@ final class InlineFormatter extends Formatter
                 }
                 break;
             case InlineKind::LineBreak:
-                $this->forceBreak($item);
+                $this->forcedBreak = $item;
                 break;
             case InlineKind::Floating:
                 $this->addFloating($item->box);
                 break;
+        }
+    }
+
+    private function addRun(WordRun $run, Box $box): void
+    {
+        $breaker = $this->breaker;
+        for ($index = 0, $count = $run->count(); $index < $count;) {
+            if ($index > 0) {
+                $breaker->addSpace($run->spaceAfter($box, $index - 1));
+            }
+            $free = $this->available() - $breaker->occupiedWidth() + LineBreaker::TOLERANCE;
+            if ($breaker->hasContent && $run->firstWidth($index) > $free) {
+                $this->finishLine(isLast: false, hasMore: true);
+                if ($this->context->lineClamp?->isExhausted()) {
+                    return;
+                }
+                $free = $this->available() - $breaker->occupiedWidth() + LineBreaker::TOLERANCE;
+            }
+            [$words, $index] = $run->take($box, $index, $free);
+            $breaker->add($words);
+            $this->flushSegment();
+            if ($this->context->lineClamp?->isExhausted()) {
+                return;
+            }
         }
     }
 
@@ -226,6 +263,7 @@ final class InlineFormatter extends Formatter
 
     private function forceBreak(InlineItem $item): void
     {
+        $this->forcedBreak = null;
         $this->flushSegment();
         if ($this->context->lineClamp?->isExhausted()) {
             return;

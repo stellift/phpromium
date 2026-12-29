@@ -19,11 +19,24 @@ final class InlineIntrinsicSizer
         foreach ($items as $item) {
             switch ($item->kind) {
                 case InlineKind::Word:
-                case InlineKind::PreservedSpace:
                     $minimum = max($minimum, $segment);
                     $segment = ($item->breaksBefore ? 0.0 : $segment + $unbroken) + $item->width;
                     $line += $space + $item->width;
                     $space = $unbroken = 0.0;
+                    $hasContent = true;
+                    break;
+                case InlineKind::Run:
+                    $minimum = max($minimum, $segment);
+                    $segment = $item->run->widest;
+                    $line += $space + $item->width;
+                    $space = $unbroken = 0.0;
+                    $hasContent = true;
+                    break;
+                case InlineKind::PreservedSpace:
+                    $isBreakable = $item->box->style['white-space'] === 'break-spaces';
+                    $minimum = max($minimum, $segment + ($isBreakable ? $item->width / strlen($item->text) : 0.0));
+                    $line += $space + $item->width;
+                    $segment = $space = $unbroken = 0.0;
                     $hasContent = true;
                     break;
                 case InlineKind::Open:

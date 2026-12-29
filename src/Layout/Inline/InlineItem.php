@@ -17,5 +17,6 @@ final class InlineItem
         public readonly bool $wraps = true,
         public readonly bool $breaksBefore = false,
         public readonly ?BoxFragment $fragment = null,
+        public readonly ?WordRun $run = null,
     ) {}
 }
