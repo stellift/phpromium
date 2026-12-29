@@ -157,6 +157,46 @@ $host->load(5.0);
 $check('the page is paintable between deferred scripts', $early === 'a' && $deferring->root()->children[1]->attribute('class') === 'ab');
 $check('calc', Length::resolve('calc(100% - 2*10px)', 16, 200) === 180.0);
 $check('clamp', Length::resolve('clamp(1rem, 5vw, 30px)', 16, 0) === 30.0);
+$page = new Phpromium\Browser\Page(new Phpromium\Net\HttpClient(), 'https://example.com/', '<style>p::before{content:"a" counter(n)}.wide{width:300px}.hint::placeholder{color:red}</style><p id=text>text</p><x-card id=card></x-card><div id=hidden style="display:none"><b>b</b></div><select id=choice><option id=option>one</option></select><input id=field value=one placeholder=hint><div id=box style="width:90px;height:20px;overflow:auto"><div style="height:90px"></div></div><svg id=drawing width=10 height=10><rect class=a width=5 height=5 /></svg>', 1280, false);
+$part = static fn(string $id) => $page->document->findDescendant(static fn($node) => $node->attribute('id') === $id);
+$keepsLayout = static function (Closure $change) use ($page): bool {
+    $page->refresh();
+    $layout = $page->layout;
+    $change();
+    $page->refresh();
+
+    return $page->layout === $layout;
+};
+$before = $part('text')->before;
+$check('unchanged pages keep their layout', $keepsLayout(static fn() => null) && $part('text')->before === $before);
+$check('changes without effect keep the layout', $keepsLayout(static function () use ($part): void {
+    $part('text')->setAttribute('class', 'unknown');
+    $part('text')->setAttribute('data-state', 'open');
+    $part('text')->setAttribute('aria-label', 'text');
+    $part('card')->setAttribute('state', 'ready');
+}));
+$check('hidden changes keep the layout', $keepsLayout(static function () use ($part): void {
+    $part('hidden')->append(new Phpromium\Dom\Node('p'))->append(Phpromium\Dom\Node::text('more'));
+    $part('text')->append(Phpromium\Dom\Node::comment('note'));
+}));
+foreach ([
+    'style' => static fn() => $part('text')->setAttribute('class', 'wide'),
+    'text' => static fn() => $part('text')->children[0]->text = 'other',
+    'child' => static fn() => $part('text')->append(Phpromium\Dom\Node::text('more')),
+    'value' => static fn() => $part('field')->setAttribute('value', 'two'),
+    'focus' => static fn() => $page->focus($part('field')),
+    'caret' => static fn() => Phpromium\Dom\TextCaret::place($part('field'), 0, 1),
+    'scroll' => static fn() => $part('box')->scrollY = 12.0,
+    'inline style' => static fn() => $part('text')->setAttribute('style', 'padding:3px'),
+    'drawing' => static fn() => $part('drawing')->children[0]->setAttribute('width', '7'),
+    'option' => static fn() => $part('option')->children[0]->text = 'longer',
+    'hidden drawing' => static fn() => $part('hidden')->append(new Phpromium\Dom\Node('linearGradient', ['id' => 'paint'], '', Phpromium\Dom\Node::SVG_NAMESPACE)),
+    'visible element' => static fn() => $part('hidden')->setAttribute('style', ''),
+    'viewport' => static fn() => Phpromium\Css\Viewport::$height += 10,
+    'image' => static fn() => $page->imageLoader->images['https://example.com/a.png'] = [],
+] as $name => $change) {
+    $check("a new $name changes the layout", !$keepsLayout($change));
+}
 $press(ord('q'), 4);
 $check('ctrl+q', $read('isRunning') === false);
 exit($failures === 0 ? 0 : 1);
