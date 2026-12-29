@@ -130,7 +130,7 @@ final class Engine
         return $code;
     }
 
-    private function prepare(CodeObject $code): void
+    public function prepare(CodeObject $code): void
     {
         try {
             $code->ensureBytecode();

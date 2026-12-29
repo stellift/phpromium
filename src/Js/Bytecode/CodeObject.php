@@ -7,6 +7,7 @@ namespace Phpromium\Js\Bytecode;
 use Closure;
 use Phpromium\Js\Bytecode\Cache\BytecodeStorage;
 use Phpromium\Js\Bytecode\Cache\StoredBytecode;
+use Phpromium\Js\Jit\TierManager;
 use Phpromium\Js\Runtime\JsArray;
 use Phpromium\Js\Syntax\FunctionLiteral;
 
@@ -43,7 +44,18 @@ final class CodeObject
     public ?StoredBytecode $stored = null;
     private int $hotnessAtLastRelease = 0;
 
-    public function __construct(public readonly FunctionLiteral $literal) {}
+    public readonly bool $isPlain;
+
+    public function __construct(public readonly FunctionLiteral $literal)
+    {
+        $this->isPlain = !$literal->isAsync && !$literal->isGenerator && !$literal->isClassConstructor();
+    }
+
+    /** @return bool true if an optimized version runs or is due; counts the call otherwise */
+    public function isWarm(): bool
+    {
+        return $this->compiled !== null || (!$this->optimizationDisabled && ($this->hotness += TierManager::CALL_WEIGHT) > TierManager::HOT);
+    }
 
     public function ensureBytecode(): void
     {
@@ -119,6 +131,7 @@ final class CodeObject
     public function __unserialize(array $data): void
     {
         [$this->literal, $this->children, $this->storage, $this->stored] = $data;
+        $this->isPlain = !$this->literal->isAsync && !$this->literal->isGenerator && !$this->literal->isClassConstructor();
     }
 
     public function install(Closure $compiled): void

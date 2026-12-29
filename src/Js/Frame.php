@@ -11,6 +11,9 @@ final class Frame
 {
     public const NO_HANDLER = -1;
 
+    /** @var list<array> state of the functions that wait for a call made inside the interpreter */
+    public array $callers = [];
+
     /**
      * @param list<mixed> $arguments
      * @param list<mixed> $registers

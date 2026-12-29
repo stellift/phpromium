@@ -8,11 +8,14 @@ use Phpromium\Js\Bytecode\Feedback;
 use Phpromium\Js\Runtime\Conversions;
 use Phpromium\Js\Runtime\GeneratorReturn;
 use Phpromium\Js\Runtime\Hole;
+use Phpromium\Js\Runtime\JsArray;
 use Phpromium\Js\Runtime\JsBigInt;
+use Phpromium\Js\Runtime\JsFunction;
 use Phpromium\Js\Runtime\JsNull;
 use Phpromium\Js\Runtime\JsObject;
 use Phpromium\Js\Runtime\JsThrow;
 use Phpromium\Js\Runtime\Scope;
+use Phpromium\Js\Runtime\ScriptFunction;
 
 final class Interpreter
 {
@@ -146,6 +149,9 @@ final class Interpreter
         $pc = $frame->pc;
         $handler = $frame->handler;
         $canOptimize = $frame->canOptimize;
+        $self = $frame->self;
+        $arguments = $frame->arguments;
+        $newTarget = $frame->newTarget;
         $budget = Engine::LOOP_BUDGET;
         $exception = null;
 
@@ -157,69 +163,73 @@ final class Interpreter
         while (true) {
             try {
                 while (true) {
-                    [$op, $a, $b, $c, $d] = $instructions[$pc];
-                    switch ($op) {
+                    $instruction = $instructions[$pc];
+                    switch ($instruction[0]) {
                         case self::LOAD_CONST:
-                            $registers[$a] = $b;
+                            $registers[$instruction[1]] = $instruction[2];
                             break;
                         case self::MOVE:
-                            $registers[$a] = $registers[$b];
+                            $registers[$instruction[1]] = $registers[$instruction[2]];
                             break;
                         case self::LOAD_GLOBAL:
-                            $registers[$a] = $global->properties[$b] ?? $runtime->loadGlobal($b);
+                            $b = $instruction[2];
+                            $registers[$instruction[1]] = $global->properties[$b] ?? $runtime->loadGlobal($b);
                             break;
                         case self::STORE_GLOBAL:
-                            $runtime->storeGlobal($a, $registers[$b], $c);
+                            $runtime->storeGlobal($instruction[1], $registers[$instruction[2]], $instruction[3]);
                             break;
                         case self::DECLARE_GLOBAL:
-                            $runtime->declareGlobal($a);
+                            $runtime->declareGlobal($instruction[1]);
                             break;
                         case self::TYPEOF_GLOBAL:
-                            $registers[$a] = $runtime->typeofGlobal($b);
+                            $registers[$instruction[1]] = $runtime->typeofGlobal($instruction[2]);
                             break;
                         case self::LOAD_SCOPED:
+                            $b = $instruction[2];
                             for ($target = $scope; $b > 0; $b--) {
                                 $target = $target->parent;
                             }
-                            $registers[$a] = $target->slots[$c];
+                            $registers[$instruction[1]] = $target->slots[$instruction[3]];
                             break;
                         case self::STORE_SCOPED:
+                            $a = $instruction[1];
                             for ($target = $scope; $a > 0; $a--) {
                                 $target = $target->parent;
                             }
-                            $target->slots[$b] = $registers[$c];
+                            $target->slots[$instruction[2]] = $registers[$instruction[3]];
                             break;
                         case self::CHECK_INITIALIZED:
-                            if ($registers[$a] === Hole::Uninitialized) {
-                                $runtime->throwUninitialized($b);
+                            if ($registers[$instruction[1]] === Hole::Uninitialized) {
+                                $runtime->throwUninitialized($instruction[2]);
                             }
                             break;
                         case self::LOAD_THIS:
-                            $registers[$a] = $runtime->loadThis($callee, $frame->self);
+                            $registers[$instruction[1]] = $runtime->loadThis($callee, $self);
                             break;
                         case self::LOAD_ARGUMENTS:
-                            $registers[$a] = $runtime->argumentsObject($frame->arguments);
+                            $registers[$instruction[1]] = $runtime->argumentsObject($arguments);
                             break;
                         case self::LOAD_REST:
-                            $registers[$a] = $engine->newArray(array_slice($frame->arguments, $b));
+                            $registers[$instruction[1]] = $engine->newArray(array_slice($arguments, $instruction[2]));
                             break;
                         case self::LOAD_NEW_TARGET:
-                            $registers[$a] = $frame->newTarget;
+                            $registers[$instruction[1]] = $newTarget;
                             break;
                         case self::LOAD_HOME_OBJECT:
-                            $registers[$a] = $callee->homeObject;
+                            $registers[$instruction[1]] = $callee->homeObject;
                             break;
                         case self::LOAD_CALLEE:
-                            $registers[$a] = $callee;
+                            $registers[$instruction[1]] = $callee;
                             break;
                         case self::LOAD_EXCEPTION:
-                            $registers[$a] = $exception;
+                            $registers[$instruction[1]] = $exception;
                             break;
 
                         case self::PUSH_SCOPE:
-                            $scope = new Scope($scope, $a);
+                            $scope = new Scope($scope, $instruction[1]);
                             break;
                         case self::POP_SCOPE:
+                            $a = $instruction[1];
                             for (; $a > 0; $a--) {
                                 $scope = $scope->parent;
                             }
@@ -228,71 +238,130 @@ final class Interpreter
                             $scope = $scope->copy();
                             break;
                         case self::SAVE_SCOPE:
-                            $registers[$a] = $scope;
+                            $registers[$instruction[1]] = $scope;
                             break;
                         case self::RESTORE_SCOPE:
-                            $scope = $registers[$a];
+                            $scope = $registers[$instruction[1]];
                             break;
 
                         case self::ADD:
-                            $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
-                            $registers[$a] = $operators->add($registers[$b], $registers[$c]);
+                            $left = $registers[$instruction[2]];
+                            $right = $registers[$instruction[3]];
+                            if (is_int($left) && is_int($right)) {
+                                $code->feedback[$pc] |= Feedback::INTEGER;
+                                $value = $left + $right;
+                                $registers[$instruction[1]] = is_int($value) && $value <= Conversions::MAX_SAFE_INTEGER && $value >= -Conversions::MAX_SAFE_INTEGER ? $value : (float) $value;
+                                break;
+                            }
+                            $code->feedback[$pc] |= Feedback::ofPair($left, $right);
+                            $registers[$instruction[1]] = $operators->add($left, $right);
                             break;
                         case self::SUB:
-                            $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
-                            $registers[$a] = $operators->subtract($registers[$b], $registers[$c]);
+                            $left = $registers[$instruction[2]];
+                            $right = $registers[$instruction[3]];
+                            if (is_int($left) && is_int($right)) {
+                                $code->feedback[$pc] |= Feedback::INTEGER;
+                                $value = $left - $right;
+                                $registers[$instruction[1]] = is_int($value) && $value <= Conversions::MAX_SAFE_INTEGER && $value >= -Conversions::MAX_SAFE_INTEGER ? $value : (float) $value;
+                                break;
+                            }
+                            $code->feedback[$pc] |= Feedback::ofPair($left, $right);
+                            $registers[$instruction[1]] = $operators->subtract($left, $right);
                             break;
                         case self::MUL:
+                            $b = $instruction[2];
+                            $c = $instruction[3];
                             $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
-                            $registers[$a] = $operators->multiply($registers[$b], $registers[$c]);
+                            $registers[$instruction[1]] = $operators->multiply($registers[$b], $registers[$c]);
                             break;
                         case self::DIV:
+                            $b = $instruction[2];
+                            $c = $instruction[3];
                             $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
-                            $registers[$a] = $operators->divide($registers[$b], $registers[$c]);
+                            $registers[$instruction[1]] = $operators->divide($registers[$b], $registers[$c]);
                             break;
                         case self::MOD:
+                            $b = $instruction[2];
+                            $c = $instruction[3];
                             $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
-                            $registers[$a] = $operators->modulo($registers[$b], $registers[$c]);
+                            $registers[$instruction[1]] = $operators->modulo($registers[$b], $registers[$c]);
                             break;
                         case self::EXP:
-                            $registers[$a] = $operators->power($registers[$b], $registers[$c]);
+                            $registers[$instruction[1]] = $operators->power($registers[$instruction[2]], $registers[$instruction[3]]);
                             break;
                         case self::BIT_AND:
-                            $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
-                            $registers[$a] = $operators->bitAnd($registers[$b], $registers[$c]);
+                            $left = $registers[$instruction[2]];
+                            $right = $registers[$instruction[3]];
+                            if (is_int($left) && is_int($right)) {
+                                $code->feedback[$pc] |= Feedback::INTEGER;
+                                $registers[$instruction[1]] = ((($left & $right) & 0xFFFFFFFF) ^ 0x80000000) - 0x80000000;
+                                break;
+                            }
+                            $code->feedback[$pc] |= Feedback::ofPair($left, $right);
+                            $registers[$instruction[1]] = $operators->bitAnd($left, $right);
                             break;
                         case self::BIT_OR:
-                            $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
-                            $registers[$a] = $operators->bitOr($registers[$b], $registers[$c]);
+                            $left = $registers[$instruction[2]];
+                            $right = $registers[$instruction[3]];
+                            if (is_int($left) && is_int($right)) {
+                                $code->feedback[$pc] |= Feedback::INTEGER;
+                                $registers[$instruction[1]] = ((($left | $right) & 0xFFFFFFFF) ^ 0x80000000) - 0x80000000;
+                                break;
+                            }
+                            $code->feedback[$pc] |= Feedback::ofPair($left, $right);
+                            $registers[$instruction[1]] = $operators->bitOr($left, $right);
                             break;
                         case self::BIT_XOR:
-                            $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
-                            $registers[$a] = $operators->bitXor($registers[$b], $registers[$c]);
+                            $left = $registers[$instruction[2]];
+                            $right = $registers[$instruction[3]];
+                            if (is_int($left) && is_int($right)) {
+                                $code->feedback[$pc] |= Feedback::INTEGER;
+                                $registers[$instruction[1]] = ((($left ^ $right) & 0xFFFFFFFF) ^ 0x80000000) - 0x80000000;
+                                break;
+                            }
+                            $code->feedback[$pc] |= Feedback::ofPair($left, $right);
+                            $registers[$instruction[1]] = $operators->bitXor($left, $right);
                             break;
                         case self::SHIFT_LEFT:
-                            $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
-                            $registers[$a] = $operators->shiftLeft($registers[$b], $registers[$c]);
+                            $left = $registers[$instruction[2]];
+                            $right = $registers[$instruction[3]];
+                            if (is_int($left) && is_int($right)) {
+                                $code->feedback[$pc] |= Feedback::INTEGER;
+                                $registers[$instruction[1]] = ((($left << ($right & 31)) & 0xFFFFFFFF) ^ 0x80000000) - 0x80000000;
+                                break;
+                            }
+                            $code->feedback[$pc] |= Feedback::ofPair($left, $right);
+                            $registers[$instruction[1]] = $operators->shiftLeft($left, $right);
                             break;
                         case self::SHIFT_RIGHT:
+                            $b = $instruction[2];
+                            $c = $instruction[3];
                             $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
-                            $registers[$a] = $operators->shiftRight($registers[$b], $registers[$c]);
+                            $registers[$instruction[1]] = $operators->shiftRight($registers[$b], $registers[$c]);
                             break;
                         case self::SHIFT_RIGHT_UNSIGNED:
+                            $b = $instruction[2];
+                            $c = $instruction[3];
                             $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
-                            $registers[$a] = $operators->shiftRightUnsigned($registers[$b], $registers[$c]);
+                            $registers[$instruction[1]] = $operators->shiftRightUnsigned($registers[$b], $registers[$c]);
                             break;
 
                         case self::EQUAL:
+                            $b = $instruction[2];
+                            $c = $instruction[3];
                             $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
-                            $registers[$a] = $operators->looseEquals($registers[$b], $registers[$c]);
+                            $registers[$instruction[1]] = $operators->looseEquals($registers[$b], $registers[$c]);
                             break;
                         case self::NOT_EQUAL:
+                            $b = $instruction[2];
+                            $c = $instruction[3];
                             $code->feedback[$pc] |= Feedback::ofPair($registers[$b], $registers[$c]);
-                            $registers[$a] = !$operators->looseEquals($registers[$b], $registers[$c]);
+                            $registers[$instruction[1]] = !$operators->looseEquals($registers[$b], $registers[$c]);
                             break;
                         case self::STRICT_EQUAL:
-                            $left = $registers[$b];
-                            $right = $registers[$c];
+                            $a = $instruction[1];
+                            $left = $registers[$instruction[2]];
+                            $right = $registers[$instruction[3]];
                             if (is_string($right)) {
                                 $code->feedback[$pc] |= is_string($left) ? Feedback::STRING : Feedback::ANY;
                                 $registers[$a] = $left === $right;
@@ -302,8 +371,9 @@ final class Interpreter
                             $registers[$a] = $left === $right || $operators->strictEquals($left, $right);
                             break;
                         case self::STRICT_NOT_EQUAL:
-                            $left = $registers[$b];
-                            $right = $registers[$c];
+                            $a = $instruction[1];
+                            $left = $registers[$instruction[2]];
+                            $right = $registers[$instruction[3]];
                             if (is_string($right)) {
                                 $code->feedback[$pc] |= is_string($left) ? Feedback::STRING : Feedback::ANY;
                                 $registers[$a] = $left !== $right;
@@ -313,8 +383,9 @@ final class Interpreter
                             $registers[$a] = $left !== $right && !$operators->strictEquals($left, $right);
                             break;
                         case self::LESS:
-                            $left = $registers[$b];
-                            $right = $registers[$c];
+                            $a = $instruction[1];
+                            $left = $registers[$instruction[2]];
+                            $right = $registers[$instruction[3]];
                             if (is_int($left) && is_int($right)) {
                                 $code->feedback[$pc] |= Feedback::INTEGER;
                                 $registers[$a] = $left < $right;
@@ -324,8 +395,9 @@ final class Interpreter
                             $registers[$a] = $operators->less($left, $right);
                             break;
                         case self::LESS_EQUAL:
-                            $left = $registers[$b];
-                            $right = $registers[$c];
+                            $a = $instruction[1];
+                            $left = $registers[$instruction[2]];
+                            $right = $registers[$instruction[3]];
                             if (is_int($left) && is_int($right)) {
                                 $code->feedback[$pc] |= Feedback::INTEGER;
                                 $registers[$a] = $left <= $right;
@@ -335,8 +407,9 @@ final class Interpreter
                             $registers[$a] = $operators->lessOrEqual($left, $right);
                             break;
                         case self::GREATER:
-                            $left = $registers[$b];
-                            $right = $registers[$c];
+                            $a = $instruction[1];
+                            $left = $registers[$instruction[2]];
+                            $right = $registers[$instruction[3]];
                             if (is_int($left) && is_int($right)) {
                                 $code->feedback[$pc] |= Feedback::INTEGER;
                                 $registers[$a] = $left > $right;
@@ -346,8 +419,9 @@ final class Interpreter
                             $registers[$a] = $operators->less($right, $left);
                             break;
                         case self::GREATER_EQUAL:
-                            $left = $registers[$b];
-                            $right = $registers[$c];
+                            $a = $instruction[1];
+                            $left = $registers[$instruction[2]];
+                            $right = $registers[$instruction[3]];
                             if (is_int($left) && is_int($right)) {
                                 $code->feedback[$pc] |= Feedback::INTEGER;
                                 $registers[$a] = $left >= $right;
@@ -357,280 +431,358 @@ final class Interpreter
                             $registers[$a] = $operators->lessOrEqual($right, $left);
                             break;
                         case self::INSTANCE_OF:
-                            $registers[$a] = $operators->instanceOf($registers[$b], $registers[$c]);
+                            $registers[$instruction[1]] = $operators->instanceOf($registers[$instruction[2]], $registers[$instruction[3]]);
                             break;
                         case self::IN:
-                            $registers[$a] = $operators->in($registers[$b], $registers[$c]);
+                            $registers[$instruction[1]] = $operators->in($registers[$instruction[2]], $registers[$instruction[3]]);
                             break;
 
                         case self::INCREMENT:
-                            $code->feedback[$pc] |= Feedback::of($registers[$b]);
-                            $registers[$a] = $operators->increment($registers[$b]);
+                            $value = $registers[$instruction[2]];
+                            $code->feedback[$pc] |= is_int($value) ? Feedback::INTEGER : Feedback::of($value);
+                            $registers[$instruction[1]] = is_int($value) && $value < Conversions::MAX_SAFE_INTEGER ? $value + 1 : $operators->increment($value);
                             break;
                         case self::DECREMENT:
-                            $code->feedback[$pc] |= Feedback::of($registers[$b]);
-                            $registers[$a] = $operators->decrement($registers[$b]);
+                            $value = $registers[$instruction[2]];
+                            $code->feedback[$pc] |= is_int($value) ? Feedback::INTEGER : Feedback::of($value);
+                            $registers[$instruction[1]] = is_int($value) && $value > -Conversions::MAX_SAFE_INTEGER ? $value - 1 : $operators->decrement($value);
                             break;
                         case self::NEGATE:
+                            $b = $instruction[2];
                             $code->feedback[$pc] |= Feedback::of($registers[$b]);
-                            $registers[$a] = $operators->negate($registers[$b]);
+                            $registers[$instruction[1]] = $operators->negate($registers[$b]);
                             break;
                         case self::TO_NUMBER:
-                            $registers[$a] = $conversions->toNumeric($registers[$b]);
+                            $registers[$instruction[1]] = $conversions->toNumeric($registers[$instruction[2]]);
                             break;
                         case self::NOT:
-                            $value = $registers[$b];
-                            $registers[$a] = is_bool($value) ? !$value : ($value === null || !Conversions::truthy($value));
+                            $value = $registers[$instruction[2]];
+                            $registers[$instruction[1]] = is_bool($value) ? !$value : ($value === null || !Conversions::truthy($value));
                             break;
                         case self::BIT_NOT:
+                            $b = $instruction[2];
                             $code->feedback[$pc] |= Feedback::of($registers[$b]);
-                            $registers[$a] = $operators->bitNot($registers[$b]);
+                            $registers[$instruction[1]] = $operators->bitNot($registers[$b]);
                             break;
                         case self::TYPEOF:
-                            $registers[$a] = $operators->typeOf($registers[$b]);
+                            $registers[$instruction[1]] = $operators->typeOf($registers[$instruction[2]]);
                             break;
 
                         case self::JUMP:
-                            $pc = $a;
+                            $pc = $instruction[1];
                             continue 2;
                         case self::JUMP_IF_TRUE:
-                            $value = $registers[$a];
+                            $value = $registers[$instruction[1]];
                             if ($value === true || ($value !== false && $value !== null && Conversions::truthy($value))) {
-                                $pc = $b;
+                                $pc = $instruction[2];
                                 continue 2;
                             }
                             break;
                         case self::JUMP_IF_FALSE:
-                            $value = $registers[$a];
+                            $value = $registers[$instruction[1]];
                             if ($value !== true && ($value === false || $value === null || !Conversions::truthy($value))) {
-                                $pc = $b;
+                                $pc = $instruction[2];
                                 continue 2;
                             }
                             break;
                         case self::JUMP_IF_NULLISH:
+                            $a = $instruction[1];
                             if ($registers[$a] === null || $registers[$a] === JsNull::Null) {
-                                $pc = $b;
+                                $pc = $instruction[2];
                                 continue 2;
                             }
                             break;
                         case self::JUMP_IF_DEFINED:
-                            if ($registers[$a] !== null) {
-                                $pc = $b;
+                            if ($registers[$instruction[1]] !== null) {
+                                $pc = $instruction[2];
                                 continue 2;
                             }
                             break;
                         case self::JUMP_LOOP:
-                            $pc = $a;
+                            $pc = $instruction[1];
                             if (--$budget < 0) {
                                 $budget = $engine->checkInterrupts();
                             }
                             $optimized = $canOptimize ? $engine->tiers->onLoop($code) : null;
                             if ($optimized !== null) {
-                                $snapshot = new Frame($callee, $frame->self, $frame->arguments, $frame->newTarget, $registers, $scope, $pc, $handler);
+                                $snapshot = new Frame($callee, $self, $arguments, $newTarget, $registers, $scope, $pc, $handler);
                                 $handler = Frame::NO_HANDLER;
                                 $engine->depth = $depth - 1;
-                                return $optimized($engine, $callee, $frame->self, $frame->arguments, $frame->newTarget, $snapshot);
+                                $value = $optimized($engine, $callee, $self, $arguments, $newTarget, $snapshot);
+                                $depth--;
+                                if ($frame->callers === []) {
+                                    return $value;
+                                }
+                                [$callee, $code, $instructions, $registers, $scope, $pc, $handler, $canOptimize, $self, $arguments, $newTarget] = array_pop($frame->callers);
+                                $registers[$instructions[$pc][1]] = $value;
+                                break;
                             }
                             continue 2;
 
                         case self::GET_NAMED:
-                            $object = $registers[$b];
-                            $registers[$a] = $object instanceof JsObject ? $object->properties[$c] ?? $object->get($c) : $properties->getNamed($object, $c);
+                            $c = $instruction[3];
+                            $object = $registers[$instruction[2]];
+                            $registers[$instruction[1]] = $object instanceof JsObject ? $object->properties[$c] ?? $object->get($c) : $properties->getNamed($object, $c);
                             break;
                         case self::SET_NAMED:
-                            $properties->setNamed($registers[$a], $b, $registers[$c], $d);
+                            $object = $registers[$instruction[1]];
+                            $key = $instruction[2];
+                            if ($object instanceof JsObject && isset($object->properties[$key]) && !isset($object->flags[$key])) {
+                                $object->properties[$key] = $registers[$instruction[3]];
+                            } else {
+                                $properties->setNamed($object, $key, $registers[$instruction[3]], $instruction[4]);
+                            }
                             break;
                         case self::GET_KEYED:
-                            $registers[$a] = $properties->getKeyed($registers[$b], $registers[$c]);
+                            $object = $registers[$instruction[2]];
+                            $key = $registers[$instruction[3]];
+                            $registers[$instruction[1]] = match (true) {
+                                is_int($key) && $object instanceof JsArray && isset($object->items[$key]) => $object->items[$key],
+                                is_string($key) && $object instanceof JsObject && isset($object->properties[$key]) => $object->properties[$key],
+                                default => $properties->getKeyed($object, $key),
+                            };
                             break;
                         case self::SET_KEYED:
-                            $properties->setKeyed($registers[$a], $registers[$b], $registers[$c], $d);
+                            $object = $registers[$instruction[1]];
+                            $key = $registers[$instruction[2]];
+                            if (is_int($key) && $object instanceof JsArray && isset($object->items[$key]) && !$object->frozen) {
+                                $object->items[$key] = $registers[$instruction[3]];
+                            } elseif (is_string($key) && $object instanceof JsObject && isset($object->properties[$key]) && !isset($object->flags[$key])) {
+                                $object->properties[$key] = $registers[$instruction[3]];
+                            } else {
+                                $properties->setKeyed($object, $key, $registers[$instruction[3]], $instruction[4]);
+                            }
                             break;
                         case self::DELETE_KEYED:
-                            $registers[$a] = $properties->delete($registers[$b], $registers[$c]);
+                            $registers[$instruction[1]] = $properties->delete($registers[$instruction[2]], $registers[$instruction[3]]);
                             break;
                         case self::GET_SUPER:
-                            $registers[$a] = $runtime->getSuper($registers[$b], $registers[$c], $registers[$d]);
+                            $registers[$instruction[1]] = $runtime->getSuper($registers[$instruction[2]], $registers[$instruction[3]], $registers[$instruction[4]]);
                             break;
                         case self::REQUIRE_OBJECT:
-                            $runtime->requireObject($registers[$a]);
+                            $runtime->requireObject($registers[$instruction[1]]);
                             break;
 
                         case self::CALL:
-                            $arguments = [];
-                            foreach ($d as $register) {
-                                $arguments[] = $registers[$register];
+                            $c = $instruction[3];
+                            $values = [];
+                            foreach ($instruction[4] as $register) {
+                                $values[] = $registers[$register];
                             }
-                            $registers[$a] = $engine->call($registers[$b], $registers[$c], $arguments, $code->calleeNames[$pc]);
+                            $function = $registers[$instruction[2]];
+                            if ($function instanceof ScriptFunction && ($called = $function->code)->isPlain && !$called->isWarm()) {
+                                $frame->callers[] = [$callee, $code, $instructions, $registers, $scope, $pc, $handler, $canOptimize, $self, $arguments, $newTarget];
+                                $handler = Frame::NO_HANDLER;
+                                $engine->depth = ++$depth;
+                                $self = $registers[$c];
+                                $callee = $function;
+                                $code = $called;
+                                if ($code->instructions === null) {
+                                    $engine->prepare($code);
+                                }
+                                $instructions = $code->instructions;
+                                $registers = $code->initialRegisters;
+                                for ($index = min($code->literal->parameterCount, count($values)) - 1; $index >= 0; $index--) {
+                                    $registers[$index] = $values[$index];
+                                }
+                                $arguments = $values;
+                                $newTarget = null;
+                                $scope = $function->scope;
+                                $canOptimize = true;
+                                $pc = 0;
+                                if ($depth > Engine::MAX_DEPTH || --$engine->callBudget < 0) {
+                                    $engine->guardStack();
+                                }
+                                continue 2;
+                            }
+                            $registers[$instruction[1]] = $function instanceof JsFunction
+                                ? $function->call($registers[$instruction[3]], $values)
+                                : $engine->call($function, $registers[$instruction[3]], $values, $code->calleeNames[$pc]);
                             break;
                         case self::CALL_SPREAD:
-                            $registers[$a] = $engine->call($registers[$b], $registers[$c], $registers[$d]->items, $code->calleeNames[$pc]);
+                            $registers[$instruction[1]] = $engine->call($registers[$instruction[2]], $registers[$instruction[3]], $registers[$instruction[4]]->items, $code->calleeNames[$pc]);
                             break;
                         case self::CONSTRUCT:
-                            $arguments = [];
-                            foreach ($c as $register) {
-                                $arguments[] = $registers[$register];
+                            $values = [];
+                            foreach ($instruction[3] as $register) {
+                                $values[] = $registers[$register];
                             }
-                            $registers[$a] = $engine->construct($registers[$b], $arguments, $code->calleeNames[$pc]);
+                            $registers[$instruction[1]] = $engine->construct($registers[$instruction[2]], $values, $code->calleeNames[$pc]);
                             break;
                         case self::CONSTRUCT_SPREAD:
-                            $registers[$a] = $engine->construct($registers[$b], $registers[$c]->items, $code->calleeNames[$pc]);
+                            $registers[$instruction[1]] = $engine->construct($registers[$instruction[2]], $registers[$instruction[3]]->items, $code->calleeNames[$pc]);
                             break;
                         case self::SUPER_CALL:
-                            $registers[$a] = $runtime->superCall($registers[$b], $registers[$c], $registers[$d]);
+                            $registers[$instruction[1]] = $runtime->superCall($registers[$instruction[2]], $registers[$instruction[3]], $registers[$instruction[4]]);
                             break;
                         case self::CONSTRUCT_RESULT:
-                            $registers[$a] = $runtime->constructResult($registers[$b], $registers[$c]);
+                            $registers[$instruction[1]] = $runtime->constructResult($registers[$instruction[2]], $registers[$instruction[3]]);
                             break;
 
                         case self::NEW_OBJECT:
-                            $registers[$a] = $engine->newObject();
+                            $registers[$instruction[1]] = $engine->newObject();
                             break;
                         case self::INSTANTIATE_TEMPLATE:
-                            $registers[$a] = $code->literals[$b]->instantiate($engine);
+                            $registers[$instruction[1]] = $code->literals[$instruction[2]]->instantiate($engine);
                             break;
                         case self::NEW_LITERAL:
                             $fields = [];
-                            foreach ($b as $index => $key) {
-                                $fields[$key] = $registers[$c[$index]];
+                            foreach ($instruction[2] as $index => $key) {
+                                $fields[$key] = $registers[$instruction[3][$index]];
                             }
-                            $registers[$a] = $engine->newObject($fields);
+                            $registers[$instruction[1]] = $engine->newObject($fields);
                             break;
                         case self::NEW_ARRAY:
                             $items = [];
-                            foreach ($b as $register) {
+                            foreach ($instruction[2] as $register) {
                                 $items[] = $registers[$register];
                             }
-                            $registers[$a] = $engine->newArray($items);
+                            $registers[$instruction[1]] = $engine->newArray($items);
                             break;
                         case self::ARRAY_PUSH:
-                            $registers[$a]->items[] = $registers[$b];
+                            $registers[$instruction[1]]->items[] = $registers[$instruction[2]];
                             break;
                         case self::APPEND_HOLE:
-                            $registers[$a]->appendHoles(1);
+                            $registers[$instruction[1]]->appendHoles(1);
                             break;
                         case self::ARRAY_SPREAD:
-                            $runtime->spreadInto($registers[$a], $registers[$b]);
+                            $runtime->spreadInto($registers[$instruction[1]], $registers[$instruction[2]]);
                             break;
                         case self::DEFINE_FIELD:
-                            $runtime->defineField($registers[$a], $registers[$b], $registers[$c]);
+                            $runtime->defineField($registers[$instruction[1]], $registers[$instruction[2]], $registers[$instruction[3]]);
                             break;
                         case self::DEFINE_METHOD:
-                            $runtime->defineMethod($registers[$a], $registers[$b], $registers[$c]);
+                            $runtime->defineMethod($registers[$instruction[1]], $registers[$instruction[2]], $registers[$instruction[3]]);
                             break;
                         case self::DEFINE_GETTER:
-                            $runtime->defineGetter($registers[$a], $registers[$b], $registers[$c], $d);
+                            $runtime->defineGetter($registers[$instruction[1]], $registers[$instruction[2]], $registers[$instruction[3]], $instruction[4]);
                             break;
                         case self::DEFINE_SETTER:
-                            $runtime->defineSetter($registers[$a], $registers[$b], $registers[$c], $d);
+                            $runtime->defineSetter($registers[$instruction[1]], $registers[$instruction[2]], $registers[$instruction[3]], $instruction[4]);
                             break;
                         case self::COPY_PROPERTIES:
                             $excluded = [];
-                            foreach ($c as $register) {
+                            foreach ($instruction[3] as $register) {
                                 $excluded[] = $registers[$register];
                             }
-                            $runtime->copyProperties($registers[$a], $registers[$b], $excluded);
+                            $runtime->copyProperties($registers[$instruction[1]], $registers[$instruction[2]], $excluded);
                             break;
                         case self::NEW_REGEXP:
-                            $registers[$a] = $runtime->newRegExp($b, $c);
+                            $registers[$instruction[1]] = $runtime->newRegExp($instruction[2], $instruction[3]);
                             break;
                         case self::NEW_FUNCTION:
-                            $registers[$a] = $runtime->newFunction($code->children[$b], $scope, $c === null ? null : $registers[$c]);
+                            $c = $instruction[3];
+                            $registers[$instruction[1]] = $runtime->newFunction($code->children[$instruction[2]], $scope, $c === null ? null : $registers[$c]);
                             break;
                         case self::NEW_CLASS:
-                            $registers[$a] = $runtime->newClass($code, $b, $scope, $c !== null, $c === null ? null : $registers[$c], $d);
+                            $c = $instruction[3];
+                            $registers[$instruction[1]] = $runtime->newClass($code, $instruction[2], $scope, $c !== null, $c === null ? null : $registers[$c], $instruction[4]);
                             break;
                         case self::TEMPLATE_OBJECT:
-                            $registers[$a] = $runtime->templateObject($code, $b);
+                            $registers[$instruction[1]] = $runtime->templateObject($code, $instruction[2]);
                             break;
                         case self::CONCAT:
                             $parts = [];
-                            foreach ($b as $register) {
+                            foreach ($instruction[2] as $register) {
                                 $parts[] = $registers[$register];
                             }
-                            $registers[$a] = $runtime->concat($parts);
+                            $registers[$instruction[1]] = $runtime->concat($parts);
                             break;
 
                         case self::GET_ITERATOR:
-                            $registers[$a] = $engine->iteration->open($registers[$b]);
+                            $registers[$instruction[1]] = $engine->iteration->open($registers[$instruction[2]]);
                             break;
                         case self::GET_KEYS_ITERATOR:
-                            $registers[$a] = $engine->iteration->keys($registers[$b]);
+                            $registers[$instruction[1]] = $engine->iteration->keys($registers[$instruction[2]]);
                             break;
                         case self::ITERATOR_NEXT:
+                            $b = $instruction[2];
                             $hasNext = $registers[$b]->advance();
-                            $registers[$a] = $registers[$b]->value;
+                            $registers[$instruction[1]] = $registers[$b]->value;
                             if (!$hasNext) {
-                                $pc = $c;
+                                $pc = $instruction[3];
                                 continue 2;
                             }
                             break;
                         case self::ITERATOR_CLOSE:
-                            $registers[$a]->close();
+                            $registers[$instruction[1]]->close();
                             break;
 
                         case self::RETURN:
-                            $engine->depth = $depth - 1;
-                            return $registers[$a];
+                            $engine->depth = --$depth;
+                            $value = $registers[$instruction[1]];
+                            if ($frame->callers === []) {
+                                return $value;
+                            }
+                            [$callee, $code, $instructions, $registers, $scope, $pc, $handler, $canOptimize, $self, $arguments, $newTarget] = array_pop($frame->callers);
+                            $registers[$instructions[$pc][1]] = $value;
+                            break;
                         case self::THROW:
+                            $a = $instruction[1];
                             throw $registers[$a] instanceof GeneratorReturn ? $registers[$a] : new JsThrow($registers[$a]);
                         case self::THROW_CONST_ASSIGN:
                             $runtime->throwConstAssign();
                             break;
                         case self::SET_HANDLER:
-                            $handler = $a;
+                            $handler = $instruction[1];
                             break;
                         case self::ASYNC_YIELD:
-                            $registers[$a] = $runtime->asyncYield($registers[$b]);
+                            $registers[$instruction[1]] = $runtime->asyncYield($registers[$instruction[2]]);
                             break;
                         case self::ASYNC_YIELD_DELEGATE:
-                            $registers[$a] = $runtime->asyncYieldDelegate($registers[$b]);
+                            $registers[$instruction[1]] = $runtime->asyncYieldDelegate($registers[$instruction[2]]);
                             break;
                         case self::GET_ASYNC_ITERATOR:
-                            $registers[$a] = $engine->iteration->openAsync($registers[$b]);
+                            $registers[$instruction[1]] = $engine->iteration->openAsync($registers[$instruction[2]]);
                             break;
                         case self::ASYNC_ITERATOR_NEXT:
-                            $registers[$a] = $registers[$b]->advance();
+                            $registers[$instruction[1]] = $registers[$instruction[2]]->advance();
                             break;
                         case self::UNPACK_ITERATOR_RESULT:
+                            $b = $instruction[2];
                             if ($engine->iteration->isDone($registers[$b])) {
-                                $pc = $c;
+                                $pc = $instruction[3];
                                 continue 2;
                             }
-                            $registers[$a] = $registers[$b]->get('value');
+                            $registers[$instruction[1]] = $registers[$b]->get('value');
                             break;
                         case self::ASYNC_ITERATOR_CLOSE:
-                            $registers[$a] = $registers[$b]->close();
+                            $registers[$instruction[1]] = $registers[$instruction[2]]->close();
                             break;
                         case self::RETHROW_RETURN:
+                            $a = $instruction[1];
                             if ($registers[$a] instanceof GeneratorReturn) {
                                 throw $registers[$a];
                             }
                             break;
                         case self::NEW_BIGINT:
-                            $registers[$a] = JsBigInt::parse($b);
+                            $registers[$instruction[1]] = JsBigInt::parse($instruction[2]);
                             break;
                         case self::TO_OBJECT:
-                            $registers[$a] = $conversions->toObject($registers[$b]);
+                            $registers[$instruction[1]] = $conversions->toObject($registers[$instruction[2]]);
                             break;
                         case self::HAS_BINDING:
-                            $registers[$a] = $runtime->hasBinding($registers[$b], $c);
+                            $registers[$instruction[1]] = $runtime->hasBinding($registers[$instruction[2]], $instruction[3]);
                             break;
                         case self::YIELD:
-                            $registers[$a] = $runtime->yieldValue($registers[$b]);
+                            $registers[$instruction[1]] = $runtime->yieldValue($registers[$instruction[2]]);
                             break;
                         case self::YIELD_DELEGATE:
-                            $registers[$a] = $runtime->yieldDelegate($registers[$b]);
+                            $registers[$instruction[1]] = $runtime->yieldDelegate($registers[$instruction[2]]);
                             break;
                         case self::AWAIT:
-                            $registers[$a] = $runtime->await($registers[$b]);
+                            $registers[$instruction[1]] = $runtime->await($registers[$instruction[2]]);
                             break;
                     }
                     $pc++;
                 }
             } catch (JsThrow|GeneratorReturn $thrown) {
-                if ($handler === Frame::NO_HANDLER) {
-                    throw $thrown;
+                while ($handler === Frame::NO_HANDLER) {
+                    if ($frame->callers === []) {
+                        throw $thrown;
+                    }
+                    [$callee, $code, $instructions, $registers, $scope, $pc, $handler, $canOptimize, $self, $arguments, $newTarget] = array_pop($frame->callers);
+                    $depth--;
                 }
                 $engine->depth = $depth;
                 $exception = $thrown instanceof JsThrow ? $thrown->value : $thrown;
