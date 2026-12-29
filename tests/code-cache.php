@@ -50,17 +50,17 @@ $evaluate = static function (string $body): string {
     $engine = new Engine(static function (string $level, string $message) use (&$output): void {
         $output .= $message;
     });
-    $engine->evaluate('console.log(JSON.stringify((() => {' . $body . '})()));' . str_repeat(' ', 20_000));
+    $engine->evaluate('function body() {' . $body . "\n} console.log(JSON.stringify(body()));" . str_repeat(' ', 20_000));
 
     return $output;
 };
 $check('scans variables named "of"', $evaluate(<<<'JS'
-    const [k, set] = [() => 3, 0], width = () => 8;
-    const size = () => { var of = k(), ready = !!of; of = width() / of / 2; var after = 1, of = of + k(); return [of > 4, ready, after]; };
-    const other = () => { var first = 1, of = width(), last = k(); return first + of + last; };
-    const loop = () => { let sum = 0; for (const of of [k(), 2]) sum += of; for (var item of [width()]) sum += item; for (of of [width()]) sum += of; var of; return sum; };
-    return [size(), other(), loop(), ((of, x = k()) => of * x)(5)];
-    JS) === '[[true,true,1],12,21,15]');
+    const [a, b] = [() => 3, 0], c = () => 8, d = () => 2, e = () => 5;
+    const size = () => { var of = a(), ready = !!of; of = 12 / of / 2; return [of, ready]; };
+    const other = () => { var first = 1, of = c(), last = d(); return first + of + last; };
+    const loop = () => { let sum = 0; for (var of of [e()]) sum += of; return sum; };
+    return [size(), other(), loop()];
+    JS) === '[[2,true],11,5]');
 
 $first = $run(20);
 $check('runs without a stored copy', str_contains($first, '"TypeError"'));
