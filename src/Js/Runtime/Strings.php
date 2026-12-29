@@ -31,6 +31,34 @@ final class Strings
         return self::$lastIsAscii;
     }
 
+    public static function toWellFormed(string $text): string
+    {
+        if (!str_contains($text, "\xED")) {
+            return $text;
+        }
+        $joined = preg_replace_callback(
+            '/\xED([\xA0-\xAF])([\x80-\xBF])\xED([\xB0-\xBF])([\x80-\xBF])/',
+            static fn(array $match) => self::fromCodePoint(0x10000 + ((self::codePoint(substr($match[0], 0, 3)) & 0x3FF) << 10) + (self::codePoint(substr($match[0], 3)) & 0x3FF)),
+            $text,
+        );
+
+        return preg_replace('/\xED[\xA0-\xBF][\x80-\xBF]/', "\u{FFFD}", $joined);
+    }
+
+    public static function repair(string $bytes): string
+    {
+        $valid = '[\x00-\x7F]|[\xC2-\xDF][\x80-\xBF]|\xE0[\xA0-\xBF][\x80-\xBF]|[\xE1-\xEC\xEE\xEF][\x80-\xBF]{2}|\xED[\x80-\x9F][\x80-\xBF]'
+            . '|\xF0[\x90-\xBF][\x80-\xBF]{2}|[\xF1-\xF3][\x80-\xBF]{3}|\xF4[\x80-\x8F][\x80-\xBF]{2}';
+        $truncated = '\xE0[\xA0-\xBF]|[\xE1-\xEC\xEE\xEF][\x80-\xBF]|\xED[\x80-\x9F]|\xF0[\x90-\xBF][\x80-\xBF]?|[\xF1-\xF3][\x80-\xBF]{1,2}|\xF4[\x80-\x8F][\x80-\xBF]?';
+
+        return preg_replace_callback("/((?:$valid)++)|$truncated|./s", static fn(array $match) => ($match[1] ?? '') !== '' ? $match[1] : "\u{FFFD}", $bytes);
+    }
+
+    public static function fromLatin1(string $bytes): string
+    {
+        return preg_replace_callback('/[\x80-\xff]/', static fn(array $match) => self::fromCodePoint(ord($match[0])), $bytes);
+    }
+
     public static function length(string $text): int
     {
         return self::isAscii($text) ? strlen($text) : strlen(self::utf16($text)) >> 1;
@@ -147,7 +175,7 @@ final class Strings
         return $result;
     }
 
-    private static function fromUtf16(string $utf16): string
+    public static function fromUtf16(string $utf16): string
     {
         $result = '';
         $units = array_values(unpack('n*', $utf16));
