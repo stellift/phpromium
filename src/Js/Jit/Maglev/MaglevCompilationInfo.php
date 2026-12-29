@@ -48,7 +48,7 @@ final class MaglevCompilationInfo
     public function entryRegisters(): array
     {
         return $this->osrOffset === null
-            ? array_keys($this->code->literal->parameters)
+            ? ($this->code->literal->parameterCount > 0 ? range(0, $this->code->literal->parameterCount - 1) : [])
             : array_keys($this->analysis->liveIn($this->osrOffset));
     }
 

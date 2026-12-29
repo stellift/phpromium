@@ -511,7 +511,7 @@ final class MaglevGraphBuilder
         }
         $function = $callee->value;
         $handle = $this->info->dispatchHandleFor($function);
-        $arity = count($function->code->literal->parameters);
+        $arity = $function->code->literal->parameterCount;
         $arguments = array_pad(array_slice($arguments, 0, $arity), $arity, $this->graph->undefined());
         $taggedArguments = array_map($this->tagged(...), $arguments);
         $live = $this->analysis->liveIn($this->pc + 1);

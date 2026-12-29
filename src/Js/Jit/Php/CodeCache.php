@@ -6,11 +6,9 @@ namespace Phpromium\Js\Jit\Php;
 
 use Closure;
 
-/** Goes through files because the opcache JIT ignores code from eval(). */
 final class CodeCache
 {
-    /** opcache skips files modified in the last seconds. */
-    private const FILE_AGE = 3600;
+    private const SECONDS_BEFORE_OPCACHE_TRUSTS_A_FILE = 3600;
 
     private ?string $directory = null;
     private int $count = 0;
@@ -19,7 +17,7 @@ final class CodeCache
     {
         $file = $this->directory() . '/' . ++$this->count . '.php';
         file_put_contents($file, $source);
-        touch($file, time() - self::FILE_AGE);
+        touch($file, time() - self::SECONDS_BEFORE_OPCACHE_TRUSTS_A_FILE);
 
         return include $file;
     }

@@ -76,7 +76,7 @@ final class Deoptimizer
     private function translateInterpreterEntry(ScriptFunction $function, FrameDescription $frame): TranslatedFrame
     {
         $registers = $this->undefinedRegisters($function);
-        foreach (array_keys($function->code->literal->parameters) as $index) {
+        for ($index = 0; $index < $function->code->literal->parameterCount; $index++) {
             $registers[$index] = TaggedValue::decode($frame->readStack(($index + 1) * IsolateData::WORD));
         }
 

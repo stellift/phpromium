@@ -8,14 +8,15 @@ use Phpromium\Js\Bytecode\CodeObject;
 use Phpromium\Js\Bytecode\Feedback;
 use Phpromium\Js\Bytecode\Op;
 use Phpromium\Js\Runtime\Conversions;
+use Phpromium\Js\Runtime\JsNull;
 
-/** Any text coming from JavaScript must reach the generated code through var_export(). */
 final class PhpEmitter
 {
     private const INTEGER = 'int';
     private const NUMBER = 'number';
     private const STRING = 'string';
     private const BOOLEAN = 'bool';
+    private const NULLISH = 'nullish';
 
     private const TEMPLATES = [
         Op::MOVE => '{a} = {b};',
@@ -40,14 +41,14 @@ final class PhpEmitter
         Op::IN => '{a} = $operators->in({b}, {c});',
         Op::NEGATE => '{a} = is_int({b}) && {b} !== 0 ? -{b} : $operators->negate({b});',
         Op::BIT_NOT => '{a} = $operators->bitNot({b});',
-        Op::TYPEOF => '{a} = $operators->typeOf({b});',
+        Op::TYPEOF => '{a} = is_string({b}) ? \'string\' : ({b} === null ? \'undefined\' : ({b} instanceof JsFunction ? \'function\' : $operators->typeOf({b})));',
         Op::JUMP_IF_NULLISH => 'if ({a} === null || {a} === JsNull::Null) { goto L#b; }',
         Op::JUMP_IF_DEFINED => 'if ({a} !== null) { goto L#b; }',
         Op::JUMP => 'goto L#a;',
         Op::JUMP_LOOP => 'if (--$budget < 0) { $budget = $engine->checkInterrupts(); } goto L#a;',
-        Op::GET_KEYED => '{a} = {b} instanceof JsArray && is_int({c}) && isset({b}->items[{c}]) ? {b}->items[{c}] : $properties->getKeyed({b}, {c});',
-        Op::SET_KEYED => 'if ({a} instanceof JsArray && is_int({b}) && isset({a}->items[{b}]) && !{a}->frozen) { {a}->items[{b}] = {c}; } else { $properties->setKeyed({a}, {b}, {c}); }',
-        Op::SET_NAMED => 'if ({a} instanceof JsObject && isset({a}->properties[#b]) && !{a}->flags) { {a}->properties[#b] = {c}; } else { $properties->setNamed({a}, #b, {c}); }',
+        Op::GET_KEYED => 'if ({b} instanceof JsArray && is_int({c}) && isset({b}->items[{c}])) { {a} = {b}->items[{c}]; } elseif ({b} instanceof JsObject && is_string({c}) && isset({b}->properties[{c}])) { {a} = {b}->properties[{c}]; } else { {a} = $properties->getKeyed({b}, {c}); }',
+        Op::SET_KEYED => 'if ({a} instanceof JsArray && is_int({b}) && isset({a}->items[{b}]) && !{a}->frozen) { {a}->items[{b}] = {c}; } elseif ({a} instanceof JsObject && is_string({b}) && isset({a}->properties[{b}]) && !isset({a}->flags[{b}])) { {a}->properties[{b}] = {c}; } else { $properties->setKeyed({a}, {b}, {c}); }',
+        Op::SET_NAMED => 'if ({a} instanceof JsObject && isset({a}->properties[#b]) && !isset({a}->flags[#b])) { {a}->properties[#b] = {c}; } else { $properties->setNamed({a}, #b, {c}); }',
         Op::DELETE_KEYED => '{a} = $properties->delete({b}, {c});',
         Op::GET_SUPER => '{a} = $runtime->getSuper({b}, {c}, {d});',
         Op::REQUIRE_OBJECT => '$runtime->requireObject({a});',
@@ -56,6 +57,7 @@ final class PhpEmitter
         Op::NEW_OBJECT => '{a} = $engine->newObject();',
         Op::NEW_ARRAY => '{a} = $engine->newArray(@b);',
         Op::ARRAY_PUSH => '{a}->items[] = {b};',
+        Op::APPEND_HOLE => '{a}->appendHoles(1);',
         Op::ARRAY_SPREAD => '$runtime->spreadInto({a}, {b});',
         Op::DEFINE_FIELD => '$runtime->defineField({a}, {b}, {c});',
         Op::DEFINE_METHOD => '$runtime->defineMethod({a}, {b}, {c});',
@@ -63,20 +65,42 @@ final class PhpEmitter
         Op::DEFINE_SETTER => '$runtime->defineSetter({a}, {b}, {c}, #d);',
         Op::COPY_PROPERTIES => '$runtime->copyProperties({a}, {b}, @c);',
         Op::NEW_REGEXP => '{a} = $runtime->newRegExp(#b, #c);',
-        Op::NEW_FUNCTION => '{a} = $runtime->newFunction($code->children[#b], $scope, {c});',
-        Op::TEMPLATE_OBJECT => '{a} = $runtime->templateObject(#b, #c);',
+        Op::NEW_FUNCTION => '{a} = new ScriptFunction($engine, $code->children[#b], $scope, {c});',
+        Op::TEMPLATE_OBJECT => '{a} = $runtime->templateObject($code, #b);',
         Op::CONCAT => '{a} = $runtime->concat(@b);',
         Op::GET_ITERATOR => '{a} = $engine->iteration->open({b});',
         Op::GET_KEYS_ITERATOR => '{a} = $engine->iteration->keys({b});',
         Op::ITERATOR_NEXT => '$hasNext = {b}->advance(); {a} = {b}->value; if (!$hasNext) { goto L#c; }',
         Op::ITERATOR_CLOSE => '{a}->close();',
         Op::RETURN => '$engine->depth = $depth - 1; return {a};',
-        Op::THROW => 'throw new JsThrow({a});',
+        Op::THROW => 'throw {a} instanceof GeneratorReturn ? {a} : new JsThrow({a});',
         Op::THROW_CONST_ASSIGN => '$runtime->throwConstAssign();',
         Op::SET_HANDLER => '$handler = #a;',
+        Op::ASYNC_YIELD => '{a} = $runtime->asyncYield({b});',
+        Op::ASYNC_YIELD_DELEGATE => '{a} = $runtime->asyncYieldDelegate({b});',
+        Op::GET_ASYNC_ITERATOR => '{a} = $engine->iteration->openAsync({b});',
+        Op::ASYNC_ITERATOR_NEXT => '{a} = {b}->advance();',
+        Op::UNPACK_ITERATOR_RESULT => 'if ($engine->iteration->isDone({b})) { goto L#c; } {a} = {b}->get(\'value\');',
+        Op::ASYNC_ITERATOR_CLOSE => '{a} = {b}->close();',
+        Op::RETHROW_RETURN => 'if ({a} instanceof GeneratorReturn) { throw {a}; }',
+        Op::NEW_BIGINT => '{a} = Phpromium\Js\Runtime\JsBigInt::parse(#b);',
+        Op::TO_OBJECT => '{a} = $engine->conversions->toObject({b});',
+        Op::HAS_BINDING => '{a} = $runtime->hasBinding({b}, #c);',
         Op::YIELD => '{a} = $runtime->yieldValue({b});',
         Op::YIELD_DELEGATE => '{a} = $runtime->yieldDelegate({b});',
         Op::AWAIT => '{a} = $runtime->await({b});',
+    ];
+
+    private const CALLEE_LOOKAHEAD = 40;
+    private const LOCALS = [
+        'code' => '$callee->code',
+        'runtime' => '$engine->runtime',
+        'operators' => '$engine->operators',
+        'properties' => '$engine->properties',
+        'global' => '$engine->realm->global',
+        'stringPrototype' => '$engine->realm->stringPrototype',
+        'budget' => 'Engine::LOOP_BUDGET',
+        'exception' => 'null',
     ];
 
     private const ARITHMETIC = [
@@ -94,7 +118,7 @@ final class PhpEmitter
     ];
     private const TARGETS = [
         Op::JUMP => 1, Op::JUMP_LOOP => 1, Op::SET_HANDLER => 1, Op::JUMP_IF_TRUE => 2, Op::JUMP_IF_FALSE => 2,
-        Op::JUMP_IF_NULLISH => 2, Op::JUMP_IF_DEFINED => 2, Op::ITERATOR_NEXT => 3,
+        Op::JUMP_IF_NULLISH => 2, Op::JUMP_IF_DEFINED => 2, Op::ITERATOR_NEXT => 3, Op::UNPACK_ITERATOR_RESULT => 3,
     ];
 
     /** @var array<int,true> */
@@ -127,7 +151,9 @@ final class PhpEmitter
     {
         $body = $this->dispatch() . $this->instructions() . $this->deoptimizationExit();
 
-        return $this->header() . ($this->hasHandlers ? $this->protect($body) : $body) . "};\n";
+        $source = $this->prologue() . ($this->hasHandlers ? $this->protect($body) : $body) . "};\n";
+
+        return $this->header() . self::locals($source) . $source;
     }
 
     private function header(): string
@@ -138,8 +164,11 @@ final class PhpEmitter
             use Phpromium\Js\Engine;
             use Phpromium\Js\Frame;
             use Phpromium\Js\Runtime\Conversions;
+            use Phpromium\Js\Runtime\GeneratorReturn;
             use Phpromium\Js\Runtime\Hole;
             use Phpromium\Js\Runtime\JsArray;
+            use Phpromium\Js\Runtime\JsBigInt;
+            use Phpromium\Js\Runtime\JsFunction;
             use Phpromium\Js\Runtime\JsNull;
             use Phpromium\Js\Runtime\JsObject;
             use Phpromium\Js\Runtime\JsThrow;
@@ -150,21 +179,26 @@ final class PhpEmitter
             return static function (Engine $engine, ScriptFunction $callee, mixed $self, array $arguments, mixed $newTarget, ?Frame $frame): mixed {
             $depth = ++$engine->depth;
             if ($depth > Engine::MAX_DEPTH || --$engine->callBudget < 0) { $engine->guardStack(); }
-            $code = $callee->code;
-            $runtime = $engine->runtime;
-            $operators = $engine->operators;
-            $properties = $engine->properties;
-            $global = $engine->realm->global;
-            $budget = Engine::LOOP_BUDGET;
-            $exception = null;
 
-            PHP . $this->prologue();
+            PHP;
+    }
+
+    private static function locals(string $source): string
+    {
+        $locals = '';
+        foreach (self::LOCALS as $name => $value) {
+            if (str_contains($source, "\$$name")) {
+                $locals .= "\$$name = $value;\n";
+            }
+        }
+
+        return $locals;
     }
 
     private function prologue(): string
     {
         $count = $this->code->registerCount;
-        $parameterCount = min($count, count($this->code->literal->parameters));
+        $parameterCount = min($count, $this->code->literal->parameterCount);
         $initial = '';
         for ($register = 0; $register < $count; $register++) {
             $initial .= "\$r$register = " . ($register < $parameterCount ? "\$arguments[$register] ?? null" : 'null') . ";\n";
@@ -193,12 +227,11 @@ final class PhpEmitter
         return "switch (\$pc) {\n$cases}\n";
     }
 
-    /** PHP cannot goto into a try block, so catches loop back to the dispatcher inside it. */
     private function protect(string $body): string
     {
-        return "while (true) {\ntry {\n$body} catch (JsThrow \$thrown) {\n"
+        return "while (true) {\ntry {\n$body} catch (JsThrow|GeneratorReturn \$thrown) {\n"
             . "if (\$handler === Frame::NO_HANDLER) { throw \$thrown; }\n"
-            . "\$engine->depth = \$depth; \$exception = \$thrown->value; \$pc = \$handler;\n}\n}\n";
+            . "\$engine->depth = \$depth; \$exception = \$thrown instanceof JsThrow ? \$thrown->value : \$thrown; \$pc = \$handler;\n}\n}\n";
     }
 
     private function deoptimizationExit(): string
@@ -255,11 +288,12 @@ final class PhpEmitter
             Op::LOAD_SCOPED => $this->assign($a, '$scope' . str_repeat('->parent', $b) . "->slots[$c]"),
             Op::STORE_SCOPED => '$scope' . str_repeat('->parent', $a) . "->slots[$b] = \$r$c;",
             Op::POP_SCOPE => '$scope = $scope' . str_repeat('->parent', $a) . ';',
-            Op::GET_NAMED => $this->getNamed($a, $b, $c),
+            Op::GET_NAMED => $this->isCallee($pc, $a) ? $this->getMethod($a, $b, $c) : $this->getNamed($a, $b, $c),
             Op::CALL => $this->call($pc, $a, $b, $c, $d),
             Op::CALL_SPREAD => $this->assign($a, "\$engine->call(\$r$b, \$r$c, \$r{$d}->items, {$this->calleeName($pc)})"),
-            Op::CONSTRUCT => $this->assign($a, "\$engine->construct(\$r$b, {$this->registerList($c)}, {$this->calleeName($pc)})"),
+            Op::CONSTRUCT => $this->assign($a, "\$r$b instanceof ScriptFunction && \$r{$b}->isConstructor() ? \$r{$b}->construct({$this->registerList($c)}, \$r$b) : \$engine->construct(\$r$b, {$this->registerList($c)}, {$this->calleeName($pc)})"),
             Op::CONSTRUCT_SPREAD => $this->assign($a, "\$engine->construct(\$r$b, \$r{$c}->items, {$this->calleeName($pc)})"),
+            Op::NEW_LITERAL => $this->newLiteral($a, $b, $c),
             Op::NEW_CLASS => $this->newClass($a, $b, $c, $d),
             default => $this->template($op, ['a' => $a, 'b' => $b, 'c' => $c, 'd' => $d]),
         };
@@ -349,9 +383,14 @@ final class PhpEmitter
         };
     }
 
+    private function numericResult(int $pc, string $type): ?string
+    {
+        return $this->speculation($pc) === null ? null : $type;
+    }
+
     private function condition(int $register): string
     {
-        return $this->knows($register, self::BOOLEAN) ? "\$r$register" : "(\$r$register === true || Conversions::truthy(\$r$register))";
+        return $this->knows($register, self::BOOLEAN) ? "\$r$register" : "(\$r$register === true || (\$r$register !== false && \$r$register !== null && (\$r$register instanceof JsObject || Conversions::truthy(\$r$register))))";
     }
 
     private function loadConstant(int $target, mixed $value): string
@@ -361,6 +400,7 @@ final class PhpEmitter
             is_float($value) => self::NUMBER,
             is_string($value) => self::STRING,
             is_bool($value) => self::BOOLEAN,
+            $value === null, $value === JsNull::Null => self::NULLISH,
             default => null,
         };
 
@@ -380,7 +420,7 @@ final class PhpEmitter
             return $this->concatenate($pc, $target, $left, $right);
         }
         if ($type === null || $type === self::STRING) {
-            return $this->assign($target, "\$operators->$method(\$r$left, \$r$right)", $op === Op::ADD ? null : self::NUMBER);
+            return $this->assign($target, "\$operators->$method(\$r$left, \$r$right)", $type === null || $op === Op::ADD ? null : self::NUMBER);
         }
         $guard = $this->guard($pc, $type, $left, $right);
         $negativeZero = $op === Op::MUL ? "if (\$t === 0 && (\$r$left < 0 || \$r$right < 0)) { \$t = -0.0; }\n" : '';
@@ -409,7 +449,7 @@ final class PhpEmitter
     {
         $type = $this->speculation($pc);
         if ($type === null || $type === self::STRING) {
-            return $this->assign($target, "\$operators->divide(\$r$left, \$r$right)", self::NUMBER);
+            return $this->assign($target, "\$operators->divide(\$r$left, \$r$right)", $type === null ? null : self::NUMBER);
         }
         $guard = $this->guard($pc, $type, $left, $right);
 
@@ -419,7 +459,7 @@ final class PhpEmitter
     private function modulo(int $pc, int $target, int $left, int $right): string
     {
         if ($this->speculation($pc) !== self::INTEGER) {
-            return $this->assign($target, "\$operators->modulo(\$r$left, \$r$right)", self::NUMBER);
+            return $this->assign($target, "\$operators->modulo(\$r$left, \$r$right)", $this->numericResult($pc, self::NUMBER));
         }
         $guard = $this->guard($pc, self::INTEGER, $left, $right);
 
@@ -430,7 +470,7 @@ final class PhpEmitter
     {
         [$expression, $method] = self::BITWISE[$op];
         if ($this->speculation($pc) !== self::INTEGER) {
-            return $this->assign($target, "\$operators->$method(\$r$left, \$r$right)", self::INTEGER);
+            return $this->assign($target, "\$operators->$method(\$r$left, \$r$right)", $this->numericResult($pc, self::INTEGER));
         }
         $guard = $this->guard($pc, self::INTEGER, $left, $right);
 
@@ -442,7 +482,7 @@ final class PhpEmitter
         $isUnsigned = $op === Op::SHIFT_RIGHT_UNSIGNED;
         if ($this->speculation($pc) !== self::INTEGER) {
             $method = $isUnsigned ? 'shiftRightUnsigned' : 'shiftRight';
-            return $this->assign($target, "\$operators->$method(\$r$left, \$r$right)", self::INTEGER);
+            return $this->assign($target, "\$operators->$method(\$r$left, \$r$right)", $this->numericResult($pc, self::INTEGER));
         }
         $guard = $this->guard($pc, self::INTEGER, $left, $right);
         $value = $isUnsigned ? "(\$r$left & 0xFFFFFFFF)" : '(' . $this->toInt32("\$r$left") . ')';
@@ -469,17 +509,26 @@ final class PhpEmitter
 
     private function strictEquality(int $op, int $target, int $left, int $right): string
     {
-        $isExact = ($this->knows($left, self::INTEGER) && $this->knows($right, self::INTEGER)) || $this->knows($left, self::STRING) || $this->knows($right, self::STRING);
-        $equal = $isExact ? "\$r$left === \$r$right" : "(\$r$left === \$r$right || \$operators->strictEquals(\$r$left, \$r$right))";
+        $isExact = ($this->knows($left, self::INTEGER) && $this->knows($right, self::INTEGER)) || $this->isIdentityComparable($left) || $this->isIdentityComparable($right);
+        $equal = $isExact
+            ? "\$r$left === \$r$right"
+            : "(\$r$left === \$r$right || ((is_float(\$r$left) || is_float(\$r$right) || \$r$left instanceof JsBigInt) && \$operators->strictEquals(\$r$left, \$r$right)))";
 
         return $this->assign($target, $op === Op::STRICT_EQUAL ? $equal : "!($equal)", self::BOOLEAN);
+    }
+
+    private function isIdentityComparable(int $register): bool
+    {
+        return in_array($this->known[$register] ?? null, [self::STRING, self::BOOLEAN, self::NULLISH], true);
     }
 
     private function looseEquality(int $op, int $target, int $left, int $right): string
     {
         $negation = $op === Op::EQUAL ? '' : '!';
+        $other = $this->knows($right, self::NULLISH) ? $left : ($this->knows($left, self::NULLISH) ? $right : null);
+        $equal = $other === null ? "\$operators->looseEquals(\$r$left, \$r$right)" : "(\$r$other === null || \$r$other === JsNull::Null)";
 
-        return $this->assign($target, "$negation\$operators->looseEquals(\$r$left, \$r$right)", self::BOOLEAN);
+        return $this->assign($target, $negation . $equal, self::BOOLEAN);
     }
 
     private function step(int $pc, int $op, int $target, int $source): string
@@ -488,7 +537,7 @@ final class PhpEmitter
         $type = $this->speculation($pc);
         if ($type === null || $type === self::STRING) {
             $method = $isIncrement ? 'increment' : 'decrement';
-            return $this->assign($target, "\$operators->$method(\$r$source)", self::NUMBER);
+            return $this->assign($target, "\$operators->$method(\$r$source)", $this->numericResult($pc, self::NUMBER));
         }
         $guard = $this->guard($pc, $type, $source);
         $operator = $isIncrement ? '+' : '-';
@@ -502,7 +551,7 @@ final class PhpEmitter
             return $this->move($target, $source);
         }
 
-        return $this->assign($target, "is_int(\$r$source) ? \$r$source : \$engine->conversions->toNumber(\$r$source)", self::NUMBER);
+        return $this->assign($target, "is_int(\$r$source) ? \$r$source : \$engine->conversions->toNumeric(\$r$source)");
     }
 
     private function getNamed(int $target, int $object, string $key): string
@@ -515,13 +564,52 @@ final class PhpEmitter
         return $this->assign($target, "\$r$object instanceof JsObject ? \$r{$object}->properties[$literal] ?? \$r{$object}->get($literal) : \$properties->getNamed(\$r$object, $literal)");
     }
 
+    private function isCallee(int $pc, int $register): bool
+    {
+        foreach (array_slice($this->code->instructions, $pc + 1, self::CALLEE_LOOKAHEAD) as $instruction) {
+            if ($instruction[0] === Op::CALL && $instruction[2] === $register) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function getMethod(int $target, int $object, string|int $key): string
+    {
+        if (is_int($key) || in_array($key, ['length', 'name', 'prototype'], true)) {
+            return $this->getNamed($target, $object, $key);
+        }
+        $literal = $this->literal($key);
+        $this->learn($target, null);
+
+        return <<<PHP
+            if (\$r$object instanceof JsObject) {
+            if (isset(\$r{$object}->properties[$literal])) { \$r$target = \$r{$object}->properties[$literal]; }
+            elseif (isset(\$r{$object}->prototype->properties[$literal]) && (\$r$object::class === JsObject::class || \$r$object::class === JsArray::class) && !isset(\$r{$object}->accessors[$literal]) && !array_key_exists($literal, \$r{$object}->properties)) { \$r$target = \$r{$object}->prototype->properties[$literal]; }
+            else { \$r$target = \$r{$object}->get($literal); }
+            } else { \$r$target = is_string(\$r$object) ? \$stringPrototype->properties[$literal] ?? \$properties->getNamed(\$r$object, $literal) : \$properties->getNamed(\$r$object, $literal); }
+            PHP;
+    }
+
     private function call(int $pc, int $target, int $function, int $receiver, array $arguments): string
     {
         $list = $this->registerList($arguments);
 
         return $this->assign($target, "\$r$function instanceof ScriptFunction && (\$entry = \$r{$function}->code->directEntry) !== null"
             . " ? \$entry(\$engine, \$r$function, \$r$receiver, $list, null, null)"
-            . " : \$engine->call(\$r$function, \$r$receiver, $list, {$this->calleeName($pc)})");
+            . " : (\$r$function instanceof JsFunction ? \$r{$function}->call(\$r$receiver, $list) : \$engine->call(\$r$function, \$r$receiver, $list, {$this->calleeName($pc)}))");
+    }
+
+    /**
+     * @param list<string|int> $keys
+     * @param list<int> $registers
+     */
+    private function newLiteral(int $target, array $keys, array $registers): string
+    {
+        $fields = array_map(fn(string|int $key, int $register) => "{$this->literal($key)} => \$r$register", $keys, $registers);
+
+        return $this->assign($target, '$engine->newObject([' . implode(', ', $fields) . '])');
     }
 
     private function newClass(int $target, int $index, ?int $superclass, array $fields): string
