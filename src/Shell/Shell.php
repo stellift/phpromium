@@ -9,13 +9,12 @@ use Phpromium\Browser\Page;
 use Phpromium\Browser\PageLoader;
 use Phpromium\Graphics\Canvas;
 use Phpromium\Graphics\PixelBounds;
-use Phpromium\Net\Url;
 use Phpromium\Platform\Cursor;
 use Phpromium\Platform\Display;
 use Phpromium\Shell\Icons\FaviconLoader;
 use Phpromium\Shell\Motion\Motion;
 use Phpromium\Shell\Palette\Palette;
-use Phpromium\Shell\Palette\PaletteLayout;
+use Phpromium\Shell\Palette\PaletteControl;
 use Phpromium\Shell\Palette\Visits;
 use Phpromium\Shell\Session\Preferences;
 use Phpromium\Shell\Session\SessionStore;
@@ -47,7 +46,7 @@ final class Shell
     public readonly InternalPages $internalPages;
     private readonly ShellView $view;
     private readonly PageStage $stage;
-    private readonly Palette $palette;
+    private readonly PaletteControl $palette;
     private readonly Visits $visits;
     private readonly Sidebar $sidebar;
     private readonly Loading $loading;
@@ -80,7 +79,7 @@ final class Shell
         $this->internalPages = new InternalPages();
         $this->internalPages->theme = $this->preferences->theme;
         $this->visits = new Visits();
-        $this->palette = new Palette($this->tabs, $this->visits);
+        $palette = new Palette($this->tabs, $this->visits);
         $this->loading = new Loading($motion);
         $this->stage = new PageStage($motion);
         $this->favicons = new FaviconLoader();
@@ -88,7 +87,8 @@ final class Shell
         $motion->place(self::SIDEBAR, $this->wantedSidebarWidth($width));
         $layout = $this->layoutFor($width, $height);
         $this->viewportWidth = $layout->pageWidth();
-        $this->view = new ShellView($layout, $this->stage, $this->palette, $this->sidebar->state, $this->loading, $motion, Theme::named($this->preferences->theme));
+        $this->view = new ShellView($layout, $this->stage, $palette, $this->sidebar->state, $this->loading, $motion, Theme::named($this->preferences->theme));
+        $this->palette = new PaletteControl($palette, $this->view, $motion, $this->tabs, $this->submit(...));
     }
 
     private function wantedSidebarWidth(int $windowWidth): int
@@ -141,7 +141,6 @@ final class Shell
     private function rearrange(?int $width = null, ?int $height = null): void
     {
         $this->view->arrange($this->layoutFor($width ?? $this->view->layout->width, $height ?? $this->view->layout->height));
-        $this->palette->limit = PaletteLayout::rowLimit($this->page);
     }
 
     public function takeCommand(): ?Command
@@ -337,7 +336,7 @@ final class Shell
             'release' => $this->release(),
             'move' => $this->movePointer($event[1], $event[2]),
             'leave' => $this->leavePointer(),
-            'paste' => $this->paste($event[1]),
+            'paste' => $this->palette->paste($event[1]),
             'quit' => $this->order(new Command(CommandKind::Quit)),
             default => false,
         };
@@ -359,7 +358,7 @@ final class Shell
 
     public function pressKey(Key $key): bool
     {
-        return $this->pressShortcut($key) || $this->typeInPalette($key);
+        return $this->pressShortcut($key) || $this->palette->type($key);
     }
 
     private function pressShortcut(Key $key): bool
@@ -380,8 +379,8 @@ final class Shell
             $key->is('T') => $this->reopenTab(),
             $key->is('B') => $this->toggleSidebar(),
             $key->is('D') => $this->switchTheme(),
-            $key->is('t') => $this->openPalette(true),
-            $key->is('l') => $this->openPalette(false),
+            $key->is('t') => $this->palette->toggle(true),
+            $key->is('l') => $this->palette->toggle(false),
             $key->is('r') => $this->reload(),
             $key->is('w') => $this->closeTab($this->tabs->active),
             $key->is('q') => $this->order(new Command(CommandKind::Quit)),
@@ -468,92 +467,14 @@ final class Shell
         return true;
     }
 
-    private function openPalette(bool $opensTab): bool
+    private function submit(string $url, ?int $tab, bool $opensTab): void
     {
-        if ($this->palette->isOpen && $this->palette->opensTab === $opensTab) {
-            return $this->closePalette();
-        }
-        $this->palette->limit = PaletteLayout::rowLimit($this->page);
-        $this->palette->open($opensTab ? '' : Address::editable($this->tabs->active->url), $opensTab);
-        $this->motion->place(ShellView::HIGHLIGHT, 0);
-        $this->motion->animate(PageStage::VEIL, 1);
-        $this->motion->animate(ShellView::PANEL, 1);
-        $this->view->damagePage();
-
-        return true;
-    }
-
-    private function closePalette(): bool
-    {
-        $this->palette->close();
-        $this->motion->animate(PageStage::VEIL, 0, Motion::FAST);
-        $this->motion->animate(ShellView::PANEL, 0, Motion::FAST);
-        $this->view->damagePage();
-
-        return true;
-    }
-
-    private function typeInPalette(Key $key): bool
-    {
-        if (!$this->palette->isOpen) {
-            return false;
-        }
-        match (true) {
-            $key->isEnter() => $this->submitPalette(),
-            $key->symbol === Key::ESCAPE => $this->closePalette(),
-            $key->symbol === Key::UP, $key->symbol === Key::BACK_TAB => $this->palette->step(-1),
-            $key->symbol === Key::DOWN, $key->symbol === Key::TAB => $this->palette->step(1),
-            $key->hasControl && $key->is('a') => $this->palette->field->selectAll(),
-            $key->hasControl && $key->is('v') => $this->view->display?->requestClipboard(),
-            $key->hasControl && $key->is('c') => $this->copySelection(),
-            $key->hasControl && $key->is('x') => $this->copySelection() && $this->palette->edit(new Key(Key::DELETE, 0)),
-            default => $this->palette->edit($key),
-        };
-        $this->showSelected();
-
-        return true;
-    }
-
-    private function showSelected(): void
-    {
-        $this->motion->animate(ShellView::HIGHLIGHT, max(0, $this->palette->selected), Motion::FAST);
-        $this->view->damagePanel();
-    }
-
-    private function copySelection(): bool
-    {
-        if ($this->palette->field->hasSelection()) {
-            $this->view->display?->offerClipboard($this->palette->field->selectedText());
-        }
-
-        return $this->palette->field->hasSelection();
-    }
-
-    private function paste(string $text): bool
-    {
-        if ($this->palette->isOpen) {
-            $this->palette->paste($text);
-            $this->showSelected();
-        }
-
-        return true;
-    }
-
-    private function submitPalette(): void
-    {
-        $choice = $this->palette->choice();
-        $text = trim($this->palette->field->text);
-        $opensTab = $this->palette->opensTab;
-        $this->closePalette();
-        $tab = $choice?->tab === null ? null : $this->tabs->find($choice->tab);
-        if ($tab !== null) {
-            $this->activateTab($tab);
-            return;
-        }
-        $url = $choice->url ?? ($text === '' ? PageLoader::HOME_URL : Url::fromUserInput($text));
-        if ($opensTab) {
+        $open = $tab === null ? null : $this->tabs->find($tab);
+        if ($open !== null) {
+            $this->activateTab($open);
+        } elseif ($opensTab) {
             $this->open(new Tab($url), true);
-        } elseif ($choice !== null || $text !== '') {
+        } else {
             $this->order(new Command(CommandKind::Open, $url));
         }
     }
@@ -570,7 +491,8 @@ final class Shell
             return $this->travel($button === self::BACK_BUTTON ? -1 : 1);
         }
         if ($this->view->layout->isInPage($x, $y)) {
-            return $this->palette->isOpen && $this->pressPalette($button, $x, $y);
+            $this->isGrabbing = $this->palette->isOpen;
+            return $this->palette->press($button === self::LEFT_BUTTON, $x, $y);
         }
         $this->isGrabbing = true;
         $layout = $this->view->sidebarLayout();
@@ -601,8 +523,8 @@ final class Shell
             Control::Back => $this->travel(-1),
             Control::Forward => $this->travel(1),
             Control::Reload => $this->reload(),
-            Control::Address => $this->openPalette(false),
-            Control::NewTab => $this->openPalette(true),
+            Control::Address => $this->palette->toggle(false),
+            Control::NewTab => $this->palette->toggle(true),
             Control::Appearance => $this->switchTheme(),
             Control::Edge => $this->isResizing = ShellLayout::allowsSidebar($this->view->layout->width),
             Control::CloseTab => $this->closeTab($tab),
@@ -614,27 +536,6 @@ final class Shell
     {
         $this->activateTab($tab);
         $this->sidebar->grab($tab, $y);
-    }
-
-    private function pressPalette(int $button, int $x, int $y): bool
-    {
-        $layout = $this->view->paletteLayout();
-        if ($button !== self::LEFT_BUTTON) {
-            return true;
-        }
-        $row = $layout->rowAt($x, $y);
-        if ($row !== null) {
-            $this->palette->select($row);
-            $this->submitPalette();
-        } elseif ($layout->isInInput($x, $y)) {
-            $this->palette->field->place($this->view->caretAt($x));
-            $this->view->damagePanel();
-        } elseif (!$layout->contains($x, $y)) {
-            $this->closePalette();
-        }
-        $this->isGrabbing = true;
-
-        return true;
     }
 
     public function release(): bool
@@ -667,22 +568,13 @@ final class Shell
         $isInPage = $this->view->layout->isInPage($x, $y);
         $hit = $isInPage ? null : $this->hitAt($x, $y);
         $this->sidebar->hover($hit);
-        $isInInput = $isInPage && $this->palette->isOpen && $this->view->paletteLayout()->isInInput($x, $y);
         $this->useCursor(match (true) {
-            $isInInput => Cursor::Text,
+            $isInPage && $this->palette->isOverInput($x, $y) => Cursor::Text,
             $hit?->control === Control::Edge && ShellLayout::allowsSidebar($this->view->layout->width) => Cursor::Resize,
             default => Cursor::Arrow,
         });
-        if ($isInPage && $this->palette->isOpen) {
-            $row = $this->view->paletteLayout()->rowAt($x, $y);
-            if ($row !== null && $row !== $this->palette->selected) {
-                $this->palette->select($row);
-                $this->showSelected();
-            }
-            return true;
-        }
 
-        return !$isInPage;
+        return !$isInPage || $this->palette->movePointer($x, $y);
     }
 
     private function dragEdge(int $x): void
