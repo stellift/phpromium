@@ -62,6 +62,9 @@ final class ComputedValues
 
     private static function resolveValue(string $property, string $value, mixed $current, string $color, bool $isDark): mixed
     {
+        if (str_starts_with($property, 'border-') && strtolower($value) === 'currentcolor') {
+            return $value;
+        }
         if (stripos($value, 'currentcolor') !== false || stripos($value, 'light-dark(') !== false) {
             return preg_replace('/(?<![\w-])currentcolor(?![\w-])/i', addcslashes($color, '\\$'), self::selectScheme($value, $isDark));
         }

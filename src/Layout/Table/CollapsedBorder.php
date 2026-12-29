@@ -36,6 +36,8 @@ final class CollapsedBorder
 
     public function color(): string
     {
-        return $this->source?->style["border-$this->side-color"] ?? $this->source?->style['color'] ?? 'transparent';
+        $color = $this->source?->style["border-$this->side-color"] ?? 'currentcolor';
+
+        return strtolower($color) === 'currentcolor' ? $this->source?->style['color'] ?? 'transparent' : $color;
     }
 }

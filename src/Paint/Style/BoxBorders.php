@@ -20,8 +20,7 @@ final class BoxBorders
         }
         $edges = [];
         foreach ($widths as $side => $width) {
-            $color = StyleColor::parse($style["border-$side-color"] ?? 'currentcolor', $style['color']) ?? [0, 0, 0, 0.0];
-            $edges[] = new BorderEdge($width, $color, $style["border-$side-style"] ?? 'solid');
+            $edges[] = BorderEdge::ofSide($style, $side, $width);
         }
 
         return array_any($edges, static fn(BorderEdge $edge) => $edge->isVisible()) ? new self($edges, CornerRadii::fromStyle($style)) : null;

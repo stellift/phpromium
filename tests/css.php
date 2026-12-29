@@ -151,7 +151,7 @@ foreach ([
     ['background:url(i.png) no-repeat center / cover, linear-gradient(red, blue) #123', 'background-color', '#123'],
     ['background:red;background:none', 'background-color', 'transparent'], ['background:#fff url(data:image/png;base64,AA==)', 'background-image', 'url("data:image/png;base64,AA==")'],
     ['border-radius:1px 2px 3px/4px', 'border-bottom-left-radius', '2px 4px'], ['border-radius:50%', 'border-top-left-radius', '50%'],
-    ['border:1px solid', 'border-left-color', '#000'], ['border:thin dashed red', 'border-top-width', '1px'], ['border:none', 'border-top-style', 'none'],
+    ['border:1px solid', 'border-left-color', 'currentcolor'], ['border:thin dashed red', 'border-top-width', '1px'], ['border:none', 'border-top-style', 'none'],
     ['border-inline-start:2px solid red', 'border-left-width', '2px'], ['inset:1px 2px', 'left', '2px'], ['inset-inline:3px', 'right', '3px'],
     ['margin-inline:auto 4px', 'margin-right', '4px'], ['margin-inline-start:4px', 'margin-left', '4px'], ['padding-block:1px 2px', 'padding-bottom', '2px'],
     ['inline-size:9px', 'width', '9px'], ['box-shadow:0 1px 2px currentcolor;color:red', 'box-shadow', '0 1px 2px red'],

@@ -10,6 +10,9 @@ use Phpromium\Svg\ViewBox;
 
 final class NaturalSize
 {
+    private const FRAME_WIDTH = 300.0;
+    private const FRAME_HEIGHT = 150.0;
+
     private function __construct(public readonly ?float $width, public readonly ?float $height, public readonly ?float $ratio) {}
 
     /** @param ?array{w:int,h:int,naturalWidth?:int,naturalHeight?:int} $image */
@@ -40,6 +43,11 @@ final class NaturalSize
         };
 
         return new self($hasWidth || $hasHeight || $viewBox === null ? $width : null, $height, $ratio);
+    }
+
+    public static function ofFrame(): self
+    {
+        return new self(self::FRAME_WIDTH, self::FRAME_HEIGHT, null);
     }
 
     private static function declaredRatio(Node $node, bool $acceptsAuto): ?float

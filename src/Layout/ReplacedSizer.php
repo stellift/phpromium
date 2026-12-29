@@ -25,6 +25,7 @@ final class ReplacedSizer
         return match (true) {
             $node->tag === 'img' => $this->imageSize($node, $containerWidth),
             $node->tag === 'svg' => self::svgSize($node, $containerWidth),
+            $node->tag === 'iframe' => self::fittedSize($node, NaturalSize::ofFrame(), $containerWidth, self::DEFAULT_WIDTH),
             default => self::controlSize($node, $containerWidth),
         };
     }

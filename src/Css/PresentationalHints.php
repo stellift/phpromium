@@ -8,10 +8,10 @@ use Phpromium\Dom\Node;
 
 final class PresentationalHints
 {
-    private const ATTRIBUTES = ['bgcolor' => true, 'color' => true, 'align' => true, 'width' => true, 'height' => true, 'cellspacing' => true, 'border' => true];
+    private const ATTRIBUTES = ['bgcolor' => true, 'color' => true, 'align' => true, 'width' => true, 'height' => true, 'cellspacing' => true, 'border' => true, 'frameborder' => true];
     private const BLOCK_ALIGNERS = ['div', 'p', 'td', 'th', 'tr', 'tbody', 'thead', 'tfoot'];
     private const BLOCK_ALIGNMENTS = ['left' => '-webkit-left', 'center' => '-webkit-center', 'middle' => '-webkit-center', 'right' => '-webkit-right'];
-    private const BORDER_COLOR = 'light-dark(#808080, #fff)';
+    private const BORDER_COLOR = 'light-dark(#000, #fff)';
     private const SIZED = ['table', 'col', 'colgroup', 'td', 'th', 'img', 'hr', 'svg', 'video', 'iframe', 'embed', 'object'];
 
     public static function mayApplyTo(Node $node): bool
@@ -22,7 +22,7 @@ final class PresentationalHints
     /** @return array<string,string> */
     public static function of(Node $node): array
     {
-        return self::colors($node) + self::alignment($node) + self::dimensions($node) + self::tableSpacing($node) + self::cellBox($node);
+        return self::colors($node) + self::alignment($node) + self::dimensions($node) + self::tableSpacing($node) + self::cellBox($node) + self::frameBorder($node);
     }
 
     /** @return array<string,string> */
@@ -65,6 +65,14 @@ final class PresentationalHints
         }
 
         return $hints;
+    }
+
+    /** @return array<string,string> */
+    private static function frameBorder(Node $node): array
+    {
+        $border = $node->tag === 'iframe' ? $node->attribute('frameborder') : null;
+
+        return $border === null || (int) $border > 0 || strtolower($border) === 'yes' ? [] : ['border' => '0'];
     }
 
     /** @return array<string,string> */

@@ -8,7 +8,7 @@ use Phpromium\Dom\Node;
 
 final class BoxType
 {
-    private const REPLACED_TAGS = ['img', 'svg', 'input', 'select', 'textarea'];
+    private const REPLACED_TAGS = ['img', 'svg', 'iframe', 'input', 'select', 'textarea'];
 
     public static function isReplaced(Node $node): bool
     {
