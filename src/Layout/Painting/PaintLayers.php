@@ -14,6 +14,11 @@ final class PaintLayers
         $this->levels[$level][] = $group;
     }
 
+    public function clear(): void
+    {
+        $this->levels = [];
+    }
+
     /** @return iterable<PaintGroup> */
     public function below(): iterable
     {

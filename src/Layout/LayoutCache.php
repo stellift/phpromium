@@ -13,6 +13,11 @@ final class LayoutCache
     /** @var list<array{Constraints,BoxFragment}> */
     private array $entries = [];
 
+    public function clear(): void
+    {
+        $this->entries = [];
+    }
+
     public function find(Constraints $constraints): ?BoxFragment
     {
         foreach ($this->entries as [$known, $fragment]) {

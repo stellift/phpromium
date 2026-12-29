@@ -210,6 +210,15 @@ $cards = str_repeat('<div class=c><div class=t><img src=x></div><div class=m><di
 [$layout, $document] = $render('.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}.c{display:flex;flex-direction:column}.t{position:relative}.m{display:flex}.v{width:36px;height:36px;flex-shrink:0}.d{flex-grow:1;min-width:0}', "<div class=g>$cards</div>");
 $start = hrtime(true);
 $layout->run($document->elements()[0]);
+gc_collect_cycles();
+gc_disable();
+$layout->run($document->elements()[0]);
+$layout->run($document->elements()[0]);
+$leftover = gc_collect_cycles();
+if ($leftover > 0) {
+    echo "FAIL  a finished layout leaves $leftover objects in cycles\n";
+    exit(1);
+}
 $elapsed = (hrtime(true) - $start) / 1e6;
 echo sprintf("info  layout of %d nodes: %d ms\n", count($document->descendants()), $elapsed);
 $check('cards lay out fast', $elapsed < 1500, true);

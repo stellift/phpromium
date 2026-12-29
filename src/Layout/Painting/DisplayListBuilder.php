@@ -19,6 +19,8 @@ final class DisplayListBuilder
     private readonly BoxPainter $painter;
     private readonly ReplacedRenderer $replaced;
     private readonly TextPainter $text;
+    /** @var list<PaintLayers> */
+    private array $createdLayers = [];
 
     /** @param array<string,array> $images */
     public function __construct(array $images)
@@ -33,11 +35,25 @@ final class DisplayListBuilder
 
     public function build(BoxFragment $root): void
     {
-        $group = new PaintGroup($root, new PaintLayers());
+        $group = new PaintGroup($root, $this->createLayers());
         $this->index->add($root);
         $this->collect($root, $group, new PaintScope());
         $this->paintContext($group);
         $this->effects->switchTo(null);
+        $this->releaseLayers();
+    }
+
+    private function createLayers(): PaintLayers
+    {
+        return $this->createdLayers[] = new PaintLayers();
+    }
+
+    private function releaseLayers(): void
+    {
+        foreach ($this->createdLayers as $layers) {
+            $layers->clear();
+        }
+        $this->createdLayers = [];
     }
 
     private function collect(BoxFragment $parent, PaintGroup $group, PaintScope $scope): void
@@ -70,17 +86,17 @@ final class DisplayListBuilder
         $fragment->effects = $isLayered ? EffectChain::extend($positioned, EffectFactory::group($fragment)) : $positioned;
         $this->index->add($fragment);
         $isHidden = StackingStyle::isClippedAway($box);
-        $group = $isHidden ? new PaintGroup($fragment, new PaintLayers()) : self::assign($fragment, $group, $isLayered);
+        $group = $isHidden ? new PaintGroup($fragment, $this->createLayers()) : $this->assign($fragment, $group, $isLayered);
         if ($fragment->children !== []) {
             $this->collect($fragment, $group, self::innerScope($fragment, $scope, $fragment->effects !== $positioned));
         }
     }
 
-    private static function assign(BoxFragment $fragment, PaintGroup $group, bool $isLayered): PaintGroup
+    private function assign(BoxFragment $fragment, PaintGroup $group, bool $isLayered): PaintGroup
     {
         $box = $fragment->box;
         if ($isLayered) {
-            $own = new PaintGroup($fragment, StackingStyle::createsContext($box) ? new PaintLayers() : $group->layers);
+            $own = new PaintGroup($fragment, StackingStyle::createsContext($box) ? $this->createLayers() : $group->layers);
             $group->layers->add(StackingStyle::level($box), $own);
 
             return $own;

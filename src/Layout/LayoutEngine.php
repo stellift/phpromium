@@ -29,14 +29,15 @@ final class LayoutEngine
     {
         $collectsGarbage = gc_enabled();
         gc_disable();
-        $this->layout($root);
+        $box = $this->layout($root);
         $this->buildDisplayList();
+        $box->release();
         if ($collectsGarbage) {
             gc_enable();
         }
     }
 
-    private function layout(Node $root): void
+    private function layout(Node $root): Box
     {
         $context = new LayoutContext($this->images, $this->width);
         $boxes = new BoxLayout($context);
@@ -45,6 +46,8 @@ final class LayoutEngine
         $this->root = $fragment->moveTo($box->margin('left', $this->width), $box->margin('top', $this->width));
         (new OutOfFlowLayout($context, $boxes))->run($this->root);
         $this->height = $this->root->y + max($this->root->height + $box->margin('bottom', $this->width), $this->root->overflowBottom);
+
+        return $box;
     }
 
     private function buildDisplayList(): void

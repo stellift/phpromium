@@ -62,6 +62,20 @@ final class Box
         $this->usesContainerHeight = $isAnonymous || str_contains(($style['height'] ?? '') . ($style['min-height'] ?? '') . ($style['max-height'] ?? ''), '%');
     }
 
+    public function release(): void
+    {
+        $children = $this->children ?? [];
+        $items = $this->inlineItems ?? [];
+        $this->children = $this->inlineItems = null;
+        $this->cache->clear();
+        foreach ($children as $child) {
+            $child->release();
+        }
+        foreach ($items as $item) {
+            $item->box === $this || $item->box->release();
+        }
+    }
+
     public function length(string $property, ?float $percentageBase): ?float
     {
         return isset($this->style[$property]) ? StyleLength::resolve($this->style[$property], $this->fontSize, $percentageBase) : null;
