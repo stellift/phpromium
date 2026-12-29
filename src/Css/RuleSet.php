@@ -12,6 +12,9 @@ final class RuleSet
 
     /** @var array<string,RuleCandidates> */
     private array $candidates = [];
+    /** @var array<string,array<string,RuleCandidates>> by color scheme */
+    private array $schemeCandidates = [];
+    private string $colorScheme;
     /** @var array<string,int> */
     private array $layerRanks;
     /** @var array<string,true> */
@@ -20,10 +23,24 @@ final class RuleSet
     /** @param list<Sheet> $sheets */
     public function __construct(private readonly array $sheets)
     {
+        $this->colorScheme = ColorScheme::current();
         foreach ($sheets as $sheet) {
             $this->mentionedIds += $sheet->rules->mentionedIds;
         }
         $this->layerRanks = LayerOrder::rank(array_merge(...array_map(static fn(Sheet $sheet) => array_keys($sheet->layers), $sheets)));
+    }
+
+    public function followColorScheme(): bool
+    {
+        if ($this->colorScheme === ColorScheme::current()) {
+            return false;
+        }
+        $dependent = array_filter($this->candidates, static fn(RuleCandidates $candidates) => $candidates->schemeAncestors !== []);
+        $this->schemeCandidates[$this->colorScheme] = $dependent;
+        $this->colorScheme = ColorScheme::current();
+        $this->candidates = ($this->schemeCandidates[$this->colorScheme] ?? []) + array_diff_key($this->candidates, $dependent);
+
+        return $dependent !== [];
     }
 
     private function signatureOf(Node $node): string
@@ -68,15 +85,21 @@ final class RuleSet
     private function collect(Node $node, array $names): RuleCandidates
     {
         $isShadowLookup = $names[0][0] === ':';
-        $rules = [];
+        $rules = $schemeAncestors = [];
         foreach ($this->sheets as $sheetPosition => $sheet) {
             foreach ($sheet->rules->lookUp($isShadowLookup ? $names : [...$names, SelectorKeys::UNIVERSAL]) as [$position, $block, $selector]) {
                 if ($isShadowLookup || $selector->mayMatch($node)) {
+                    if ($block->schemeQueries !== []) {
+                        $schemeAncestors[] = $selector->ancestorNames();
+                        if (!$block->isActive()) {
+                            continue;
+                        }
+                    }
                     $rules[] = new StyleRule($selector, $block, $this->layerRanks[$block->layer] ?? self::UNLAYERED, $sheetPosition, $position);
                 }
             }
         }
 
-        return new RuleCandidates($node, $names, $rules);
+        return new RuleCandidates($node, $names, $rules, $schemeAncestors);
     }
 }

@@ -27,7 +27,9 @@ final class Color
 
     public static function isValid(string $value): bool
     {
-        return self::parse($value) !== null || in_array(strtolower(trim($value)), ['transparent', 'currentcolor'], true);
+        return self::parse($value) !== null
+            || in_array(strtolower(trim($value)), ['transparent', 'currentcolor'], true)
+            || stripos($value, 'light-dark(') === 0;
     }
 
     /** @return ?array{int,int,int,float} */

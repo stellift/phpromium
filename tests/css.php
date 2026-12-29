@@ -10,11 +10,17 @@ use Phpromium\Css\Length;
 use Phpromium\Css\MediaQuery;
 use Phpromium\Css\Selector;
 use Phpromium\Css\SheetParser;
+use Phpromium\Css\StyleImpact;
 use Phpromium\Css\Stylesheet;
 use Phpromium\Css\SupportsQuery;
 use Phpromium\Css\Viewport;
 use Phpromium\Dom\Node;
 use Phpromium\Html\Parser;
+use Phpromium\Layout\Display\BorderItem;
+use Phpromium\Layout\Display\DisplayItem;
+use Phpromium\Layout\Display\RectangleItem;
+use Phpromium\Layout\Display\TextItem;
+use Phpromium\Layout\ImageSource;
 use Phpromium\Net\HttpClient;
 
 require __DIR__ . '/../src/autoload.php';
@@ -261,15 +267,87 @@ $page->document->find('style')->styleText = '#x{order:12}';
 $page->refresh();
 $check('stylesheet changed by a script', $byId($page->document, 'x')->style['order'], '12');
 
-$schemePage = new Page(new HttpClient(), 'https://example.com/', '<style>#a{color:red}@media (prefers-color-scheme:dark){#a{color:blue}}@media (prefers-color-scheme:light){#a{order:1}}</style><p id=a>a</p>', 1280, false);
-$schemeStyle = static fn() => [$byId($schemePage->document, 'a')->style['color'], $byId($schemePage->document, 'a')->style['order'] ?? null];
-$check('light scheme by default', [ColorScheme::current(), $schemeStyle()], ['light', ['red', '1']]);
-ColorScheme::set('dark');
-$schemePage->applyColorScheme();
-$check('dark scheme after a switch', $schemeStyle(), ['blue', null]);
+$openInScheme = static function (string $scheme, string $markup): Page {
+    ColorScheme::set($scheme);
+
+    return new Page(new HttpClient(), 'https://example.com/', $markup, 1280, false);
+};
+$switchTo = static function (Page $page, string $scheme): StyleImpact {
+    ColorScheme::set($scheme);
+
+    return $page->applyColorScheme();
+};
+$values = static fn(Page $page, string $id, string ...$properties) => array_map(static fn(string $property) => $byId($page->document, $id)->style[$property] ?? null, $properties);
+
+$schemePage = $openInScheme('light', '<style>#a{color:red}@media (prefers-color-scheme:dark){#a{color:blue}.p>span{background-color:teal}#b::before{color:lime}}@media (prefers-color-scheme:light){#a{order:1}}@media (min-width:1px){@media not (prefers-color-scheme:dark){#c{opacity:.5}}}.p{@media (prefers-color-scheme:dark){fill:red}}@media print and (prefers-color-scheme:dark){#a{order:7}}#b::before{content:"x"}</style><p id=a>a</p><p id=b>b</p><div id=c class=p><span id=d>d</span></div>');
+$read = static fn() => [...$values($schemePage, 'a', 'color', 'order'), ...$values($schemePage, 'c', 'opacity', 'fill'), ...$values($schemePage, 'd', 'background-color', 'fill'), $byId($schemePage->document, 'b')->before->style['color']];
+$inLight = ['red', '1', '.5', null, null, null, '#000'];
+$check('scheme queries in light', $read(), $inLight);
+$check('a changed order needs layout', $switchTo($schemePage, 'dark'), StyleImpact::Layout);
+$check('scheme queries in dark', $read(), ['blue', null, null, 'red', 'teal', 'red', 'lime']);
+$check('the same scheme changes nothing', $switchTo($schemePage, 'dark'), StyleImpact::None);
+$switchTo($schemePage, 'light');
+$check('scheme queries back in light', $read(), $inLight);
+
+$paintPage = $openInScheme('light', '<style>#a{color:red}@media (prefers-color-scheme:dark){#a{color:blue}table{border-color:lime}i{background:navy}i::after{color:lime}}i::after{content:"x"}table{border-collapse:collapse}td{border:1px solid;border-color:inherit}</style><p id=a>text<table><tr><td>c</table><i>f</i>');
+$colors = static fn() => array_values(array_filter(array_map(static fn(DisplayItem $item) => $item instanceof TextItem || $item instanceof RectangleItem ? $item->color : ($item instanceof BorderItem ? $item->borders : null), $paintPage->layout->items)));
+$lightColors = $colors();
+$layout = $paintPage->layout;
+$height = $layout->height;
+$check('changed colors only need paint', $switchTo($paintPage, 'dark'), StyleImpact::Paint);
+$repainted = $colors();
+$paintPage->refresh();
+$check('repainted colors equal a new layout', [$repainted == $colors(), $repainted == $lightColors, $paintPage->layout->height], [true, false, $height]);
+$switchTo($paintPage, 'light');
+$check('repainted colors return', $colors() == $lightColors, true);
+
+$plain = $openInScheme('dark', '<p id=t>x<a id=a href=x>l</a><input id=i>');
+$check('dark needs permission of the page', [$values($plain, 't', 'color'), Color::parse($values($plain, 'a', 'color')[0]), $values($plain, 'i', 'background-color', 'used-color-scheme')], [['#000'], [0, 0, 238, 1.0], ['field', null]]);
+$darkControls = ['#fff', '#fff', '#3b3b3b', '#858585'];
+$lightControls = ['#000', 'fieldtext', 'field', '#767676'];
+foreach ([
+    'color-scheme:light dark' => [':root{color-scheme:light dark}', '', $darkControls, $lightControls],
+    'color-scheme:dark' => [':root{color-scheme:dark}', '', $darkControls, $darkControls],
+    'color-scheme:only light' => [':root{color-scheme:only light}', '', $lightControls, $lightControls],
+    'color-scheme with unknown names' => [':root{color-scheme:sepia dark}', '', $darkControls, $darkControls],
+    'color-scheme:sepia' => [':root{color-scheme:sepia}', '', $lightControls, $lightControls],
+    'meta color-scheme' => ['', '<meta name="Color-Scheme" content="dark light">', $darkControls, $lightControls],
+    'normal uses the meta' => [':root{color-scheme:normal}', '<meta name=color-scheme content=dark>', $darkControls, $darkControls],
+    'the property wins over the meta' => [':root{color-scheme:light}', '<meta name=color-scheme content=dark>', $lightControls, $lightControls],
+    'the first valid meta wins' => ['', '<meta name=color-scheme content="a!"><meta name=color-scheme content=light><meta name=color-scheme content=dark>', $lightControls, $lightControls],
+] as $name => [$css, $head, $inDark, $inLight]) {
+    $schemed = $openInScheme('dark', "$head<style>$css</style><p id=t>x<input id=i>");
+    $controls = static fn() => [...$values($schemed, 't', 'color'), ...$values($schemed, 'i', 'color', 'background-color', 'border-top-color')];
+    $check("$name in dark", $controls(), $inDark);
+    $switchTo($schemed, 'light');
+    $check("$name in light", $controls(), $inLight);
+}
+$nested = $openInScheme('dark', '<style>:root{--x:light-dark(red,blue)}</style><div style="color-scheme:dark"><span id=s>x</span><a id=a href=x>l</a><b id=b style="color:initial">z</b><i id=v style="color:var(--x)">v</i></div><i id=w style="color:var(--x)">w</i>');
+$check('a nested scheme keeps the inherited color', [...$values($nested, 's', 'color'), ...$values($nested, 'a', 'color'), ...$values($nested, 'b', 'color'), ...$values($nested, 'v', 'color'), ...$values($nested, 'w', 'color')], ['#000', '#9e9eff', '#fff', 'blue', 'red']);
+$functions = '<style>:root{color-scheme:light dark}#t{background:light-dark(rgb(1,2,3), rgb(4,5,6));border:1px solid light-dark(lime,teal);box-shadow:0 0 1px canvastext;animation-name:canvas}</style><p id=t>x';
+$check('light-dark() and system colors in dark', $values($openInScheme('dark', $functions), 't', 'background-color', 'border-top-color', 'box-shadow', 'animation-name'), ['rgb(4,5,6)', 'teal', '0 0 1px #fff', 'canvas']);
+$check('light-dark() and system colors in light', $values($openInScheme('light', $functions), 't', 'background-color', 'border-top-color', 'box-shadow'), ['rgb(1,2,3)', 'lime', '0 0 1px canvastext']);
+$descriptors = $openInScheme('light', '<style>@media (prefers-color-scheme:dark){@keyframes k{to{opacity:.2}}}@media (prefers-color-scheme:light){@keyframes k{to{opacity:.7}}}#a{animation:k 1s forwards}</style><p id=a>');
+$opacity = $values($descriptors, 'a', 'opacity');
+$switchTo($descriptors, 'dark');
+$check('keyframes in scheme queries', [...$opacity, ...$values($descriptors, 'a', 'opacity')], ['.7', '.2']);
+$picture = $openInScheme('light', '<picture><source media="(prefers-color-scheme:dark)" srcset="dark.png"><img id=i src="light.png"></picture>');
+$sources = [ImageSource::of($byId($picture->document, 'i'))->reference, $switchTo($picture, 'dark'), ImageSource::of($byId($picture->document, 'i'))->reference];
+$check('picture sources follow the scheme', $sources, ['light.png', StyleImpact::Layout, 'dark.png']);
 ColorScheme::set('light');
-$schemePage->applyColorScheme();
-$check('light scheme after switching back', $schemeStyle(), ['red', '1']);
+foreach ([
+    'imports' => ['<link rel=stylesheet href="scheme.css">', ['1', '5']],
+    'links' => ['<style>#x{order:1}</style><link rel=stylesheet href="scheme-dark.css" media="(prefers-color-scheme:dark)">', ['4', '5']],
+] as $name => [$head, $inDark]) {
+    ColorScheme::set('light');
+    $linkedPage = new Page(new HttpClient(), "file://$folder/index.html", "$head<p id=x>", 1280, false);
+    $orders = [$values($linkedPage, 'x', 'order', 'flex-grow')];
+    foreach (['dark', 'light'] as $scheme) {
+        $switchTo($linkedPage, $scheme);
+        $orders[] = $values($linkedPage, 'x', 'order', 'flex-grow');
+    }
+    $check("$name follow the scheme", $orders, [['1', null], $inDark, ['1', null]]);
+}
 
 echo $failures === 0 ? "css: ok\n" : "css: $failures failed\n";
 exit($failures === 0 ? 0 : 1);

@@ -11,6 +11,8 @@ final class TreeStyler
 {
     private const PSEUDO_ELEMENTS = ['before', 'after'];
 
+    /** @var array<int,SchemeDependent> by the object id of the node */
+    public private(set) array $schemeDependents = [];
     private readonly Counters $counters;
     private readonly GeneratedContent $generated;
     /** @var array<int,RuleSet> */
@@ -40,6 +42,9 @@ final class TreeStyler
         $defaults = $this->userAgentRules->candidatesFor($node);
         $candidates = $rules->candidatesFor($node);
         $record = $this->resolveRecord($node, $parent, $path, $defaults, $candidates);
+        if ($candidates->schemeAncestors !== [] && $path->mayFollowColorScheme($candidates)) {
+            $this->schemeDependents[spl_object_id($node)] = new SchemeDependent($node, $parent, $rules, $path, $depth);
+        }
         $node->style = $record->style;
         $node->customProperties = $record->customProperties;
         $node->before = $node->after = null;
@@ -52,6 +57,25 @@ final class TreeStyler
         $this->applyToChildren($node, $record, $rules, $path->descend($candidates), $depth + 1);
         $node->after = $after === null ? null : $this->generated->create($node, $after, $depth + 1);
         $this->counters->leave($depth + 1);
+    }
+
+    public function usesCounters(): bool
+    {
+        return $this->counters->isUsed;
+    }
+
+    public function isStale(SchemeDependent $dependent): bool
+    {
+        $node = $dependent->node;
+        $candidates = $dependent->rules->candidatesFor($node);
+
+        return array_any([...self::PSEUDO_ELEMENTS, self::PLACEHOLDER], static fn(string $pseudoElement) => $candidates->rulesFor($pseudoElement) !== [])
+            || $this->resolveRecord($node, $dependent->parent, $dependent->path, $this->userAgentRules->candidatesFor($node), $candidates)->style !== $node->style;
+    }
+
+    public function keep(SchemeDependent $dependent): void
+    {
+        $this->schemeDependents[spl_object_id($dependent->node)] = $dependent;
     }
 
     private function applyToChildren(Node $node, StyleRecord $record, RuleSet $rules, AncestorPath $path, int $depth): void

@@ -14,6 +14,8 @@ final class SheetParser
     private int $anonymousLayers = 0;
     /** @var list<ContainerQuery> */
     private array $containerQueries = [];
+    /** @var list<string> */
+    private array $schemeQueries = [];
 
     private function __construct(private readonly Sheet $sheet) {}
 
@@ -57,8 +59,9 @@ final class SheetParser
             $layer = $this->declareLayer($condition, $layer);
         }
         $containerQuery = $name === 'container' ? ContainerQuery::parse($condition) : null;
+        $followsScheme = $name === 'media' && MediaQuery::dependsOnColorScheme($condition);
         $isActive = match ($name) {
-            'media' => MediaQuery::matches($condition),
+            'media' => $followsScheme || MediaQuery::matches($condition),
             'supports' => SupportsQuery::matches($condition),
             'container' => $containerQuery !== null,
             'layer' => true,
@@ -66,9 +69,12 @@ final class SheetParser
         };
         if ($isActive) {
             $outerQueries = $this->containerQueries;
+            $outerSchemeQueries = $this->schemeQueries;
+            $this->schemeQueries = $followsScheme ? [...$outerSchemeQueries, $condition] : $outerSchemeQueries;
             $this->containerQueries = $containerQuery === null ? $outerQueries : [...$outerQueries, $containerQuery];
             $parent === null ? $this->parseRules($body, $layer, $depth + 1) : $this->parseStyleRule($parent, $body, $layer, $depth + 1);
             $this->containerQueries = $outerQueries;
+            $this->schemeQueries = $outerSchemeQueries;
         } else {
             $this->parseDescriptors($name, $condition, $body);
         }
@@ -99,16 +105,18 @@ final class SheetParser
 
     private function parseDescriptors(string $name, string $argument, string $body): void
     {
+        $isKnown = $name === 'font-face' || $name === 'keyframes' || $name === 'property';
+        $target = $isKnown && $this->schemeQueries !== [] ? $this->sheet->addVariant($this->schemeQueries) : $this->sheet;
         if ($name === 'font-face') {
             $face = FontFace::parse($body, $this->sheet->baseUrl);
             if ($face !== null) {
-                $this->sheet->fontFaces[] = $face;
+                $target->fontFaces[] = $face;
             }
         } elseif ($name === 'keyframes') {
-            $this->sheet->keyframes[CssString::unquote($argument)] = Keyframes::parse($body, $this->sheet->baseUrl);
+            $target->keyframes[CssString::unquote($argument)] = Keyframes::parse($body, $this->sheet->baseUrl);
         } elseif ($name === 'property') {
             $property = RegisteredProperty::parse($argument, $body);
-            $this->sheet->properties[$property->name] = $property;
+            $target->properties[$property->name] = $property;
         }
     }
 
@@ -141,7 +149,7 @@ final class SheetParser
     private function addBlock(string $prelude, string $body, string $layer): void
     {
         if ($body !== '') {
-            $this->sheet->rules->add(new StyleBlock($prelude, $body, $layer, $this->sheet->baseUrl, $this->containerQueries), $prelude);
+            $this->sheet->rules->add(new StyleBlock($prelude, $body, $layer, $this->sheet->baseUrl, $this->containerQueries, $this->schemeQueries), $prelude);
         }
     }
 }

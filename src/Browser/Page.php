@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Phpromium\Browser;
 
 use Phpromium\Css\InteractionState;
+use Phpromium\Css\MediaQuery;
+use Phpromium\Css\StyleImpact;
 use Phpromium\Css\Stylesheet;
 use Phpromium\Dom\Node;
 use Phpromium\Html\Parser;
@@ -89,21 +91,49 @@ final class Page
         $this->refresh();
     }
 
-    public function applyColorScheme(): void
+    public function applyColorScheme(): StyleImpact
     {
-        $this->stylesheets->forget();
-        $this->refresh();
+        $this->stylesheets->followColorScheme();
+        $hasNewSheets = $this->stylesheets->load($this->document, $this->baseUrl, $this->stylesheet);
+        $impact = $this->stylesheet->followColorScheme($this->root());
+        if ($hasNewSheets) {
+            $this->stylesheet->apply($this->root());
+        }
+        if ($hasNewSheets || $this->hasSchemeImages()) {
+            $impact = StyleImpact::Layout;
+        }
+        match ($impact) {
+            StyleImpact::None => null,
+            StyleImpact::Paint => $this->layout = $this->layout->repaint(),
+            StyleImpact::Layout => $this->layOutStyled(),
+        };
+
+        return $impact;
+    }
+
+    private function hasSchemeImages(): bool
+    {
+        return array_any(
+            $this->document->composedDescendants(),
+            static fn(Node $node) => $node->tag === 'source' && MediaQuery::dependsOnColorScheme($node->attributes['media'] ?? ''),
+        );
     }
 
     public function refresh(): void
     {
         $this->stylesheets->load($this->document, $this->baseUrl, $this->stylesheet);
+        $this->stylesheet->apply($this->root());
+        $this->layOutStyled();
+    }
+
+    private function layOutStyled(): void
+    {
         $this->fonts->forgetPlan();
-        $passes = 0;
-        do {
+        $this->relayout();
+        for ($passes = 1; $passes < self::MAX_STYLE_PASSES && $this->stylesheet->remeasureContainers($this->layout->contentSize(...)); $passes++) {
             $this->stylesheet->apply($this->root());
             $this->relayout();
-        } while (++$passes < self::MAX_STYLE_PASSES && $this->stylesheet->remeasureContainers($this->layout->contentSize(...)));
+        }
     }
 
     public function relayout(): void

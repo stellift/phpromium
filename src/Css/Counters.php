@@ -10,6 +10,7 @@ final class Counters
 
     /** @var array<string,list<array{int,int}>> pairs of depth and value */
     private array $scopes = [];
+    public private(set) bool $isUsed = false;
 
     /** @param array<string,mixed> $style */
     public function update(array $style, int $depth): void
@@ -17,6 +18,7 @@ final class Counters
         foreach (self::parse($style['counter-reset'] ?? 'none', 0) as $name => $value) {
             $this->closeDeeper($name, $depth);
             $this->scopes[$name][] = [$depth, $value];
+            $this->isUsed = true;
         }
         foreach (self::parse($style['counter-increment'] ?? 'none', 1) as $name => $value) {
             $this->assign($name, $depth, $this->last($name) + $value);
@@ -42,6 +44,7 @@ final class Counters
 
     private function assign(string $name, int $depth, int $value): void
     {
+        $this->isUsed = true;
         if (($this->scopes[$name] ?? []) === []) {
             $this->scopes[$name] = [[$depth, 0]];
         }
@@ -55,11 +58,14 @@ final class Counters
 
     public function format(string $name, string $style): string
     {
+        $this->isUsed = true;
+
         return self::represent($this->last($name), $style);
     }
 
     public function formatAll(string $name, string $separator, string $style): string
     {
+        $this->isUsed = true;
         $values = array_column($this->scopes[$name] ?? [[0, 0]], 1);
 
         return implode($separator, array_map(static fn(int $value) => self::represent($value, $style), $values));

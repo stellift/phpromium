@@ -21,9 +21,25 @@ final class Sheet
     /** @var array<string,RegisteredProperty> */
     public array $properties = [];
 
-    public function __construct(public readonly string $baseUrl)
+    /** @var list<Sheet> descriptors that depend on the color scheme */
+    private array $variants = [];
+
+    /** @param list<string> $schemeQueries */
+    public function __construct(public readonly string $baseUrl, private readonly array $schemeQueries = [])
     {
         $this->id = self::$created++;
         $this->rules = new RuleIndex();
+    }
+
+    /** @param list<string> $schemeQueries */
+    public function addVariant(array $schemeQueries): self
+    {
+        return $this->variants[] = new self($this->baseUrl, $schemeQueries);
+    }
+
+    /** @return non-empty-list<self> */
+    public function withActiveVariants(): array
+    {
+        return [$this, ...array_filter($this->variants, static fn(self $variant) => array_all($variant->schemeQueries, MediaQuery::matches(...)))];
     }
 }

@@ -21,8 +21,9 @@ final class RuleCandidates
     /**
      * @param list<string> $names
      * @param list<StyleRule> $rules
+     * @param list<list<string>> $schemeAncestors names that the ancestors need for each rule that depends on the color scheme
      */
-    public function __construct(Node $node, array $names, array $rules)
+    public function __construct(Node $node, array $names, array $rules, public readonly array $schemeAncestors = [])
     {
         $this->id = self::$created++;
         $this->names = array_values(array_filter($names, static fn(string $name) => $name[0] !== '['));

@@ -22,6 +22,10 @@ final class Stylesheet
     private RuleSet $rules;
     private StyleComputer $computer;
     private StyleRecord $root;
+    /** @var array<string,StyleRecord> by color scheme */
+    private array $otherRoots = [];
+    private string $colorScheme;
+    private string $pageColorScheme = '';
     private AncestorPath $path;
     private float $rootFontSize = 16.0;
     /** @var array<int,list<Sheet>> */
@@ -31,11 +35,79 @@ final class Stylesheet
     /** @var ?list<Sheet> */
     private ?array $sheets = null;
     private readonly Containers $containers;
+    /** @var array<int,SchemeDependent> */
+    private array $schemeDependents = [];
 
     public function __construct()
     {
         $this->containers = new Containers();
+        $this->colorScheme = ColorScheme::current();
         $this->replaceSheets([], [], '');
+    }
+
+    public function followColorScheme(Node $root): StyleImpact
+    {
+        $previous = $this->colorScheme;
+        $this->colorScheme = ColorScheme::current();
+        if ($previous === $this->colorScheme) {
+            return StyleImpact::None;
+        }
+        $this->rules->followColorScheme();
+        $changesShadows = false;
+        foreach ($this->shadowRules as $rules) {
+            $changesShadows = $rules->followColorScheme() || $changesShadows;
+        }
+        $changesEverything = $this->collectDescriptors();
+        if ($this->computer->followsColorScheme && !$changesEverything) {
+            $this->otherRoots[$previous] = $this->root;
+            $this->root = $this->otherRoots[$this->colorScheme] ?? $this->computer->createRoot();
+            $changesEverything = true;
+        }
+
+        return $changesEverything || $changesShadows || isset($this->schemeDependents[spl_object_id($root)])
+            ? $this->restyleAll($root)
+            : $this->restyleDependents($root);
+    }
+
+    private function restyleAll(Node $root): StyleImpact
+    {
+        $styles = new StyleSnapshot([$root]);
+        $this->apply($root);
+
+        return $styles->compare();
+    }
+
+    private function restyleDependents(Node $root): StyleImpact
+    {
+        $styler = $this->createStyler($root);
+        $stale = [];
+        foreach ($this->schemeDependents as $id => $dependent) {
+            if ($styler->isStale($dependent)) {
+                $stale[$id] = $dependent;
+            } else {
+                $styler->keep($dependent);
+            }
+        }
+        $styles = new StyleSnapshot(array_values(array_map(static fn(SchemeDependent $dependent) => $dependent->node, $stale)));
+        foreach ($stale as $id => $dependent) {
+            if (!isset($styler->schemeDependents[$id])) {
+                $styler->apply($dependent->node, $dependent->parent, $dependent->rules, $dependent->path, $dependent->depth);
+            }
+        }
+        $this->schemeDependents = $styler->schemeDependents;
+
+        if ($styler->usesCounters()) {
+            $this->apply($root);
+
+            return StyleImpact::Layout;
+        }
+
+        return $styles->compare();
+    }
+
+    private function createStyler(Node $root): TreeStyler
+    {
+        return new TreeStyler($this->computer, self::userAgentRules(DocumentMode::isQuirky($root)), $this->shadowRulesOf(...), $this->baseUrl, $this->containers);
     }
 
     /** @return list<string> */
@@ -48,55 +120,69 @@ final class Stylesheet
      * @param list<Sheet> $sheets
      * @param array<int,list<Sheet>> $shadowSheets by the object id of the shadow root
      */
-    public function replaceSheets(array $sheets, array $shadowSheets, string $baseUrl): void
+    public function replaceSheets(array $sheets, array $shadowSheets, string $baseUrl, string $pageColorScheme = ''): bool
     {
         $this->baseUrl = $baseUrl;
-        if ($sheets === $this->sheets && $shadowSheets === $this->shadowSheets) {
-            return;
+        $hasSameScheme = $pageColorScheme === $this->pageColorScheme;
+        if ($hasSameScheme && $sheets === $this->sheets && $shadowSheets === $this->shadowSheets) {
+            return false;
         }
+        $this->pageColorScheme = $pageColorScheme;
         if ($sheets !== $this->sheets) {
             $this->rules = new RuleSet($sheets);
         }
         $this->path = new AncestorPath();
         $this->sheets = $sheets;
         $this->shadowSheets = $shadowSheets;
-        $this->collectDescriptors(array_merge($sheets, ...array_values($shadowSheets)));
+        $this->collectDescriptors();
+
+        return true;
     }
 
-    /** @param list<Sheet> $sheets */
-    private function collectDescriptors(array $sheets): void
+    private function collectDescriptors(): bool
     {
+        $sheets = array_merge(...array_map(static fn(Sheet $sheet) => $sheet->withActiveVariants(), array_merge($this->sheets, ...array_values($this->shadowSheets))));
         $this->fontFaces = array_merge(...array_map(static fn(Sheet $sheet) => $sheet->fontFaces, $sheets));
         $keyframes = array_merge(...array_map(static fn(Sheet $sheet) => $sheet->keyframes, $sheets));
         $properties = array_merge(...array_map(static fn(Sheet $sheet) => $sheet->properties, $sheets));
-        $computer = new StyleComputer($keyframes, $properties);
-        if (!isset($this->computer) || !$computer->isEquivalentTo($this->computer)) {
-            $this->computer = $computer;
-            $this->root = $computer->createRoot();
+        $computer = new StyleComputer($keyframes, $properties, $this->pageColorScheme);
+        if (isset($this->computer) && $computer->isEquivalentTo($this->computer)) {
+            return false;
         }
+        $this->computer = $computer;
+        $this->forgetRecords();
+
+        return true;
+    }
+
+    private function forgetRecords(): void
+    {
+        $this->root = $this->computer->createRoot();
+        $this->otherRoots = [];
     }
 
     public function apply(Node $root): void
     {
         if (StyleRecord::$created > self::MAX_RECORDS) {
             StyleRecord::$created = 0;
-            $this->root = $this->computer->createRoot();
+            $this->forgetRecords();
         }
-        $styler = new TreeStyler($this->computer, self::userAgentRules(DocumentMode::isQuirky($root)), $this->shadowRulesOf(...), $this->baseUrl, $this->containers);
+        $styler = $this->createStyler($root);
         $this->containers->forgetAnswers();
         Viewport::$rootFontSize = $this->rootFontSize;
         $fontSize = $styler->measureRoot($root, $this->root, $this->rules);
         if ($fontSize !== $this->rootFontSize) {
             Viewport::$rootFontSize = $this->rootFontSize = $fontSize;
-            $this->root = $this->computer->createRoot();
+            $this->forgetRecords();
         }
         $styler->apply($root, $this->root, $this->rules, $this->path);
+        $this->schemeDependents = $styler->schemeDependents;
     }
 
     public function adoptNewFonts(Node $root): void
     {
         if ($this->computer->usesFontUnits) {
-            $this->root = $this->computer->createRoot();
+            $this->forgetRecords();
             $this->apply($root);
         }
     }

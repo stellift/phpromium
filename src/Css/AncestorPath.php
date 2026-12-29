@@ -12,6 +12,8 @@ final class AncestorPath
     private array $children = [];
     /** @var array<string,RuleSelection> */
     private array $selections = [];
+    /** @var array<int,bool> */
+    private array $schemeAnswers = [];
 
     /** @param array<string,true> $names every tag, id and class found on the way */
     public function __construct(private readonly array $names = []) {}
@@ -43,6 +45,11 @@ final class AncestorPath
         }
 
         return new RuleSelection($selected, $undecided);
+    }
+
+    public function mayFollowColorScheme(RuleCandidates $candidates): bool
+    {
+        return $this->schemeAnswers[$candidates->id] ??= array_any($candidates->schemeAncestors, $this->hasAll(...));
     }
 
     /** @param list<string> $names */

@@ -18,6 +18,7 @@ final class StylesheetLoader
     private const MAX_REQUESTS = 60;
     private const TIMEOUT = 6;
     private const MAX_IMPORT_DEPTH = 5;
+    private const COLOR_SCHEMES = '/^[a-z-]+(?:\s+[a-z-]+)*$/i';
 
     /** @var array<string,Sheet> */
     private array $parsed = [];
@@ -26,6 +27,7 @@ final class StylesheetLoader
     /** @var array<string,?string> */
     private array $sources = [];
     private int $requests = 0;
+    private string $pageColorScheme = '';
 
     public function __construct(private readonly ResourceLoader $resources) {}
 
@@ -34,15 +36,22 @@ final class StylesheetLoader
         $this->parsed = $this->linked = [];
     }
 
-    public function load(Node $document, string $baseUrl, Stylesheet $stylesheet): void
+    public function followColorScheme(): void
     {
+        $this->linked = [];
+    }
+
+    public function load(Node $document, string $baseUrl, Stylesheet $stylesheet): bool
+    {
+        $this->pageColorScheme = '';
         $roots = [$document];
         $sheets = $this->collect($document, $baseUrl, $roots);
         $shadowSheets = [];
         for ($index = 1; isset($roots[$index]); $index++) {
             $shadowSheets[spl_object_id($roots[$index])] = $this->collect($roots[$index], $baseUrl, $roots);
         }
-        $stylesheet->replaceSheets($sheets, $shadowSheets, $baseUrl);
+
+        return $stylesheet->replaceSheets($sheets, $shadowSheets, $baseUrl, $this->pageColorScheme);
     }
 
     /**
@@ -60,6 +69,8 @@ final class StylesheetLoader
                 array_push($sheets, ...$this->embedded($node, $baseUrl));
             } elseif ($node->tag === 'link' && self::isStylesheetLink($node)) {
                 array_push($sheets, ...$this->linked(Url::resolve($baseUrl, $node->attributes['href']), '', 0));
+            } elseif ($node->tag === 'meta' && $this->pageColorScheme === '') {
+                $this->pageColorScheme = self::declaredColorScheme($node);
             }
         }
         foreach ($root->adoptedStyles as $css) {
@@ -67,6 +78,13 @@ final class StylesheetLoader
         }
 
         return $sheets;
+    }
+
+    private static function declaredColorScheme(Node $meta): string
+    {
+        $content = trim($meta->attributes['content'] ?? '');
+
+        return strtolower($meta->attributes['name'] ?? '') === 'color-scheme' && preg_match(self::COLOR_SCHEMES, $content) ? $content : '';
     }
 
     private static function isStylesheetLink(Node $node): bool
@@ -124,7 +142,7 @@ final class StylesheetLoader
         if (!isset($this->linked[$key])) {
             $css = $this->fetch($url);
             $this->linked[$key] = [];
-            $this->linked[$key] = $css === null ? [] : $this->withImports(SheetParser::parse($css, $url, $layer), $layer, $depth);
+            $this->linked[$key] = $css === null ? [] : $this->withImports($this->parsed[$key] ??= SheetParser::parse($css, $url, $layer), $layer, $depth);
         }
 
         return $this->linked[$key];

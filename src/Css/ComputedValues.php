@@ -8,7 +8,7 @@ final class ComputedValues
 {
     private const RELATIVE_LINE_HEIGHT = '/(?:em|%|\))$/i';
     private const FONT_RELATIVE = ['letter-spacing', 'word-spacing', 'text-indent'];
-    private const LIGHT_DARK = '/(?<![\w-])light-dark\(\s*((?:[^(),]|(\((?:[^()]|(?2))*\)))+),(?:[^()]|(?2))*\)/i';
+    private const LIGHT_DARK = '/(?<![\w-])light-dark\(\s*((?:[^(),]|(\((?:[^()]|(?2))*\)))+),\s*((?:[^()]|(?2))*)\)/i';
     private const LINE_CLAMP_DISPLAYS = ['-webkit-box' => 'block', '-webkit-inline-box' => 'inline-block'];
     private const FLEX_DISPLAYS = ['-webkit-box' => 'flex', '-webkit-inline-box' => 'inline-flex'];
 
@@ -18,7 +18,7 @@ final class ComputedValues
      * @param array<string,mixed> $parentStyle
      * @return array<string,mixed>
      */
-    public static function finish(array $style, array $declared, array $parentStyle): array
+    public static function finish(array $style, array $declared, array $parentStyle, bool $isDark): array
     {
         $style['display'] ??= 'inline';
         if (isset($declared['font-size'])) {
@@ -33,27 +33,37 @@ final class ComputedValues
             $style['font-weight'] = FontProperties::computeWeight(strtolower($declared['font-weight']), $parentStyle['font-weight']);
         }
         if (isset($declared['color'])) {
-            $color = self::selectScheme($declared['color']);
+            $color = self::selectScheme($declared['color'], $isDark);
             $style['color'] = strtolower($color) === 'currentcolor' ? $parentStyle['color'] : $color;
         }
+        if ($style['color'] === SystemColors::TEXT) {
+            $style['color'] = $isDark ? SystemColors::DARK_TEXT : SystemColors::LIGHT_TEXT;
+        }
         foreach ($declared as $property => $value) {
+            if ($isDark && $property !== 'color' && SystemColors::mayAppearIn($property)) {
+                $style[$property] = $value = SystemColors::inDark($value);
+            }
             if (strpbrk($value, 'cC(') !== false && $property !== 'color' && $property !== 'content') {
-                $style[$property] = self::resolveValue($property, $value, $style[$property], $style['color']);
+                $style[$property] = self::resolveValue($property, $value, $style[$property], $style['color'], $isDark);
             }
         }
 
         return self::combine(self::resolveFontRelative($style, $declared), $declared);
     }
 
-    private static function selectScheme(string $value): string
+    private static function selectScheme(string $value, bool $isDark): string
     {
-        return stripos($value, 'light-dark(') === false ? $value : trim(preg_replace(self::LIGHT_DARK, '$1', $value) ?? $value);
+        if (stripos($value, 'light-dark(') !== false) {
+            $value = trim(preg_replace(self::LIGHT_DARK, $isDark ? '$3' : '$1', $value) ?? $value);
+        }
+
+        return $isDark ? SystemColors::inDark($value) : $value;
     }
 
-    private static function resolveValue(string $property, string $value, mixed $current, string $color): mixed
+    private static function resolveValue(string $property, string $value, mixed $current, string $color, bool $isDark): mixed
     {
         if (stripos($value, 'currentcolor') !== false || stripos($value, 'light-dark(') !== false) {
-            return preg_replace('/(?<![\w-])currentcolor(?![\w-])/i', addcslashes($color, '\\$'), self::selectScheme($value));
+            return preg_replace('/(?<![\w-])currentcolor(?![\w-])/i', addcslashes($color, '\\$'), self::selectScheme($value, $isDark));
         }
         if (ValueGrammar::isNumeric($property) && str_contains($value, '(')) {
             $number = MathExpression::evaluate($value, 0, 1.0);

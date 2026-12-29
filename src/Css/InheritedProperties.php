@@ -7,7 +7,7 @@ namespace Phpromium\Css;
 final class InheritedProperties
 {
     public const INITIAL = [
-        'color' => '#000',
+        'color' => SystemColors::TEXT,
         'font-size' => 16.0,
         'font-size-basis' => 'relative',
         'font-weight' => '400',

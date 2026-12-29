@@ -13,15 +13,24 @@ final class StyleBlock
     private ?array $selectors = null;
     private ?Declarations $declarations = null;
 
-    /** @param list<ContainerQuery> $containerQueries */
+    /**
+     * @param list<ContainerQuery> $containerQueries
+     * @param list<string> $schemeQueries media queries that depend on the color scheme
+     */
     public function __construct(
         private readonly string $prelude,
         private readonly string $body,
         public readonly string $layer,
         private readonly string $baseUrl,
         public readonly array $containerQueries = [],
+        public readonly array $schemeQueries = [],
     ) {
         $this->id = self::$created++;
+    }
+
+    public function isActive(): bool
+    {
+        return array_all($this->schemeQueries, MediaQuery::matches(...));
     }
 
     public function selector(int $index): ?Selector

@@ -11,6 +11,7 @@ final class PresentationalHints
     private const ATTRIBUTES = ['bgcolor' => true, 'color' => true, 'align' => true, 'width' => true, 'height' => true, 'cellspacing' => true, 'border' => true];
     private const BLOCK_ALIGNERS = ['div', 'p', 'td', 'th', 'tr', 'tbody', 'thead', 'tfoot'];
     private const BLOCK_ALIGNMENTS = ['left' => '-webkit-left', 'center' => '-webkit-center', 'middle' => '-webkit-center', 'right' => '-webkit-right'];
+    private const BORDER_COLOR = 'light-dark(#808080, #fff)';
     private const SIZED = ['table', 'col', 'colgroup', 'td', 'th', 'img', 'hr', 'svg', 'video', 'iframe', 'embed', 'object'];
 
     public static function mayApplyTo(Node $node): bool
@@ -77,7 +78,7 @@ final class PresentationalHints
         $width = is_numeric($border) ? (int) $border : 1;
 
         return ($spacing === null ? [] : ['border-spacing' => (int) $spacing . 'px'])
-            + ($border === null || $width <= 0 ? [] : ['border' => $width . 'px outset #808080']);
+            + ($border === null || $width <= 0 ? [] : ['border' => $width . 'px outset ' . self::BORDER_COLOR]);
     }
 
     /** @return array<string,string> */
@@ -90,6 +91,6 @@ final class PresentationalHints
 
         return ($padding === null ? [] : ['padding' => (int) $padding . 'px'])
             + ($node->attribute('nowrap') === null || $table === null ? [] : ['white-space' => 'nowrap'])
-            + ($hasBorder ? ['border' => '1px inset #808080'] : []);
+            + ($hasBorder ? ['border' => '1px inset ' . self::BORDER_COLOR] : []);
     }
 }

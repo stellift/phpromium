@@ -36,6 +36,11 @@ final class MediaQuery
         return self::$results[$query . '|' . Viewport::$width . 'x' . Viewport::$height . ColorScheme::current()] ??= self::matchesAny($query);
     }
 
+    public static function dependsOnColorScheme(string $query): bool
+    {
+        return stripos($query, 'prefers-color-scheme') !== false;
+    }
+
     private static function matchesAny(string $query): bool
     {
         return trim($query) === ''

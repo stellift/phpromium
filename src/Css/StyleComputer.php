@@ -9,16 +9,17 @@ final class StyleComputer
     private const WIDE_KEYWORDS = ['inherit' => true, 'initial' => true, 'unset' => true, 'revert' => true, 'revert-layer' => true];
 
     public private(set) bool $usesFontUnits = false;
+    public private(set) bool $followsColorScheme = false;
 
     /**
      * @param array<string,Keyframes> $keyframes
      * @param array<string,RegisteredProperty> $registeredProperties
      */
-    public function __construct(private readonly array $keyframes, private readonly array $registeredProperties) {}
+    public function __construct(private readonly array $keyframes, private readonly array $registeredProperties, private readonly string $pageColorScheme = '') {}
 
     public function isEquivalentTo(self $other): bool
     {
-        return $this->keyframes === $other->keyframes && $this->registeredProperties === $other->registeredProperties;
+        return $this->keyframes === $other->keyframes && $this->registeredProperties === $other->registeredProperties && $this->pageColorScheme === $other->pageColorScheme;
     }
 
     public function createRoot(): StyleRecord
@@ -172,7 +173,12 @@ final class StyleComputer
             $style['text-decoration'] = 'none';
         }
 
-        return $this->finish($style, $declared, $parent->style);
+        $isDark = $this->usesDark($style['color-scheme'] ?? 'normal');
+        if ($isDark) {
+            $style['used-color-scheme'] = ColorScheme::DARK;
+        }
+
+        return $this->finish($style, $declared, $parent->style, $isDark);
     }
 
     /**
@@ -181,16 +187,27 @@ final class StyleComputer
      * @param array<string,mixed> $parentStyle
      * @return array<string,mixed>
      */
-    private function finish(array $style, array $declared, array $parentStyle): array
+    private function finish(array $style, array $declared, array $parentStyle, bool $isDark): array
     {
         if (!FontUnits::areIn($declared)) {
-            return ComputedValues::finish($style, $declared, $parentStyle);
+            return ComputedValues::finish($style, $declared, $parentStyle, $isDark);
         }
         $this->usesFontUnits = true;
         $declared = FontUnits::resolveFontSize($declared, $parentStyle);
-        $declared = FontUnits::resolve($declared, ComputedValues::finish($declared + $style, $declared, $parentStyle));
+        $declared = FontUnits::resolve($declared, ComputedValues::finish($declared + $style, $declared, $parentStyle, $isDark));
 
-        return ComputedValues::finish($declared + $style, $declared, $parentStyle);
+        return ComputedValues::finish($declared + $style, $declared, $parentStyle, $isDark);
+    }
+
+    private function usesDark(string $declared): bool
+    {
+        $supported = $declared === 'normal' ? $this->pageColorScheme : $declared;
+        if ($supported === '') {
+            return false;
+        }
+        $this->followsColorScheme = $this->followsColorScheme || ColorScheme::followsUser($supported);
+
+        return ColorScheme::usesDark($supported);
     }
 
     /** @param array<string,mixed> $style */
