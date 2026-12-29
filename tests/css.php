@@ -84,6 +84,9 @@ $check('monospace shrinks relative sizes', $style('div{font-size:2em}code{font-s
 $check('monospace keeps pixel sizes', $style('div{font-size:20px}', 'font-size', '<div><code id=x></code></div>'), 20.0);
 $check('a second family turns monospace scaling off', $style('code{font-family:monospace,monospace}', 'font-size', '<div><code id=x></code></div>'), 16.0);
 $check('leaving monospace restores the size', $style('b{font-family:serif}', 'font-size', '<code><b id=x></b></code>'), 16.0);
+$check('root relative sizes ignore monospace', $style('code{font-family:X,monospace;font-size:.875rem}', 'font-size', '<pre><code id=x></code></pre>'), 14.0);
+$check('calculated sizes ignore monospace', $style('code{font-size:calc(1em + 2px)}', 'font-size', '<div><code id=x></code></div>'), 18.0);
+$check('percentages scale back outside monospace', $style('code{font-family:X;font-size:87.5%}', 'font-size', '<pre><code id=x></code></pre>'), 14.0);
 $check('invalid selector drops only its rule', $style('.a{order:1}.a:bogus,.a{order:2}.a >{order:3}.b::{order:4}', 'order'), '1');
 $check('unknown pseudo-class is invalid', Selector::parseList('a:nope'), null);
 $check('forgiving :is()', $style('.a:is(:bogus,.b){order:5}', 'order'), '5');
@@ -220,6 +223,9 @@ $check('root font size', [$style('html{font-size:10px}.a{font-size:1.4rem}', 'fo
 $check('root font size returns', [$style('.a{font-size:1.5rem}', 'font-size'), Length::resolve('2rem', 16, 0)], [24.0, 32.0]);
 $check('viewport units', Length::resolve('10vmin', 16, 0), 80.0);
 $check('round()', Length::resolve('round(up, 11px, 5px)', 16, 0), 15.0);
+
+$declared = $render('', '<p id=d><template shadowrootmode=open><b id=i>in</b><slot></slot></template>out</p><p id=n><template>x</template></p>');
+$check('declarative shadow root', [array_column($byId($declared, 'd')->shadowRoot->children, 'tag'), $byId($declared, 'd')->textContent(), $byId($declared, 'n')->shadowRoot], [['b', 'slot'], 'out', null]);
 
 $faces = SheetParser::parse('@font-face{font-family:"My Font";src:local("X"),url(f.woff2) format("woff2"),url("f.ttf");font-weight:100 900;font-style:italic}', 'https://example.com/css/a.css')->fontFaces;
 $check('@font-face', [$faces[0]->family, $faces[0]->weight, $faces[0]->style, $faces[0]->sources], ['My Font', '100 900', 'italic', [

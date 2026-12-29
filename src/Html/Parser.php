@@ -264,7 +264,31 @@ final class Parser
         if ($tag === 'form' && $this->form !== null && !$this->open->has('template')) {
             return;
         }
+        if ($tag === 'template' && $this->declaresShadow($token->attributes)) {
+            $this->openShadow($token->attributes);
+            return;
+        }
         $this->openElement($tag, $token->attributes);
+    }
+
+    /** @param array<string,string> $attributes */
+    private function declaresShadow(array $attributes): bool
+    {
+        $host = $this->open->current();
+
+        return $this->context === null && $host !== $this->root && $host->isHtml() && $host->shadowRoot === null
+            && in_array(strtolower($attributes['shadowrootmode'] ?? ''), ['open', 'closed'], true);
+    }
+
+    /** @param array<string,string> $attributes */
+    private function openShadow(array $attributes): void
+    {
+        $host = $this->open->current();
+        $template = new Node('template', $attributes);
+        $template->content = $host->shadowRoot = new Node(Node::SHADOW_ROOT, ['mode' => strtolower($attributes['shadowrootmode']), 'declarative' => '']);
+        $host->shadowRoot->host = $host;
+        $this->open->push($template);
+        $this->formatting->addMarker();
     }
 
     /** @param array<string,string> $attributes */

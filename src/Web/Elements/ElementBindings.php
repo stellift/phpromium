@@ -157,6 +157,11 @@ final class ElementBindings extends Bindings
             if (!in_array($node->tag, self::SHADOW_HOSTS, true) && !$this->host->customElements->isValidName($node->tag)) {
                 $this->host->exceptions->throw('NotSupportedError', 'This element does not support attachShadow');
             }
+            if ($node->shadowRoot?->attribute('declarative') !== null) {
+                unset($node->shadowRoot->attributes['declarative']);
+                $this->host->tree->replaceChildren($node->shadowRoot, null);
+                return $this->wrap($node->shadowRoot);
+            }
             if ($node->shadowRoot !== null) {
                 $this->host->exceptions->throw('NotSupportedError', 'Shadow root cannot be created on a host which already hosts a shadow tree.');
             }
