@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Phpromium\Graphics;
 
 use Closure;
+use Phpromium\Graphics\Variation\GlyphVariations;
 
 final class CompositeGlyph
 {
@@ -20,18 +21,24 @@ final class CompositeGlyph
      * @param Closure(int): list<list<array{int|float,int|float,bool}>> $contoursOf
      * @return list<list<array{int|float,int|float,bool}>>
      */
-    public static function assemble(BinaryReader $reader, Closure $contoursOf): array
+    public static function assemble(BinaryReader $reader, int $glyph, Closure $contoursOf, ?GlyphVariations $variations): array
     {
-        $contours = [];
+        $components = [];
         do {
             $flags = $reader->uint16();
-            $glyph = $reader->uint16();
+            $component = $reader->uint16();
             [$offsetX, $offsetY] = self::readComponentOffset($reader, $flags);
             $matrix = self::readComponentMatrix($reader, $flags);
-            foreach ($contoursOf($glyph) as $contour) {
-                $contours[] = self::transform($contour, $matrix, $offsetX, $offsetY);
-            }
+            $components[] = [$component, $matrix, $offsetX, $offsetY];
         } while ($flags & self::COMPONENT_MORE);
+        $shifts = $variations?->componentShifts($glyph, count($components)) ?? [];
+        $contours = [];
+        foreach ($components as $index => [$component, $matrix, $offsetX, $offsetY]) {
+            [$shiftX, $shiftY] = $shifts[$index] ?? [0, 0];
+            foreach ($contoursOf($component) as $contour) {
+                $contours[] = self::transform($contour, $matrix, $offsetX + $shiftX, $offsetY + $shiftY);
+            }
+        }
 
         return $contours;
     }
@@ -65,7 +72,7 @@ final class CompositeGlyph
         return [1, 0, 0, 1];
     }
 
-    private static function transform(array $contour, array $matrix, int $offsetX, int $offsetY): array
+    private static function transform(array $contour, array $matrix, int|float $offsetX, int|float $offsetY): array
     {
         [$xx, $xy, $yx, $yy] = $matrix;
 

@@ -7,6 +7,7 @@ namespace Phpromium\Graphics\Woff;
 use Phpromium\Graphics\BinaryReader;
 use Phpromium\Graphics\CompositeGlyph;
 use Phpromium\Graphics\OutlineSource;
+use Phpromium\Graphics\Variation\GlyphVariations;
 
 final class TransformedOutlines implements OutlineSource
 {
@@ -15,6 +16,7 @@ final class TransformedOutlines implements OutlineSource
     private const MAX_COMPONENT_DEPTH = 5;
     private const MORE_COMPONENTS = 32;
 
+    private ?GlyphVariations $variations = null;
     private readonly string $flags;
     private readonly string $points;
     private readonly string $composites;
@@ -104,14 +106,24 @@ final class TransformedOutlines implements OutlineSource
         };
     }
 
+    public function varied(GlyphVariations $variations): static
+    {
+        $varied = clone $this;
+        $varied->variations = $variations;
+
+        return $varied;
+    }
+
     public function contours(int $glyph, int $depth = 0): array
     {
         if (isset($this->compositeGlyphs[$glyph]) && $depth <= self::MAX_COMPONENT_DEPTH) {
             $reader = new BinaryReader($this->composites, $this->compositeGlyphs[$glyph]);
-            return CompositeGlyph::assemble($reader, fn(int $component) => $this->contours($component, $depth + 1));
+            return CompositeGlyph::assemble($reader, $glyph, fn(int $component) => $this->contours($component, $depth + 1), $this->variations);
         }
 
-        return isset($this->simpleGlyphs[$glyph]) ? $this->readSimple(...$this->simpleGlyphs[$glyph]) : [];
+        $contours = isset($this->simpleGlyphs[$glyph]) ? $this->readSimple(...$this->simpleGlyphs[$glyph]) : [];
+
+        return $this->variations?->adjust($glyph, $contours) ?? $contours;
     }
 
     /**

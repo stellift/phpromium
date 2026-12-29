@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Phpromium\Graphics;
 
+use Phpromium\Graphics\Variation\GlyphVariations;
+
 final class GlyphOutlines implements OutlineSource
 {
     private const MAX_COMPONENT_DEPTH = 5;
@@ -18,6 +20,7 @@ final class GlyphOutlines implements OutlineSource
 
 
     private readonly BinaryReader $locations;
+    private ?GlyphVariations $variations = null;
 
     public function __construct(
         private readonly string $glyphData,
@@ -26,6 +29,14 @@ final class GlyphOutlines implements OutlineSource
         private readonly bool $hasLongOffsets,
     ) {
         $this->locations = new BinaryReader($locationData);
+    }
+
+    public function varied(GlyphVariations $variations): static
+    {
+        $varied = clone $this;
+        $varied->variations = $variations;
+
+        return $varied;
     }
 
     /** @return list<list<array{int|float,int|float,bool}>> */
@@ -42,9 +53,12 @@ final class GlyphOutlines implements OutlineSource
         $contourCount = $reader->int16At($start);
         $reader->skip(self::HEADER_SIZE);
 
-        return $contourCount < 0
-            ? CompositeGlyph::assemble($reader, fn(int $component) => $this->contours($component, $depth + 1))
-            : self::readSimpleGlyph($reader, $contourCount);
+        if ($contourCount < 0) {
+            return CompositeGlyph::assemble($reader, $glyph, fn(int $component) => $this->contours($component, $depth + 1), $this->variations);
+        }
+        $contours = self::readSimpleGlyph($reader, $contourCount);
+
+        return $this->variations?->adjust($glyph, $contours) ?? $contours;
     }
 
     private function dataOffset(int $glyph): int

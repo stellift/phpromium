@@ -13,6 +13,18 @@ final class BinaryReader
         return isset($this->data[$offset + 1]) ? ord($this->data[$offset]) << 8 | ord($this->data[$offset + 1]) : 0;
     }
 
+    public function uint8At(int $offset): int
+    {
+        return ord($this->data[$offset] ?? "\0");
+    }
+
+    public function int8At(int $offset): int
+    {
+        $value = $this->uint8At($offset);
+
+        return $value > 0x7f ? $value - 0x100 : $value;
+    }
+
     public function int16At(int $offset): int
     {
         $value = $this->uint16At($offset);
@@ -22,7 +34,14 @@ final class BinaryReader
 
     public function uint32At(int $offset): int
     {
-        return unpack('N', $this->data, $offset)[1];
+        return $this->uint16At($offset) << 16 | $this->uint16At($offset + 2);
+    }
+
+    public function int32At(int $offset): int
+    {
+        $value = $this->uint32At($offset);
+
+        return $value > 0x7fffffff ? $value - 0x100000000 : $value;
     }
 
     public function uint8(): int

@@ -6,6 +6,7 @@ namespace Phpromium\Graphics\Cff;
 
 use Phpromium\Graphics\BinaryReader;
 use Phpromium\Graphics\OutlineSource;
+use Phpromium\Graphics\Variation\GlyphVariations;
 
 final class CffOutlines implements OutlineSource
 {
@@ -75,6 +76,11 @@ final class CffOutlines implements OutlineSource
         }
 
         return $counts;
+    }
+
+    public function varied(GlyphVariations $variations): static
+    {
+        return $this;
     }
 
     public function contours(int $glyph): array
