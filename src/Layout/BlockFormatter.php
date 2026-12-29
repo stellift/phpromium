@@ -46,7 +46,8 @@ final class BlockFormatter extends Formatter
         $y = $this->y + $this->pendingMargin();
         $originY = $this->context->originY + $this->top;
         $cleared = $this->context->floats->clear($child, $y + $originY) - $originY;
-        if ($cleared > $y) {
+        $hasClearance = $cleared > $y;
+        if ($hasClearance) {
             $y = $cleared;
             $this->isAtTop = false;
         }
@@ -57,7 +58,7 @@ final class BlockFormatter extends Formatter
         $fragment = $this->layoutChild($child, $x, $y, $available);
         $fragment = $fragment->moveTo($x + $this->horizontalOffset($child, $fragment, $available), $this->top + $y);
         $this->fragment->add($fragment);
-        if ($this->isCollapsedThrough($fragment)) {
+        if (!$hasClearance && $this->isCollapsedThrough($fragment)) {
             $this->margin->merge($fragment->marginAfter);
             return;
         }
