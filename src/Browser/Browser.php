@@ -30,7 +30,7 @@ final class Browser
     private const FIRST_PAINT_TIME = 0.4;
     private const REPAINT_COST_FACTOR = 2;
     private const BUSY_REPAINT_INTERVAL = 1.0;
-    private const BUSY_REPAINT_COST_FACTOR = 12;
+    private const BUSY_REPAINT_COST_FACTOR = 32;
     private const BUSY_IMAGE_TIME = 0.03;
     private const MAX_SCRIPT_REDIRECTS = 5;
     private const WHEEL_STEP = 70;
