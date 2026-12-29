@@ -76,7 +76,7 @@ final class IntrinsicSizer
         $node = clone $box->node;
         $node->style = array_diff_key($box->style, $relative);
 
-        return [0.0, $this->replaced->size(new Box($node, $node->style, $box->display), new Constraints(ReplacedSizer::DEFAULT_WIDTH))[0]];
+        return [$box->edges(0)->horizontal, $this->replaced->size(new Box($node, $node->style, $box->display), new Constraints(ReplacedSizer::DEFAULT_WIDTH))[0]];
     }
 
     /** @return array{float,float} */
