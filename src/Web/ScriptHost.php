@@ -13,7 +13,6 @@ use Phpromium\Js\Runtime\JsNull;
 use Phpromium\Js\Runtime\JsObject;
 use Phpromium\Js\Runtime\JsThrow;
 use Phpromium\Js\Runtime\ScriptAborted;
-use Phpromium\Layout\HitTester;
 use RuntimeException;
 use WeakMap;
 
@@ -188,7 +187,7 @@ final class ScriptHost
     {
         $this->refreshLayout();
 
-        return HitTester::bounds($this->page->layout->items, $element);
+        return $this->page->layout->bounds($element, $this->scroll);
     }
 
     public function navigate(string|int $destination): void

@@ -44,6 +44,9 @@ final class JsStyle extends JsObject
         if (!$this->isComputed) {
             return $this->declarations()[$name] ?? '';
         }
+        if (str_starts_with($name, '--')) {
+            return $this->node->customProperties?->get($name) ?? '';
+        }
         $value = $this->node->style[$name] ?? '';
 
         return match (true) {
