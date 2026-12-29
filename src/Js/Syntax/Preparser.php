@@ -31,7 +31,7 @@ final class Preparser
     private const KEYWORDS = [
         'function' => 1, 'var' => 2, 'let' => 3, 'const' => 3, 'if' => 4, 'for' => 4, 'while' => 4, 'switch' => 4, 'with' => 4, 'catch' => 5,
         'super' => 6, 'in' => 7, 'new' => 8, 'case' => 9, 'break' => 0, 'class' => 0, 'continue' => 0, 'debugger' => 0, 'default' => 0,
-        'delete' => 0, 'do' => 0, 'else' => 0, 'export' => 0, 'extends' => 0, 'false' => 0, 'finally' => 0, 'import' => 0, 'instanceof' => 0,
+        'delete' => 0, 'do' => 0, 'else' => 0, 'export' => 0, 'extends' => 11, 'false' => 0, 'finally' => 0, 'import' => 0, 'instanceof' => 0,
         'null' => 0, 'return' => 0, 'throw' => 0, 'true' => 0, 'try' => 0, 'typeof' => 0, 'void' => 0,
     ];
     private const IMPLICIT = [StaticScope::THIS => true, StaticScope::ARGUMENTS => true, StaticScope::NEW_TARGET => true, StaticScope::HOME_OBJECT => true];
@@ -237,6 +237,9 @@ final class Preparser
                 if ($this->depth > 0 && $this->kinds[$this->depth - 1] === self::BRACE) {
                     $this->kinds[$this->depth - 1] = self::SWITCH_BRACE;
                 }
+                break;
+            case 11:
+                $this->expectsControlParen = preg_match('~' . self::SPACE . '\(~As', $this->source, $match, 0, $this->offset) === 1;
         }
     }
 
