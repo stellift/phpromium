@@ -41,8 +41,8 @@ final class MathBuiltins extends BuiltinSet
 
     private function installVariadic(JsObject $math): void
     {
-        $this->method($math, 'max', 2, fn(mixed $self, array $arguments) => $this->extreme($arguments, -INF, static fn(int|float $left, int|float $right) => $left > $right));
-        $this->method($math, 'min', 2, fn(mixed $self, array $arguments) => $this->extreme($arguments, INF, static fn(int|float $left, int|float $right) => $left < $right));
+        $this->method($math, 'max', 2, fn(mixed $self, array $arguments) => $this->extreme($arguments, -INF, static fn(int|float $left, int|float $right) => $left > $right || ($left === 0 && $right === -0.0)));
+        $this->method($math, 'min', 2, fn(mixed $self, array $arguments) => $this->extreme($arguments, INF, static fn(int|float $left, int|float $right) => $left < $right || ($left === -0.0 && $right === 0)));
         $this->method($math, 'pow', 2, fn(mixed $self, array $arguments) => $this->engine->operators->power($arguments[0] ?? null, $arguments[1] ?? null));
         $this->method($math, 'atan2', 2, fn(mixed $self, array $arguments) => atan2($this->number($arguments[0] ?? null), $this->number($arguments[1] ?? null)));
         $this->method($math, 'hypot', 2, fn(mixed $self, array $arguments) => Conversions::normalize(sqrt(array_sum(array_map(fn(mixed $value) => $this->number($value) ** 2, $arguments)))));
