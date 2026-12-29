@@ -67,6 +67,11 @@ final class Font
         $this->hasOpticalSizes = $sources[0]->hasAxis('opsz');
     }
 
+    public static function fromFile(OpenTypeFile $file, int $weight): Font
+    {
+        return new self([$file->instance(['wght' => (float) $weight])], $weight, true);
+    }
+
     /** @param array<string,mixed> $style */
     public static function pick(array $style): Font
     {
