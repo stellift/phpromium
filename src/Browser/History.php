@@ -6,32 +6,43 @@ namespace Phpromium\Browser;
 
 final class History
 {
-    /** @var list<string> */
-    private array $urls = [];
+    /** @var list<HistoryEntry> */
+    private array $entries = [];
     private int $position = -1;
 
-    public function push(string $url): void
+    public function push(string $url, ?Page $page = null, mixed $state = null): void
     {
-        $this->urls = [...array_slice($this->urls, 0, ++$this->position), $url];
+        $this->entries = [...array_slice($this->entries, 0, ++$this->position), new HistoryEntry($url, $page, $state)];
     }
 
-    public function replace(string $url): void
+    public function replace(string $url, ?Page $page = null, mixed $state = null): void
     {
-        $this->urls[max(0, $this->position)] = $url;
+        $this->position = max(0, $this->position);
+        $this->entries[$this->position] = new HistoryEntry($url, $page, $state);
+    }
+
+    public function length(): int
+    {
+        return count($this->entries);
+    }
+
+    public function state(): mixed
+    {
+        return ($this->entries[$this->position] ?? null)?->state;
     }
 
     public function canMove(int $steps): bool
     {
-        return isset($this->urls[$this->position + $steps]);
+        return isset($this->entries[$this->position + $steps]);
     }
 
-    public function move(int $steps): ?string
+    public function move(int $steps): ?HistoryEntry
     {
         if (!$this->canMove($steps)) {
             return null;
         }
         $this->position += $steps;
 
-        return $this->urls[$this->position];
+        return $this->entries[$this->position];
     }
 }
