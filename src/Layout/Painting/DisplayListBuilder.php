@@ -6,6 +6,8 @@ namespace Phpromium\Layout\Painting;
 
 use Phpromium\Layout\BoxGeometry;
 use Phpromium\Layout\BoxPainter;
+use Phpromium\Layout\Display\BoxItem;
+use Phpromium\Layout\Display\BoxSlice;
 use Phpromium\Layout\Display\DisplayList;
 use Phpromium\Layout\Fragment\BoxFragment;
 use Phpromium\Layout\Fragment\TextFragment;
@@ -226,6 +228,18 @@ final class DisplayListBuilder
         }
     }
 
+    private function slice(BoxFragment $fragment): ?BoxSlice
+    {
+        $pieces = $this->index->of($fragment->box->node);
+        if (count($pieces) < 2 || ($fragment->box->style['box-decoration-break'] ?? '') === 'clone') {
+            return null;
+        }
+        $widths = array_map(static fn(BoxFragment $piece) => $piece->width, $pieces);
+        $position = array_search($fragment, $pieces, true);
+
+        return $position === false ? null : new BoxSlice(array_sum(array_slice($widths, 0, $position)), array_sum($widths));
+    }
+
     private static function isDecorated(BoxFragment $fragment): bool
     {
         $style = $fragment->box->style;
@@ -262,7 +276,11 @@ final class DisplayListBuilder
         $this->effects->switchTo($fragment->effects);
         $geometry = $fragment->geometry();
         $height = $fragment->decoratedHeight();
-        $this->painter->addBackground($box->node, $geometry)->height = $height;
+        $background = $this->painter->addBackground($box->node, $geometry);
+        $background->height = $height;
+        if ($box->isInline && $background instanceof BoxItem && $background->decoration->layers !== []) {
+            $background->slice = $this->slice($fragment);
+        }
         if (!$box->isVisible()) {
             return;
         }

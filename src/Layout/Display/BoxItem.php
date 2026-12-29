@@ -9,6 +9,8 @@ use Phpromium\Paint\Style\BoxDecoration;
 
 final class BoxItem extends RectangleItem
 {
+    public ?BoxSlice $slice = null;
+
     /** @param ?array{int,int,int,float} $color */
     public function __construct(float $x, float $y, float $width, float $height, ?array $color, Node $node, public readonly BoxDecoration $decoration)
     {

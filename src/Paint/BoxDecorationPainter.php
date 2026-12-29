@@ -43,7 +43,8 @@ final class BoxDecorationPainter
             $paintColor = fn() => $this->canvas->fillRounded($this->insetShape($shape, $decoration->insets($decoration->colorClip)), $item->color);
             $decoration->colorClip === 'text' ? $this->paintThroughText($shape, $paintColor, $paintText) : $paintColor();
         }
-        $this->paintLayers($decoration, $shape, $area, $paintText, $item->node->style['color-scheme'] ?? 'normal');
+        $whole = $item->slice === null ? $area : [$item->x - $item->slice->offset, $area[1], $item->slice->totalWidth, $item->height];
+        $this->paintLayers($decoration, $shape, $whole, $paintText, $item->node->style['color-scheme'] ?? 'normal');
         foreach (array_reverse($decoration->shadows) as $shadow) {
             if ($shadow->isInset) {
                 $this->paintInsetShadow($shadow, $this->insetShape($shape, $decoration->borders));

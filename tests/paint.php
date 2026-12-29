@@ -465,4 +465,11 @@ $expect('page: blur stays in overflow', $canvas, 508, 102, $white);
 $expect('page: blur inside overflow', $canvas, 560, 102, [0, 0, 255]);
 $expect('page: transparent text', $canvas, 625, 52, $white);
 
+$wrapped = '<body style="margin:0;font:20px/20px sans-serif"><p style="margin:0;width:60px"><b id=wrapped style="color:transparent;background:linear-gradient(90deg,#f00 50%,#00f 50%)">mmmm mmmm</b></p>';
+$page = new Page(new HttpClient(), 'file:///wrapped.html', $wrapped, 200, false);
+$canvas = new Canvas(200, 60);
+(new Painter($canvas, 0))->paint($page, 0);
+$expect('inline background starts on the first line', $canvas, 40, 10, [255, 0, 0]);
+$expect('inline background continues on the next line', $canvas, 5, 30, [0, 0, 255]);
+
 exit($failures === 0 ? 0 : 1);
