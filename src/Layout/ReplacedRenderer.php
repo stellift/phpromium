@@ -24,7 +24,7 @@ final class ReplacedRenderer
     private const TICK_COLOR = [30, 100, 220, 1.0];
     private const TICK_INSET = 3;
     private const TICK_SIZE = 7;
-    private const PLACEHOLDER_TEXT_COLOR = [130, 130, 130, 1.0];
+    private const PLACEHOLDER_OPACITY = 0.62;
     private const MISSING_IMAGE_COLOR = [236, 236, 236, 1.0];
     private const MISSING_IMAGE_MIN_SIZE = 8;
     private const NEGLIGIBLE_OVERFLOW = 0.5;
@@ -110,7 +110,8 @@ final class ReplacedRenderer
         $value = self::maskedText($node);
         $isEmpty = $value === '';
         $text = $isEmpty ? $node->attribute('placeholder') ?? '' : $value;
-        $color = $isEmpty ? self::PLACEHOLDER_TEXT_COLOR : TextStyle::color($node->style);
+        $color = TextStyle::color($node->style);
+        $color[3] *= $isEmpty ? self::PLACEHOLDER_OPACITY : 1;
         $font = Font::pick($node->style);
         $size = $node->style['font-size'];
         $isMultiline = $node->tag === 'textarea';
