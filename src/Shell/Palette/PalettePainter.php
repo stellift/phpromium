@@ -6,6 +6,7 @@ namespace Phpromium\Shell\Palette;
 
 use Phpromium\Graphics\Canvas;
 use Phpromium\Graphics\PixelBounds;
+use Phpromium\Shell\Icons\Elephant;
 use Phpromium\Shell\Icons\IconPainter;
 use Phpromium\Shell\Sidebar\TabRow;
 use Phpromium\Shell\Text;
@@ -14,10 +15,9 @@ use Phpromium\Shell\Typeface;
 
 final class PalettePainter
 {
-    private const PROMPT = '<?';
     private const INPUT_SIZE = 19;
-    private const PROMPT_SIZE = 22;
-    private const PROMPT_LEFT = 18;
+    private const PROMPT_SIZE = 28;
+    private const PROMPT_LEFT = 17;
     private const INPUT_LEFT = 54;
     private const INPUT_RIGHT = 20;
     private const ICON_LEFT = 14;
@@ -51,7 +51,7 @@ final class PalettePainter
     private function paintInput(Canvas $canvas, TextField $field, Theme $theme): void
     {
         $line = new PixelBounds(0, 0, $canvas->width, PaletteLayout::INPUT_HEIGHT);
-        Text::draw($canvas, self::PROMPT_LEFT, $line, self::PROMPT, $theme->accent, 40, self::PROMPT_SIZE, Typeface::accent());
+        Elephant::Mini->draw($canvas, self::PROMPT_LEFT, intdiv(PaletteLayout::INPUT_HEIGHT - self::PROMPT_SIZE, 2), self::PROMPT_SIZE, $theme);
         $font = Typeface::text();
         $caret = $font->width($field->part(0, $field->caret), self::INPUT_SIZE);
         $visible = $canvas->width - self::INPUT_LEFT - self::INPUT_RIGHT;

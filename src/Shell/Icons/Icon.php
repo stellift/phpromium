@@ -20,5 +20,4 @@ enum Icon: string
     case Tab = '<rect x="2.4" y="4" width="11.2" height="8" rx="2"/><path d="M2.6 7h10.8"/>';
     case Moon = '<path d="M13 9.6A5.4 5.4 0 0 1 6.4 3a5.4 5.4 0 1 0 6.6 6.6z"/>';
     case Sun = '<circle cx="8" cy="8" r="2.8"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1"/>';
-    case Mark = '<circle cx="5.8" cy="8" r="4.6" fill="#2462ff" stroke="none"/><circle cx="10.2" cy="8" r="4.6" fill="#e3284a" stroke="none"/><path d="M8 3.96a4.6 4.6 0 0 1 0 8.08a4.6 4.6 0 0 1 0-8.08z" fill="#8a4bff" stroke="none"/>';
 }
