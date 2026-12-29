@@ -8,10 +8,11 @@ use Phpromium\Dom\Node;
 
 final class PresentationalHints
 {
-    private const ATTRIBUTES = ['bgcolor' => true, 'color' => true, 'align' => true, 'width' => true, 'height' => true, 'cellspacing' => true, 'border' => true, 'frameborder' => true];
+    private const ATTRIBUTES = ['bgcolor' => true, 'color' => true, 'align' => true, 'width' => true, 'height' => true, 'cellspacing' => true, 'border' => true, 'size' => true, 'noshade' => true];
     private const BLOCK_ALIGNERS = ['div', 'p', 'td', 'th', 'tr', 'tbody', 'thead', 'tfoot'];
     private const BLOCK_ALIGNMENTS = ['left' => '-webkit-left', 'center' => '-webkit-center', 'middle' => '-webkit-center', 'right' => '-webkit-right'];
-    private const BORDER_COLOR = 'light-dark(#000, #fff)';
+    private const BORDER_COLOR = 'light-dark(#808080, #fff)';
+    private const RULE_BORDERS = 2;
     private const SIZED = ['table', 'col', 'colgroup', 'td', 'th', 'img', 'hr', 'svg', 'video', 'iframe', 'embed', 'object'];
 
     public static function mayApplyTo(Node $node): bool
@@ -22,7 +23,11 @@ final class PresentationalHints
     /** @return array<string,string> */
     public static function of(Node $node): array
     {
-        return self::colors($node) + self::alignment($node) + self::dimensions($node) + self::tableSpacing($node) + self::cellBox($node) + self::frameBorder($node);
+        if ($node->tag === 'hr') {
+            return self::rule($node) + self::dimensions($node);
+        }
+
+        return self::colors($node) + self::alignment($node) + self::dimensions($node) + self::tableSpacing($node) + self::cellBox($node);
     }
 
     /** @return array<string,string> */
@@ -33,6 +38,21 @@ final class PresentationalHints
 
         return ($background === null ? [] : ['background-color' => $background])
             + ($color === null ? [] : ['color' => $color]);
+    }
+
+    /** @return array<string,string> */
+    private static function rule(Node $node): array
+    {
+        $color = $node->attribute('color');
+        $size = $node->attribute('size');
+        $margins = ['left' => ['margin-left' => '0'], 'right' => ['margin-right' => '0']][strtolower($node->attribute('align') ?? '')] ?? [];
+        $border = $color === null && $node->attribute('noshade') === null ? [] : ['border-style' => 'solid', 'border-color' => $color ?? 'gray', 'background-color' => $color ?? 'gray'];
+
+        return $margins + $border + match (true) {
+            !is_numeric($size) => [],
+            (int) $size <= 1 => ['border-bottom-width' => '0'],
+            default => ['height' => (int) $size - self::RULE_BORDERS . 'px'],
+        };
     }
 
     /** @return array<string,string> */
