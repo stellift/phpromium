@@ -13,16 +13,18 @@ use Phpromium\Platform\X11Window;
 use Phpromium\Shell\Icons\Mark;
 use Phpromium\Shell\Motion\Motion;
 use Phpromium\Shell\Session\CrashRecovery;
+use Phpromium\Shell\Session\DesktopTheme;
 use Phpromium\Shell\Session\Preferences;
 use Phpromium\Shell\Session\SessionStore;
 use Phpromium\Shell\Session\StateDirectory;
+use Phpromium\Shell\Session\ThemeChoice;
 use Phpromium\Shell\Shell;
 use RuntimeException;
 
 final class Cli
 {
     private const USAGE = <<<'TEXT'
-        usage: phpromium [--size WxH] [--no-js] [--no-animations] [--theme light|dark] [url|file]
+        usage: phpromium [--size WxH] [--no-js] [--no-animations] [--theme light|dark|auto] [url|file]
                phpromium [--size WxH] [--no-js] [--screenshot output.png | --window-screenshot output.png | --timing] [url|file]
                phpromium --js file.js [--no-opt] [--no-native] [--trace-opt] [--trace-deopt] [--print-bytecode]
 
@@ -113,8 +115,8 @@ final class Cli
 
     private function preferences(?string $directory): Preferences
     {
-        $preferences = Preferences::load($directory);
-        $preferences->theme = in_array($this->theme, ['light', 'dark'], true) ? $this->theme : $preferences->theme;
+        $preferences = Preferences::load($directory, DesktopTheme::locate());
+        $preferences->choice = ThemeChoice::tryFrom((string) $this->theme) ?? $preferences->choice;
 
         return $preferences;
     }

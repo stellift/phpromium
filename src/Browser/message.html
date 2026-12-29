@@ -17,14 +17,18 @@ h1{margin:0 0 18px;font-size:min(56px,5vw);line-height:1.05;font-weight:700;lett
 p{margin:0 0 6px;overflow-wrap:anywhere}
 .address{font:11px/22px 'shell accent',monospace}
 .retry{display:inline-block;margin-top:28px;padding:18px 32px;font-weight:600;text-decoration:none}
+@media (prefers-color-scheme:dark){
+body{background:#070c18;color:#fff}
+.retry.night{background:#f1f6fb;color:#070c18}
+}
 </style>
-<body class="{{page}}">
+<body class=snow>
 <div class=page>
 <div class="scene {{scene}}">{{drawing}}</div>
 <main>
 <h1>{{title}}</h1>
 <p>{{message}}</p>
 <p class=address>{{url}}</p>
-<a class="retry {{button}}" href="{{url}}">Try again</a>
+<a class="retry night" href="{{url}}">Try again</a>
 </main>
 </div>

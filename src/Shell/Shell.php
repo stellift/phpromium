@@ -7,6 +7,7 @@ namespace Phpromium\Shell;
 use Phpromium\Browser\Key;
 use Phpromium\Browser\Page;
 use Phpromium\Browser\PageLoader;
+use Phpromium\Css\ColorScheme;
 use Phpromium\Graphics\Canvas;
 use Phpromium\Graphics\PixelBounds;
 use Phpromium\Layout\HitTester;
@@ -94,6 +95,8 @@ final class Shell
         $layout = $this->layoutFor($width, $height);
         $this->viewportWidth = $layout->pageWidth();
         $this->view = new ShellView($layout, $this->stage, $palette, $this->sidebar->state, $this->loading, $motion, Theme::named($this->preferences->theme));
+        $this->sidebar->state->theme = $this->preferences->choice;
+        ColorScheme::set($this->preferences->theme);
         $this->palette = new PaletteControl($palette, $this->view, $motion, $this->tabs, $this->submit(...));
     }
 
@@ -280,6 +283,20 @@ final class Shell
         return $this->favicons->isWaiting();
     }
 
+    public bool $isRevealing {
+        get => $this->view->isRevealing;
+    }
+
+    public function revealWithoutPage(): void
+    {
+        $this->view->release();
+    }
+
+    public function expectPageChange(): void
+    {
+        $this->stage->expectChange();
+    }
+
     public function presentPage(Canvas $canvas): void
     {
         if ($this->view->isHeld) {
@@ -305,6 +322,9 @@ final class Shell
     public function tick(): void
     {
         $now = $this->motion->now();
+        if ($this->preferences->follow($now)) {
+            $this->useTheme($this->appearanceCenter());
+        }
         if ($now >= $this->nextFrame && ($this->motion->isMoving() || $this->loading->isRunning())) {
             $this->nextFrame = $now + ($this->motion->isMoving() ? self::FRAME_TIME : self::LOADING_FRAME_TIME);
             if ($this->loading->isRunning()) {
@@ -509,18 +529,26 @@ final class Shell
     /** @param array{int,int} $center */
     private function switchTheme(array $center): bool
     {
-        $this->hold($this->view->layout->window, $center, !$this->view->theme->isDark, Theme::BLUE);
-        $theme = $this->view->theme = $this->view->theme->opposite();
-        $this->preferences->theme = $theme->name;
-        $this->preferences->save();
-        $this->view->damageAll();
-        if (str_starts_with($this->tabs->active->url, 'about:')) {
-            $this->order(new Command(CommandKind::Reload));
-        } else {
-            $this->view->release();
-        }
+        $this->preferences->chooseNext($this->motion->now());
+        $this->setStatus("{$this->preferences->choice->value} theme");
+        $this->useTheme($center);
 
         return true;
+    }
+
+    /** @param array{int,int} $center */
+    private function useTheme(array $center): void
+    {
+        $this->sidebar->state->theme = $this->preferences->choice;
+        $theme = Theme::named($this->preferences->theme);
+        if ($theme->name === $this->view->theme->name) {
+            return;
+        }
+        $this->hold($this->view->layout->window, $center, $theme->isDark, Theme::BLUE);
+        $this->view->theme = $theme;
+        $this->view->damageAll();
+        ColorScheme::set($theme->name);
+        $this->order(new Command($this->tabs->active->url === PageLoader::HOME_URL ? CommandKind::Reload : CommandKind::Restyle));
     }
 
     private function submit(string $url, ?int $tab, bool $opensTab): void

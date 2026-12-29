@@ -68,7 +68,6 @@ final class InternalPages
         return $this->fill('message.html', [
             '{{scene}}' => $scene,
             '{{drawing}}' => $drawing,
-            '{{button}}' => $this->preferences->theme === 'dark' ? Swatch::Snow->value : Swatch::Night->value,
             '{{title}}' => htmlspecialchars($title),
             '{{message}}' => htmlspecialchars($message),
             '{{url}}' => htmlspecialchars($url),

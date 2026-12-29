@@ -28,6 +28,7 @@ use RuntimeException;
 final class Browser
 {
     private const IDLE_WAIT = 60.0;
+    private const QUICK_PAGE_SIZE = 600;
     private const IMAGE_REPAINT_INTERVAL = 1.0;
     private const SCREENSHOT_TIMEOUT = 20.0;
     private const SCRIPT_SETTLE_TIME = 3.0;
@@ -73,6 +74,7 @@ final class Browser
     private bool $isRunning = false;
     private bool $isShellBusy = false;
     private bool $isFetching = false;
+    private bool $needsRestyle = false;
     private bool $hasNewPage = false;
 
     public function __construct(private int $width, int $height, private readonly bool $isScripting, ?Shell $shell = null)
@@ -159,7 +161,7 @@ final class Browser
                 $this->isRunning && $this->reload();
                 continue;
             }
-            $hasInput = $this->followViewport() || $this->followColorScheme() || $hasInput || $this->hasNewPage;
+            $hasInput = $this->followViewport() || $this->restyleLate() || $hasInput || $this->hasNewPage;
             $this->hasNewPage = false;
             $hasPendingImages = $this->page->loadArrivedImages($this->scroll, self::IMAGE_TIME);
             $hasNewImages = $this->page->takeNewResources() || $hasNewImages;
@@ -271,8 +273,38 @@ final class Browser
             CommandKind::Open => $this->navigate(new Request($command->url)),
             CommandKind::Travel => $this->travel($command->steps),
             CommandKind::Reload => $this->reload(),
+            CommandKind::Restyle => $this->restyle(),
             CommandKind::Quit => $this->quit(),
         };
+    }
+
+    private function restyle(): void
+    {
+        $this->needsRestyle = $this->page !== null && count($this->page->document->descendants()) > self::QUICK_PAGE_SIZE;
+        if ($this->needsRestyle || $this->page === null) {
+            $this->shell->revealWithoutPage();
+            return;
+        }
+        $this->applyColorScheme();
+        $this->paint();
+    }
+
+    private function restyleLate(): bool
+    {
+        if (!$this->needsRestyle || $this->shell->isRevealing) {
+            return false;
+        }
+        $this->needsRestyle = false;
+        $this->shell->expectPageChange();
+        $this->applyColorScheme();
+
+        return true;
+    }
+
+    private function applyColorScheme(): void
+    {
+        $this->page->applyColorScheme();
+        $this->scrollTo($this->scroll);
     }
 
     private function quit(): void
@@ -392,6 +424,7 @@ final class Browser
         $this->input?->forgetPointer();
         $this->scripts = null;
         $this->page = $page;
+        $this->needsRestyle = false;
         $this->restoredScroll = null;
         $this->window instanceof TimingDisplay && $this->window->report('HTML received');
         $isNewEntry ? $this->history->push($this->page->url, $this->page) : $this->history->replace($this->page->url, $this->page);

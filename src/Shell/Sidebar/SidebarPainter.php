@@ -10,6 +10,7 @@ use Phpromium\Shell\Icons\Icon;
 use Phpromium\Shell\Icons\IconPainter;
 use Phpromium\Shell\LoadingDots;
 use Phpromium\Shell\Motion\Motion;
+use Phpromium\Shell\Session\ThemeChoice;
 use Phpromium\Shell\Tabs\Address;
 use Phpromium\Shell\Tabs\Tab;
 use Phpromium\Shell\Tabs\TabList;
@@ -40,7 +41,7 @@ final class SidebarPainter
     {
         $clip = $this->canvas->clip;
         foreach (Control::buttons() as $control) {
-            $this->paintButton($control, $state->isEnabled($control));
+            $this->paintButton($control, $state->isEnabled($control), $state->theme);
         }
         $this->paintAddress($state->tabs->active->url);
         $this->paintNewTab();
@@ -62,7 +63,7 @@ final class SidebarPainter
         return $this->motion->value($hit->key());
     }
 
-    private function paintButton(Control $control, bool $isEnabled): void
+    private function paintButton(Control $control, bool $isEnabled, ThemeChoice $choice): void
     {
         $area = $this->layout->bounds($control);
         if (!$this->isDamaged($area)) {
@@ -72,7 +73,7 @@ final class SidebarPainter
         TabRow::round($this->canvas, $area, $this->theme->ground, self::BUTTON_RADIUS);
         TabRow::round($this->canvas, $area, Theme::faded($this->theme->hover, $hover), self::BUTTON_RADIUS);
         $inset = intdiv($area->right - $area->left - self::ICON_SIZE, 2);
-        IconPainter::draw($this->canvas, $control->icon($this->theme->isDark), $area->left + $inset, $area->top + $inset, Theme::faded($this->theme->ink, $isEnabled ? 1 : self::DISABLED_OPACITY));
+        IconPainter::draw($this->canvas, $control->icon($choice), $area->left + $inset, $area->top + $inset, Theme::faded($this->theme->ink, $isEnabled ? 1 : self::DISABLED_OPACITY));
     }
 
     private function paintAddress(string $url): void
@@ -170,7 +171,7 @@ final class SidebarPainter
         if ($loadingTime === null) {
             TabRow::paintIcon($this->canvas, $tab, $iconLeft, $area->top + 10, $theme);
         } else {
-            LoadingDots::paint($this->canvas, $iconLeft, $area->top + 10, $loadingTime);
+            LoadingDots::paint($this->canvas, $iconLeft, $area->top + 10, $loadingTime, $this->theme->isDark ? Theme::IRIS : Theme::BLUE);
         }
         if ($this->layout->isRail) {
             return;

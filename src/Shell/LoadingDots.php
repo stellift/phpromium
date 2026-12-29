@@ -15,7 +15,8 @@ final class LoadingDots
     private const ORBIT = 2.2;
     private const TURNS_PER_SECOND = 0.9;
 
-    public static function paint(Canvas $canvas, int $left, int $top, float $elapsed): void
+    /** @param array{int,int,int,float} $blueColor */
+    public static function paint(Canvas $canvas, int $left, int $top, float $elapsed, array $blueColor): void
     {
         $angle = $elapsed * self::TURNS_PER_SECOND * 2 * M_PI;
         $middle = self::CELLS / 2 - 0.5;
@@ -26,7 +27,7 @@ final class LoadingDots
                 $blue = self::covers($x - $middle - $dx, $y - $middle - $dy, $threshold);
                 $red = self::covers($x - $middle + $dx, $y - $middle + $dy, $threshold);
                 if ($blue || $red) {
-                    $color = $blue && $red ? Theme::VIOLET : ($blue ? Theme::BLUE : Theme::CRIMSON);
+                    $color = $blue && $red ? Theme::VIOLET : ($blue ? $blueColor : Theme::CRIMSON);
                     $canvas->fillRect($left + $x * self::CELL, $top + $y * self::CELL, self::CELL, self::CELL, $color);
                 }
             }

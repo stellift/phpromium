@@ -42,6 +42,9 @@ final class ShellView
     private bool $isEntering = false;
     private ?Reveal $reveal = null;
     public private(set) bool $isHeld = false;
+    public bool $isRevealing {
+        get => $this->reveal !== null;
+    }
 
     public function __construct(
         public private(set) ShellLayout $layout,
