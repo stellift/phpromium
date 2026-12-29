@@ -21,8 +21,8 @@ final class CharacterDataBindings extends Bindings
         $this->interface('Comment', 'CharacterData', fn(mixed $self, array $arguments) => $this->wrap(Node::comment($this->string($arguments[0] ?? ''))));
         $doctype = $this->interface('DocumentType', 'Node');
         $this->getter($doctype, 'name', static fn(JsNode $self) => $self->node->attribute('name'));
-        $this->getter($doctype, 'publicId', static fn() => '');
-        $this->getter($doctype, 'systemId', static fn() => '');
+        $this->getter($doctype, 'publicId', static fn(JsNode $self) => $self->node->attribute('publicId') ?? '');
+        $this->getter($doctype, 'systemId', static fn(JsNode $self) => $self->node->attribute('systemId') ?? '');
         $this->getter($prototype, 'data', static fn(JsNode $self) => $self->node->text, fn(JsNode $self, mixed $value) => $this->host->tree->setText($self->node, $value === JsNull::Null ? '' : $this->string($value)));
         $this->getter($prototype, 'length', static fn(JsNode $self) => Strings::length($self->node->text));
         $this->installEditing($prototype);

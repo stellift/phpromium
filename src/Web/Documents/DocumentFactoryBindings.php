@@ -125,7 +125,7 @@ final class DocumentFactoryBindings extends Bindings
             $name === '' || $document->append(new Node($name, [], '', ($arguments[0] ?? JsNull::Null) === JsNull::Null ? '' : $this->string($arguments[0])));
             return $this->wrap($document);
         });
-        $this->method($target, 'createDocumentType', 3, fn(mixed $self, array $arguments) => $this->wrap(new Node(Node::DOCTYPE, ['name' => $this->string($arguments[0] ?? null)])));
+        $this->method($target, 'createDocumentType', 3, fn(mixed $self, array $arguments) => $this->wrap(new Node(Node::DOCTYPE, ['name' => $this->string($arguments[0] ?? null), 'publicId' => $this->string($arguments[1] ?? ''), 'systemId' => $this->string($arguments[2] ?? '')])));
         $this->method($target, 'hasFeature', 0, static fn() => true);
     }
 

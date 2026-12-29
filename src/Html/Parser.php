@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Phpromium\Html;
 
 use Closure;
+use Phpromium\Dom\DocumentMode;
 use Phpromium\Dom\Node;
 
 final class Parser
@@ -111,15 +112,16 @@ final class Parser
             Token::START => $this->isForeign($token) ? $this->openForeign($token) : $this->openTag($token),
             Token::END => $this->closeTag($token->data),
             Token::COMMENT => $this->insertInto($this->open->current(), Node::comment($token->data)),
-            Token::DOCTYPE => $this->addDoctype($token->data),
+            Token::DOCTYPE => $this->addDoctype($token->attributes),
         };
     }
 
-    private function addDoctype(string $name): void
+    /** @param array<string,string> $attributes */
+    private function addDoctype(array $attributes): void
     {
         $document = $this->root->parent;
         if ($this->context === null && $document !== null && $document->children[0] === $this->root) {
-            $document->insertBefore(new Node(Node::DOCTYPE, ['name' => strtolower($name)]), $this->root);
+            $document->insertBefore(new Node(Node::DOCTYPE, $attributes), $this->root);
         }
     }
 
@@ -397,7 +399,7 @@ final class Parser
         if ($tag === 'li' || $tag === 'dd' || $tag === 'dt') {
             $this->closeListItem($tag === 'li' ? ['li'] : ['dd', 'dt']);
         }
-        if (in_array($tag, Elements::CLOSES_PARAGRAPH, true) && $this->open->hasInScope('p', Elements::BUTTON_SCOPE)) {
+        if (in_array($tag, Elements::CLOSES_PARAGRAPH, true) && ($tag !== 'table' || !DocumentMode::isQuirky($this->root)) && $this->open->hasInScope('p', Elements::BUTTON_SCOPE)) {
             $this->closeParagraph();
         }
         $current = $this->open->current()->tag;

@@ -9,8 +9,8 @@ final class Tokenizer
     private const TAG = '~\G<(/?)([a-zA-Z][^\s/>]*)((?:[^\s/>=][^\s/>=]*+|=(?:\s*+(?:"[^"]*+"|\'[^\']*+\'|[^\s>"\']?[^\s>]*+))|[\s/]++)*+)>~';
     private const ATTRIBUTE = '~([^\s/>][^\s/>=]*)(?:\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]*)))?~';
     private const COMMENT = '~\G<!--(?:-?>|(.*?)(?:--!?>|$))~sD';
-    private const DOCTYPE = '~\G<!doctype\s*([^\s>]*)[^>]*>~i';
-    private const BOGUS_COMMENT = '~\G<(?:[!/]|(?=\?))([^>]*)>~';
+    private const DOCTYPE = '~\G<!doctype\s*([^\s>]*)([^>]*)>~i';
+    private const BOGUS_COMMENT = '~\G<[!?/]([^>]*)>~';
 
     private string $source;
     private int $offset = 0;
@@ -112,7 +112,7 @@ final class Tokenizer
         };
         $this->offset += strlen($match[0]);
 
-        return new Token($kind, $match[1] ?? '');
+        return new Token($kind, $match[1] ?? '', $kind === Token::DOCTYPE ? DoctypeParser::parse($match[1], $match[2]) : []);
     }
 
     public function consumeRaw(string $tag): string
