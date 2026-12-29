@@ -9,6 +9,8 @@ use Phpromium\Dom\Node;
 final class PresentationalHints
 {
     private const ATTRIBUTES = ['bgcolor' => true, 'color' => true, 'align' => true, 'width' => true, 'height' => true, 'cellspacing' => true, 'border' => true];
+    private const BLOCK_ALIGNERS = ['div', 'p', 'td', 'th', 'tr', 'tbody', 'thead', 'tfoot'];
+    private const BLOCK_ALIGNMENTS = ['left' => '-webkit-left', 'center' => '-webkit-center', 'middle' => '-webkit-center', 'right' => '-webkit-right'];
     private const SIZED = ['table', 'col', 'colgroup', 'td', 'th', 'img', 'hr', 'svg', 'video', 'iframe', 'embed', 'object'];
 
     public static function mayApplyTo(Node $node): bool
@@ -42,6 +44,10 @@ final class PresentationalHints
         $alignment = strtolower($alignment);
         if ($node->tag === 'table' && $alignment === 'center') {
             return ['margin' => '0 auto'];
+        }
+
+        if (in_array($node->tag, self::BLOCK_ALIGNERS, true)) {
+            return ['text-align' => self::BLOCK_ALIGNMENTS[$alignment] ?? $alignment];
         }
 
         return [$node->tag === 'img' || $node->tag === 'table' ? 'float' : 'text-align' => $alignment];
