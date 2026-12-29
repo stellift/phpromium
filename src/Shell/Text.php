@@ -12,6 +12,8 @@ final class Text
 {
     public const SIZE = 13;
     public const SMALL = 11;
+    private const CENTRE = 0.35;
+    private const LEAST_DROP = 5;
     private const ELLIPSIS = '…';
     private const MAX_CACHED = 500;
 
@@ -22,14 +24,19 @@ final class Text
      * @param array{int,int,int,float} $color
      * @return float the x after the text
      */
-    public static function draw(Canvas $canvas, int $x, PixelBounds $line, string $text, array $color, float $maxWidth, float $size = self::SIZE, string $family = 'sans', bool $isBold = false): float
+    public static function draw(Canvas $canvas, int $x, PixelBounds $line, string $text, array $color, float $maxWidth, float $size = self::SIZE, ?Font $font = null): float
     {
-        $font = Font::get($family, $isBold);
+        $font ??= Typeface::text();
         $text = self::shorten($text, $font, $size, $maxWidth);
-        $baseline = intdiv($line->top + $line->bottom, 2) + (int) round($size * 0.35);
+        $baseline = self::baseline($line, $size);
         $color[3] > 0 && $canvas->drawText($x, $baseline, $text, $font, $size, $color);
 
         return $x + $font->width($text, $size);
+    }
+
+    public static function baseline(PixelBounds $line, float $size): int
+    {
+        return intdiv($line->top + $line->bottom, 2) + max(self::LEAST_DROP, (int) round($size * self::CENTRE));
     }
 
     public static function shorten(string $text, Font $font, float $size, float $maxWidth): string

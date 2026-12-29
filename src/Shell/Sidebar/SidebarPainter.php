@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Phpromium\Shell\Sidebar;
 
 use Phpromium\Graphics\Canvas;
-use Phpromium\Graphics\Font;
 use Phpromium\Graphics\PixelBounds;
 use Phpromium\Shell\Icons\Icon;
 use Phpromium\Shell\Icons\IconPainter;
@@ -16,12 +15,15 @@ use Phpromium\Shell\Tabs\Tab;
 use Phpromium\Shell\Tabs\TabList;
 use Phpromium\Shell\Text;
 use Phpromium\Shell\Theme;
+use Phpromium\Shell\Typeface;
 
 final class SidebarPainter
 {
     private const BUTTON_RADIUS = 8.0;
     private const ICON_SIZE = 16;
     private const TEXT_LEFT = 36;
+    private const TEXT_RIGHT = 10;
+    private const SHORTCUT = 'Ctrl T';
     private const QUIET_MARGIN = 8;
     private const DISABLED_OPACITY = 0.35;
 
@@ -107,7 +109,8 @@ final class SidebarPainter
         IconPainter::draw($this->canvas, Icon::Plus, TabRow::iconLeft($area, $this->layout->isRail), $area->top + 10, $theme->muted);
         if (!$this->layout->isRail) {
             Text::draw($this->canvas, $area->left + self::TEXT_LEFT, $area, 'New tab', $theme->muted, 80);
-            Text::draw($this->canvas, $area->right - 50, $area, 'Ctrl T', $theme->muted, 60, Text::SMALL, 'mono');
+            $width = Typeface::accent()->width(self::SHORTCUT, Text::SMALL);
+            Text::draw($this->canvas, (int) ($area->right - self::TEXT_RIGHT - $width), $area, self::SHORTCUT, $theme->muted, $width + 1, Text::SMALL, Typeface::accent());
         }
         $this->paintSeparator($area->bottom + 3);
     }
@@ -126,10 +129,10 @@ final class SidebarPainter
         if ($this->layout->isRail || $status === '' || !$this->isDamaged($area)) {
             return;
         }
-        $width = Font::get('mono')->width($status, Text::SMALL);
+        $width = Typeface::accent()->width($status, Text::SMALL);
         $chip = new PixelBounds((int) ($area->right - $width - 16), $area->top + 4, $area->right, $area->bottom - 4);
         TabRow::round($this->canvas, $chip, $this->theme->ground);
-        Text::draw($this->canvas, $chip->left + 8, $area, $status, $this->theme->muted, $width + 1, Text::SMALL, 'mono');
+        Text::draw($this->canvas, $chip->left + 8, $area, $status, $this->theme->muted, $width + 1, Text::SMALL, Typeface::accent());
     }
 
     private function paintTabs(TabList $list, float $scroll, ?float $loadingTime): void
@@ -151,7 +154,7 @@ final class SidebarPainter
     {
         $width = $area->right - $area->left;
 
-        return $this->layout->isRail ? $width : min($width, self::TEXT_LEFT + Font::get('sans')->width($tab->label(), Text::SIZE) + self::QUIET_MARGIN);
+        return $this->layout->isRail ? $width : min($width, self::TEXT_LEFT + Typeface::text(Typeface::MEDIUM)->width($tab->label(), Text::SIZE) + self::QUIET_MARGIN);
     }
 
     private function paintTab(Tab $tab, PixelBounds $area, bool $isActive, ?float $loadingTime): void
@@ -175,7 +178,7 @@ final class SidebarPainter
         $close = $this->layout->closeButton($area);
         $right = $hover > 0 ? $close->left - 4 : $area->right - 12;
         $left = $area->left + self::TEXT_LEFT - (int) round((1 - $presence) * 10);
-        Text::draw($this->canvas, $left, $area, $tab->label(), Theme::faded($isActive ? $theme->ink : $theme->muted, $presence), $right - $left);
+        Text::draw($this->canvas, $left, $area, $tab->label(), Theme::faded($isActive ? $theme->ink : $theme->muted, $presence), $right - $left, font: Typeface::text($isActive ? Typeface::MEDIUM : Typeface::REGULAR));
         if ($hover > 0) {
             TabRow::round($this->canvas, $close, Theme::faded($isActive ? $theme->paper : $theme->hover, $isActive ? 1 : $closeHover), 7.0);
             $isActive && TabRow::round($this->canvas, $close, Theme::faded($theme->hover, $closeHover), 7.0);

@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Phpromium\Shell\Sidebar;
 
 use Phpromium\Graphics\Canvas;
-use Phpromium\Graphics\Font;
 use Phpromium\Graphics\PixelBounds;
 use Phpromium\Graphics\RoundedRectangle;
 use Phpromium\Shell\Corners;
@@ -17,11 +16,13 @@ use Phpromium\Shell\Tabs\Address;
 use Phpromium\Shell\Tabs\Tab;
 use Phpromium\Shell\Text;
 use Phpromium\Shell\Theme;
+use Phpromium\Shell\Typeface;
 
 final class TabRow
 {
     public const RADIUS = 9.0;
     private const ICON_SIZE = 16;
+    private const LETTER_BASELINE = 12;
     private const CELL = 2;
     private const RAMP_START = 0.55;
     private const MIN_RAMP = 24;
@@ -89,7 +90,8 @@ final class TabRow
         $area = new PixelBounds($x, $y, $x + self::ICON_SIZE, $y + self::ICON_SIZE);
         self::round($canvas, $area, $theme->accent, 5.0);
         $letter = strtoupper(substr($host, 0, 1));
-        $width = Font::get('sans', true)->width($letter, Text::SMALL);
-        Text::draw($canvas, $x + (int) round((self::ICON_SIZE - $width) / 2), $area, $letter, $theme->isDark ? $theme->ground : $theme->paper, 20, Text::SMALL, isBold: true);
+        $font = Typeface::text(Typeface::STRONG);
+        $width = $font->width($letter, Text::SMALL);
+        $canvas->drawText($x + (self::ICON_SIZE - $width) / 2, $y + self::LETTER_BASELINE, $letter, $font, Text::SMALL, $theme->isDark ? $theme->ground : $theme->paper);
     }
 }

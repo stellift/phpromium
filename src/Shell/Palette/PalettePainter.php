@@ -5,18 +5,19 @@ declare(strict_types=1);
 namespace Phpromium\Shell\Palette;
 
 use Phpromium\Graphics\Canvas;
-use Phpromium\Graphics\Font;
 use Phpromium\Graphics\PixelBounds;
 use Phpromium\Shell\Icons\IconPainter;
 use Phpromium\Shell\Sidebar\TabRow;
 use Phpromium\Shell\Text;
 use Phpromium\Shell\Theme;
+use Phpromium\Shell\Typeface;
 
 final class PalettePainter
 {
     private const PROMPT = '<?';
     private const INPUT_SIZE = 19;
-    private const PROMPT_LEFT = 20;
+    private const PROMPT_SIZE = 22;
+    private const PROMPT_LEFT = 18;
     private const INPUT_LEFT = 54;
     private const INPUT_RIGHT = 20;
     private const ICON_LEFT = 14;
@@ -50,8 +51,8 @@ final class PalettePainter
     private function paintInput(Canvas $canvas, TextField $field, Theme $theme): void
     {
         $line = new PixelBounds(0, 0, $canvas->width, PaletteLayout::INPUT_HEIGHT);
-        Text::draw($canvas, self::PROMPT_LEFT, $line, self::PROMPT, $theme->accent, 40, self::INPUT_SIZE, 'mono', true);
-        $font = Font::get('sans');
+        Text::draw($canvas, self::PROMPT_LEFT, $line, self::PROMPT, $theme->accent, 40, self::PROMPT_SIZE, Typeface::accent());
+        $font = Typeface::text();
         $caret = $font->width($field->part(0, $field->caret), self::INPUT_SIZE);
         $visible = $canvas->width - self::INPUT_LEFT - self::INPUT_RIGHT;
         $total = $font->width($field->text, self::INPUT_SIZE);
@@ -66,7 +67,7 @@ final class PalettePainter
         if ($field->text === '') {
             Text::draw($canvas, $left + 4, $line, self::PLACEHOLDER, $theme->muted, $visible, self::INPUT_SIZE);
         } else {
-            $canvas->drawText($left, intdiv(PaletteLayout::INPUT_HEIGHT, 2) + (int) round(self::INPUT_SIZE * 0.35), $field->text, $font, self::INPUT_SIZE, $theme->ink);
+            $canvas->drawText($left, Text::baseline($line, self::INPUT_SIZE), $field->text, $font, self::INPUT_SIZE, $theme->ink);
         }
         $canvas->fillRect($left + round($caret), 17, 2, 25, $theme->accent);
         $canvas->resetState();
@@ -74,27 +75,27 @@ final class PalettePainter
 
     public function caretAt(TextField $field, float $x): int
     {
-        $font = Font::get('sans');
+        $font = Typeface::text();
         $target = $x - self::INPUT_LEFT + $this->offset;
         $before = 0.0;
         for ($position = 0; ; $position++) {
             $character = $field->part($position, $position + 1);
-            $width = $font->width($character, self::INPUT_SIZE);
-            if ($character === '' || $target < $before + $width / 2) {
+            $after = $font->width($field->part(0, $position + 1), self::INPUT_SIZE);
+            if ($character === '' || $target < ($before + $after) / 2) {
                 return $position;
             }
-            $before += $width;
+            $before = $after;
         }
     }
 
     private static function paintSuggestion(Canvas $canvas, Suggestion $suggestion, PixelBounds $row, Theme $theme, bool $isSelected): void
     {
         IconPainter::draw($canvas, $suggestion->icon, $row->left + self::ICON_LEFT, $row->top + 14, $isSelected ? $theme->accent : $theme->muted);
-        $actionWidth = Font::get('mono')->width($suggestion->action, Text::SMALL);
+        $actionWidth = Typeface::accent()->width($suggestion->action, Text::SMALL);
         $right = (int) ($row->right - $actionWidth - 14);
         $left = $row->left + self::TITLE_LEFT;
         $end = Text::draw($canvas, $left, $row, $suggestion->title, $theme->ink, ($right - $left) * ($suggestion->detail === '' ? 0.95 : 0.6), 14);
         Text::draw($canvas, (int) $end + 12, $row, $suggestion->detail, $theme->muted, max(0, $right - $end - 28), 12);
-        Text::draw($canvas, $right, $row, $suggestion->action, $isSelected ? $theme->accent : $theme->muted, $actionWidth + 1, Text::SMALL, 'mono');
+        Text::draw($canvas, $right, $row, $suggestion->action, $isSelected ? $theme->accent : $theme->muted, $actionWidth + 1, Text::SMALL, Typeface::accent());
     }
 }
