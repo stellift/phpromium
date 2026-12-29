@@ -19,11 +19,13 @@ final class AllocationBuiltins
 
     private readonly Label $clone;
     private readonly Label $newObject;
+    private readonly Label $newReceiver;
 
     public function __construct(private readonly HeapAssembler $masm)
     {
         $this->clone = new Label();
         $this->newObject = new Label();
+        $this->newReceiver = new Label();
     }
 
     public function generate(): void
@@ -34,6 +36,9 @@ final class AllocationBuiltins
         $masm->define(Builtin::CloneObject, $this->generateCloneObject(...));
         $masm->define(Builtin::NewObject, $this->generateNewObject(...));
         $masm->define(Builtin::FastNewObject, $this->generateFastNewObject(...));
+        $masm->define(Builtin::NewSuperObject, $this->generateNewSuperObject(...));
+        $masm->define(Builtin::SuperConstructResult, $this->generateSuperConstructResult(...));
+        $masm->define(Builtin::DerivedConstructorResult, $this->generateDerivedConstructorResult(...));
         $masm->define(Builtin::CreateObjectLiteral, $this->generateCreateObjectLiteral(...));
         $masm->define(Builtin::CreateArray, $this->generateCreateArray(...));
         $masm->define(Builtin::PushScope, $this->generatePushScope(...));
@@ -79,19 +84,79 @@ final class AllocationBuiltins
         $masm->returnTagged(Register::RAX, TaggedValue::OBJECT_TAG);
     }
 
+    private function generateNewSuperObject(HeapAssembler $masm): void
+    {
+        $masm->untag(Register::R14, Register::RDI);
+        $masm->cmpl($masm->slot(Register::R14, JsObject::class, 'prototype', ZendLayout::ZVAL_TYPE), ZendLayout::COUNTED_OBJECT);
+        $masm->j(Condition::NotEqual, $masm->slow);
+        $masm->movq(Register::RDI, $masm->slot(Register::R14, JsObject::class, 'prototype'));
+        $masm->movq(Register::R10, TaggedValue::OBJECT_TAG);
+        $masm->orq(Register::RDI, Register::R10);
+        $masm->jumpIfNotTag(Register::RSI, TaggedValue::OBJECT_TAG_SHORT, $masm->slow);
+        $masm->movq(new Operand(Register::RSP, IsolateData::WORD), Register::RDI);
+        $masm->jmp($this->newReceiver);
+    }
+
+    private function generateSuperConstructResult(HeapAssembler $masm): void
+    {
+        [$isReceiver, $isKnown, $hasFields] = array_map(static fn() => new Label(), range(0, 2));
+        $masm->movq(Register::R12, Register::RSI);
+        $masm->movq(Register::RSI, Register::RAX);
+        $masm->jumpIfNotTag(Register::RSI, TaggedValue::OBJECT_TAG_SHORT, $isReceiver);
+        $masm->untag(Register::R14, Register::RSI);
+        $masm->loadClassKind(Register::R15, Register::R14);
+        $masm->jumpIfKind(Register::R15, ClassTable::JS_OBJECT, $isKnown);
+        $masm->bind($isReceiver);
+        $masm->movq(Register::RSI, Register::RDI);
+        $masm->bind($isKnown);
+        $masm->movq(Register::R10, Register::RSI);
+        $masm->call($masm->rootValue);
+        $masm->untag(Register::R14, Register::R12);
+        $masm->loadArray(Register::R8, Register::R14, ScriptFunction::class, 'fieldInitializers');
+        $masm->movq(Register::RAX, Register::RSI);
+        $masm->cmpl(new Operand(Register::R8, ZendLayout::ARRAY_COUNT), 0);
+        $masm->j(Condition::NotEqual, $hasFields);
+        $masm->succeed();
+        $masm->bind($hasFields);
+        $masm->stc();
+        $masm->ret();
+    }
+
+    private function generateDerivedConstructorResult(HeapAssembler $masm): void
+    {
+        $masm->movq(Register::R10, TaggedValue::UNDEFINED);
+        $masm->cmpq(Register::RDI, Register::R10);
+        $masm->j(Condition::NotEqual, $masm->slow);
+        $masm->jumpIfNotTag(Register::RSI, TaggedValue::OBJECT_TAG_SHORT, $masm->slow);
+        $masm->movq(Register::RAX, Register::RSI);
+        $masm->succeed();
+    }
+
     private function generateFastNewObject(HeapAssembler $masm): void
     {
         $function = Register::R14;
+        $isBase = new Label();
+        $masm->movq(Register::RSI, Register::RDI);
+        $masm->bind($this->newReceiver);
         $masm->jumpIfNotTag(Register::RDI, TaggedValue::OBJECT_TAG_SHORT, $masm->slow);
         $masm->untag($function, Register::RDI);
         $masm->movq(Register::RAX, new Operand($function, ZendLayout::OBJECT_CLASS));
         $masm->cmpq(Register::RAX, IsolateData::field(IsolateData::SCRIPT_FUNCTION_CLASS));
         $masm->j(Condition::NotEqual, $masm->slow);
         $masm->movq(Register::RAX, $masm->slot($function, ScriptFunction::class, 'code'));
-        $masm->cmpq($masm->slot(Register::RAX, CodeObject::class, 'nativeConstruct'), 0);
+        $masm->movq(Register::RAX, $masm->slot(Register::RAX, CodeObject::class, 'nativeConstruct'));
+        $masm->testq(Register::RAX, Register::RAX);
         $masm->j(Condition::Equal, $masm->slow);
+        $masm->j(Condition::Positive, $isBase);
+        $masm->movq(Register::RAX, Register::RSI);
+        $masm->succeed();
+        $masm->bind($isBase);
         $masm->loadArray(Register::R8, $function, ScriptFunction::class, 'fieldInitializers');
         $masm->cmpl(new Operand(Register::R8, ZendLayout::ARRAY_COUNT), 0);
+        $masm->j(Condition::NotEqual, $masm->slow);
+        $masm->untag($function, Register::RSI);
+        $masm->movq(Register::RAX, new Operand($function, ZendLayout::OBJECT_CLASS));
+        $masm->cmpq(Register::RAX, IsolateData::field(IsolateData::SCRIPT_FUNCTION_CLASS));
         $masm->j(Condition::NotEqual, $masm->slow);
         $masm->loadArray(Register::R8, $function, JsObject::class, 'properties');
         $masm->movq(Register::R9, IsolateData::field(IsolateData::PROTOTYPE_KEY));

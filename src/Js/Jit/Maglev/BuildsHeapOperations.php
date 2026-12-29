@@ -27,6 +27,7 @@ use Phpromium\Js\Jit\Maglev\Ir\LoadNamedGeneric;
 use Phpromium\Js\Jit\Maglev\Ir\LoadTaggedField;
 use Phpromium\Js\Jit\Maglev\Ir\LogicalNot;
 use Phpromium\Js\Jit\Maglev\Ir\RootConstant;
+use Phpromium\Js\Jit\Maglev\Ir\SuperConstruct;
 use Phpromium\Js\Jit\Maglev\Ir\TaggedEqual;
 use Phpromium\Js\Jit\Maglev\Ir\ValueNode;
 use Phpromium\Js\Jit\Zend\ZendHeap;
@@ -91,6 +92,10 @@ trait BuildsHeapOperations
             Op::CALL_SPREAD => $this->set($a, $this->runtime('callSpread', $this->get($b), $this->get($c), $this->get($d))),
             Op::CONSTRUCT => $this->set($a, $this->addCall($a, static fn(LazyDeoptInfo $info, ValueNode ...$inputs) => new Construct($info, ...$inputs), $this->get($b), ...array_map($this->get(...), $c))),
             Op::CONSTRUCT_SPREAD => $this->set($a, $this->runtimeOf(NodeType::POINTER, 'constructSpread', $this->get($b), $this->get($c))),
+            Op::LOAD_NEW_TARGET => $this->set($a, $this->receiver),
+            Op::SUPER_CALL => $this->set($a, $this->addCall($a, static fn(LazyDeoptInfo $info, ValueNode ...$inputs) => new SuperConstruct($info, ...$inputs), ...array_map($this->get(...), $b))),
+            Op::SUPER_CALL_SPREAD => $this->set($a, $this->runtimeOf(NodeType::POINTER, 'superCall', $this->get($b), $this->get($c), $this->get($d))),
+            Op::CONSTRUCT_RESULT => $this->set($a, $this->builtin(Builtin::DerivedConstructorResult, 'constructResult', NodeType::POINTER, $this->get($b), $this->get($c))),
             Op::NEW_OBJECT => $this->set($a, $this->builtin(Builtin::NewObject, null, NodeType::OBJECT)),
             Op::NEW_LITERAL => $this->visitNewLiteral($a, $b, array_map($this->get(...), $c)),
             Op::INSTANTIATE_TEMPLATE => $this->visitInstantiateTemplate($a, $b),
@@ -326,7 +331,7 @@ trait BuildsHeapOperations
     private function addCall(?int $target, callable $create, ValueNode ...$inputs): ValueNode
     {
         $inputs = array_map($this->tagged(...), $inputs);
-        $info = $this->liveAfter($target, $this->info->code->instructions[$this->pc][0] === Op::CONSTRUCT);
+        $info = $this->liveAfter($target, $this->info->code->instructions[$this->pc][0]);
         $call = $create($info, ...$inputs);
         $call->rooted = $this->state->aspects->rooted;
         foreach ([...$inputs, ...$info->frame->registers] as $value) {
@@ -336,7 +341,7 @@ trait BuildsHeapOperations
         return $this->add($call);
     }
 
-    private function liveAfter(?int $target, bool $isConstructing = false): LazyDeoptInfo
+    private function liveAfter(?int $target, ?int $call = null): LazyDeoptInfo
     {
         $live = $this->analysis->liveOut($this->pc);
         $written = $target ?? $this->analysis->writtenBy($this->pc);
@@ -345,6 +350,6 @@ trait BuildsHeapOperations
         }
         $live += $this->analysis->liveInHandler($this->pc);
 
-        return new LazyDeoptInfo($this->deoptFrame($this->pc + 1, array_intersect_key($this->state->registers, $live), $target, isConstructing: $isConstructing));
+        return new LazyDeoptInfo($this->deoptFrame($this->pc + 1, array_intersect_key($this->state->registers, $live), $target, isConstructing: $call === Op::CONSTRUCT || $call === Op::SUPER_CALL, isSuperCall: $call === Op::SUPER_CALL));
     }
 }

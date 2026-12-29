@@ -123,6 +123,26 @@ final class MaglevRuntime
             : $this->engine->construct($constructor, $arguments, ($this->calleeName)());
     }
 
+    public function superCall(JsArray $arguments, JsObject $home, mixed $newTarget): JsObject
+    {
+        return $this->engine->runtime->superCall($arguments->items, $home, $newTarget);
+    }
+
+    public function superConstruct(ScriptFunction $class, mixed $newTarget, mixed ...$arguments): JsObject
+    {
+        return $this->engine->runtime->superConstruct($class, $newTarget, $arguments);
+    }
+
+    public function initializeFields(ScriptFunction $class, JsObject $self): JsObject
+    {
+        return $class->initialize($self);
+    }
+
+    public function constructResult(mixed $returned, mixed $self): JsObject
+    {
+        return $this->engine->runtime->constructResult($returned, $self);
+    }
+
     public function constructSpread(mixed $constructor, JsArray $arguments): JsObject
     {
         return $this->engine->construct($constructor, $arguments->items, ($this->calleeName)());

@@ -31,6 +31,7 @@ final class TranslationArrayBuilder
     private const OWN_FUNCTION = -2;
     private const LOOP_ENTRY = 1;
     private const CONSTRUCTING = 2;
+    private const SUPER_CALL = 4;
 
     /** @var list<mixed> */
     public private(set) array $literals = [];
@@ -54,7 +55,7 @@ final class TranslationArrayBuilder
                 $this->functionIndex($frame->function),
                 $frame->pc,
                 $frame->resultRegister ?? self::NONE,
-                ($frame->isLoopEntry ? self::LOOP_ENTRY : 0) | ($frame->isConstructing ? self::CONSTRUCTING : 0),
+                ($frame->isLoopEntry ? self::LOOP_ENTRY : 0) | ($frame->isConstructing ? self::CONSTRUCTING : 0) | ($frame->isSuperCall ? self::SUPER_CALL : 0),
                 $frame->scopeRegister ?? self::NONE,
                 $frame->handler,
                 count($frame->registers),
@@ -137,6 +138,7 @@ final class TranslationArrayBuilder
                 $scopeRegister === self::NONE ? null : $scopeRegister,
                 $handler,
                 ($flags & self::CONSTRUCTING) !== 0,
+                ($flags & self::SUPER_CALL) !== 0,
             );
         }
 

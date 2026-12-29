@@ -1117,6 +1117,8 @@ final class HeapBuiltins
         $masm->untag(Register::RDI, Register::RDI);
         $masm->movq(Register::RSI, $masm->slot(Register::RDI, ScriptFunction::class, 'code'));
         $masm->movq(Register::RSI, $masm->slot(Register::RSI, CodeObject::class, 'nativeConstruct'));
+        $masm->shlq(Register::RSI, 1);
+        $masm->shrq(Register::RSI, 1);
         $this->enterFunction();
     }
 

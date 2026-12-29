@@ -24,5 +24,6 @@ final class TranslatedFrame
         public readonly int $handler = Frame::NO_HANDLER,
         public readonly array $arguments = [],
         public readonly bool $isConstructing = false,
+        public readonly bool $isSuperCall = false,
     ) {}
 }

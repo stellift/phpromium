@@ -113,6 +113,7 @@ final class Op
     public const AWAIT = 92;
     public const DECLARE_GLOBAL = 93;
 
+    public const SUPER_CALL_SPREAD = 94;
     public const HAS_BINDING = 95;
     public const NEW_BIGINT = 96;
 

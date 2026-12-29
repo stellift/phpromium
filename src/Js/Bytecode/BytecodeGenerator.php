@@ -199,7 +199,7 @@ final class BytecodeGenerator
     private function initializeImplicitVariables(): void
     {
         $loads = [
-            StaticScope::THIS => Op::LOAD_THIS,
+            StaticScope::THIS => $this->function->kind === FunctionLiteral::DERIVED_CONSTRUCTOR ? Op::LOAD_CONST : Op::LOAD_THIS,
             StaticScope::ARGUMENTS => Op::LOAD_ARGUMENTS,
             StaticScope::NEW_TARGET => Op::LOAD_NEW_TARGET,
             StaticScope::HOME_OBJECT => Op::LOAD_HOME_OBJECT,
@@ -1458,8 +1458,9 @@ final class BytecodeGenerator
 
     private function superCall(array $node, int $target): void
     {
-        $arguments = $this->argumentsArray($node['arguments']);
-        $this->emit(Op::SUPER_CALL, $target, $arguments, $this->loadImplicit(StaticScope::HOME_OBJECT), $this->loadImplicit(StaticScope::NEW_TARGET));
+        $hasSpread = self::hasSpread($node['arguments']);
+        $arguments = $hasSpread ? $this->argumentsArray($node['arguments']) : $this->argumentRegisters($node['arguments']);
+        $this->emit($hasSpread ? Op::SUPER_CALL_SPREAD : Op::SUPER_CALL, $target, $arguments, $this->loadImplicit(StaticScope::HOME_OBJECT), $this->loadImplicit(StaticScope::NEW_TARGET));
         $this->storeVariable($this->resolve(StaticScope::THIS), $target);
     }
 

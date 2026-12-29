@@ -57,6 +57,9 @@ enum Builtin: int
     case HasProperty = 48;
     case RequireObject = 49;
     case DefineField = 50;
+    case NewSuperObject = 51;
+    case SuperConstructResult = 52;
+    case DerivedConstructorResult = 53;
 
     public function returnsHandle(): bool
     {

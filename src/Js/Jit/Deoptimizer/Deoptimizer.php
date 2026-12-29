@@ -131,7 +131,7 @@ final class Deoptimizer
         $scope = $live[$frame->scopeRegister] ?? $function->scope;
         unset($live[$frame->scopeRegister]);
 
-        return new TranslatedFrame($function, $frame->pc, $live + $this->initialRegisters($function), $frame->resultRegister, $description->argument(StackSlot::RECEIVER_INDEX), $scope, $frame->handler, $description->arguments(), $frame->isConstructing);
+        return new TranslatedFrame($function, $frame->pc, $live + $this->initialRegisters($function), $frame->resultRegister, $description->argument(StackSlot::RECEIVER_INDEX), $scope, $frame->handler, $description->arguments(), $frame->isConstructing, $frame->isSuperCall);
     }
 
     private function translateInterpreterEntry(ScriptFunction $function, FrameDescription $frame): TranslatedFrame

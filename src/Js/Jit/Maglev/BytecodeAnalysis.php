@@ -9,6 +9,7 @@ use Phpromium\Js\Bytecode\Feedback;
 use Phpromium\Js\Bytecode\Op;
 use Phpromium\Js\Bytecode\Operands;
 use Phpromium\Js\Frame;
+use Phpromium\Js\Syntax\FunctionLiteral;
 use UnitEnum;
 
 final class BytecodeAnalysis
@@ -33,6 +34,7 @@ final class BytecodeAnalysis
         Op::CONCAT, Op::GET_ITERATOR, Op::GET_KEYS_ITERATOR, Op::ITERATOR_NEXT, Op::ITERATOR_CLOSE, Op::THROW, Op::THROW_CONST_ASSIGN,
         Op::LOAD_ARGUMENTS, Op::LOAD_REST, Op::SET_HANDLER, Op::LOAD_EXCEPTION, Op::HAS_BINDING, Op::NEW_BIGINT, Op::TO_OBJECT, Op::NEW_LITERAL, Op::INSTANTIATE_TEMPLATE,
     ];
+    private const DERIVED_CONSTRUCTOR = [Op::LOAD_NEW_TARGET, Op::SUPER_CALL, Op::SUPER_CALL_SPREAD, Op::CONSTRUCT_RESULT];
     private const READS_SCOPE = [
         Op::LOAD_SCOPED => true, Op::STORE_SCOPED => true, Op::PUSH_SCOPE => true, Op::POP_SCOPE => true, Op::CLONE_SCOPE => true,
         Op::SAVE_SCOPE => true, Op::NEW_FUNCTION => true, Op::NEW_CLASS => true,
@@ -79,7 +81,7 @@ final class BytecodeAnalysis
 
         return count($code->instructions) <= self::MAX_INSTRUCTIONS
             && count($loops) === count(array_unique($loops))
-            && self::usesOnly($code, [...self::SPECIALIZABLE, ...self::GENERIC]);
+            && self::usesOnly($code, [...self::SPECIALIZABLE, ...self::GENERIC, ...($literal->kind === FunctionLiteral::DERIVED_CONSTRUCTOR ? self::DERIVED_CONSTRUCTOR : [])]);
     }
 
     public static function isSpecializable(CodeObject $code): bool

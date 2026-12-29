@@ -113,6 +113,7 @@ final class Interpreter
     private const YIELD_DELEGATE = 91;
     private const AWAIT = 92;
     private const DECLARE_GLOBAL = 93;
+    private const SUPER_CALL_SPREAD = 94;
     private const HAS_BINDING = 95;
     private const NEW_BIGINT = 96;
     private const TO_OBJECT = 97;
@@ -613,7 +614,14 @@ final class Interpreter
                             $registers[$instruction[1]] = $engine->construct($registers[$instruction[2]], $registers[$instruction[3]]->items, $code->calleeNames[$pc]);
                             break;
                         case self::SUPER_CALL:
-                            $registers[$instruction[1]] = $runtime->superCall($registers[$instruction[2]], $registers[$instruction[3]], $registers[$instruction[4]]);
+                            $values = [];
+                            foreach ($instruction[2] as $register) {
+                                $values[] = $registers[$register];
+                            }
+                            $registers[$instruction[1]] = $runtime->superCall($values, $registers[$instruction[3]], $registers[$instruction[4]]);
+                            break;
+                        case self::SUPER_CALL_SPREAD:
+                            $registers[$instruction[1]] = $runtime->superCall($registers[$instruction[2]]->items, $registers[$instruction[3]], $registers[$instruction[4]]);
                             break;
                         case self::CONSTRUCT_RESULT:
                             $registers[$instruction[1]] = $runtime->constructResult($registers[$instruction[2]], $registers[$instruction[3]]);

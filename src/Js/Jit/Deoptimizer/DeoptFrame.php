@@ -21,6 +21,7 @@ final class DeoptFrame
         public readonly ?int $scopeRegister = null,
         public readonly int $handler = Frame::NO_HANDLER,
         public readonly bool $isConstructing = false,
+        public readonly bool $isSuperCall = false,
     ) {}
 
     /** @return non-empty-list<self> */

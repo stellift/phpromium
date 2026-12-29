@@ -38,7 +38,7 @@ final class ScriptFunction extends JsFunction
         if ($literal->kind === FunctionLiteral::DERIVED_CONSTRUCTOR) {
             return $literal->isImplicitConstructor && $this->prototype instanceof JsFunction
                 ? $this->initialize($this->prototype->construct($arguments, $newTarget))
-                : $engine->execute($this, null, $arguments, $newTarget);
+                : $engine->execute($this, $newTarget, $arguments, $newTarget);
         }
         $self = $this->initialize(new JsObject($engine->prototypeFor($newTarget, $engine->realm->objectPrototype)));
         $compiled = $this->code->compiled;

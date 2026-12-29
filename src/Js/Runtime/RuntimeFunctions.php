@@ -228,14 +228,20 @@ final class RuntimeFunctions
         return [$prototype instanceof JsObject ? $prototype : null, $superclass];
     }
 
-    public function superCall(JsArray $arguments, JsObject $home, mixed $newTarget): JsObject
+    /** @param list<mixed> $arguments */
+    public function superCall(array $arguments, JsObject $home, mixed $newTarget): JsObject
     {
-        $class = $home->properties['constructor'];
+        return $this->superConstruct($home->properties['constructor'], $newTarget, $arguments);
+    }
+
+    /** @param list<mixed> $arguments */
+    public function superConstruct(ScriptFunction $class, mixed $newTarget, array $arguments): JsObject
+    {
         $parent = $class->prototype;
         if (!$parent instanceof JsFunction || !$newTarget instanceof JsObject) {
             $this->engine->throwError('TypeError', 'Super constructor is not a constructor');
         }
-        $self = $parent->construct($arguments->items, $newTarget);
+        $self = $parent->construct($arguments, $newTarget);
 
         return $class->initialize($self);
     }
@@ -244,6 +250,9 @@ final class RuntimeFunctions
     {
         if ($returned instanceof JsObject) {
             return $returned;
+        }
+        if ($returned !== null) {
+            $this->engine->throwError('TypeError', 'Derived constructors may only return object or undefined');
         }
         if (!$self instanceof JsObject) {
             $this->engine->throwError('ReferenceError', "Must call super constructor in derived class before accessing 'this' or returning from derived constructor");

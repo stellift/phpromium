@@ -18,5 +18,6 @@ final readonly class FrameTranslation
         public ?int $scopeRegister,
         public int $handler,
         public bool $isConstructing,
+        public bool $isSuperCall,
     ) {}
 }

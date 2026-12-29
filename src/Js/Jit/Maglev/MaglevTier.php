@@ -209,8 +209,9 @@ final class MaglevTier implements Tier
         if ($state->isGeneric && $osrOffset === null && $code->isPlain) {
             $code->nativeEntry = $native->address | $code->literal->parameterCount << TaggedValue::TAG_SHIFT;
         }
-        if ($state->isGeneric && $osrOffset === null && $code->literal->isConstructor() && $code->literal->kind !== FunctionLiteral::DERIVED_CONSTRUCTOR) {
-            $code->nativeConstruct = $native->address | $code->literal->parameterCount << TaggedValue::TAG_SHIFT;
+        if ($state->isGeneric && $osrOffset === null && $code->literal->isConstructor()) {
+            $isDerived = $code->literal->kind === FunctionLiteral::DERIVED_CONSTRUCTOR;
+            $code->nativeConstruct = $native->address | $code->literal->parameterCount << TaggedValue::TAG_SHIFT | ($isDerived ? PHP_INT_MIN : 0);
         }
 
         if ($osrOffset === null && $native->isIndependent()) {
@@ -328,13 +329,15 @@ final class MaglevTier implements Tier
         $depth = $engine->depth;
         $result = null;
         foreach ($frames as $index => $frame) {
+            $engine->depth = $depth + count($frames) - $index - 1;
+            if ($thrown === null && $frame->resultRegister !== null) {
+                $result = $frame->isConstructing && !$result instanceof JsObject ? $frames[$index - 1]->self : $result;
+                $thrown = $frame->isSuperCall ? $this->initializeFields($frame->function, $result) : null;
+                $frame->registers[$frame->resultRegister] = $result;
+            }
             if ($thrown !== null && $frame->handler === Frame::NO_HANDLER) {
                 continue;
             }
-            if ($thrown === null && $frame->resultRegister !== null) {
-                $frame->registers[$frame->resultRegister] = $frame->isConstructing && !$result instanceof JsObject ? $frames[$index - 1]->self : $result;
-            }
-            $engine->depth = $depth + count($frames) - $index - 1;
             try {
                 $result = $engine->resume($this->interpretedFrame($frame, $index === count($frames) - 1 ? $entry : null, $thrown));
                 $thrown = null;
@@ -346,13 +349,24 @@ final class MaglevTier implements Tier
         return $thrown === null ? $result : throw $thrown;
     }
 
+    private function initializeFields(ScriptFunction $class, JsObject $self): JsThrow|GeneratorReturn|null
+    {
+        try {
+            $class->initialize($self);
+        } catch (JsThrow|GeneratorReturn $thrown) {
+            return $thrown;
+        }
+
+        return null;
+    }
+
     private function interpretedFrame(TranslatedFrame $frame, ?Frame $entry, JsThrow|GeneratorReturn|null $thrown): Frame
     {
         return new Frame(
             $entry->callee ?? $frame->function,
             $entry === null ? $frame->self : $entry->self,
             $entry->arguments ?? $frame->arguments,
-            $entry?->newTarget,
+            $entry === null && $frame->function->code->literal->kind === FunctionLiteral::DERIVED_CONSTRUCTOR ? $frame->self : $entry?->newTarget,
             $frame->registers,
             $frame->scope ?? $entry->scope ?? $frame->function->scope,
             $thrown === null ? $frame->pc : $frame->handler,

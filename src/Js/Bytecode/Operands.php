@@ -41,7 +41,7 @@ final class Operands
         Op::SET_NAMED => [1, 3], Op::ARRAY_PUSH => [1, 2], Op::ARRAY_SPREAD => [1, 2],
         Op::SET_KEYED => [1, 2, 3], Op::DEFINE_FIELD => [1, 2, 3], Op::DEFINE_METHOD => [1, 2, 3], Op::DEFINE_GETTER => [1, 2, 3],
         Op::DEFINE_SETTER => [1, 2, 3], Op::COPY_PROPERTIES => [1, 2, 3],
-        Op::CALL => [2, 3, 4], Op::CALL_SPREAD => [2, 3, 4], Op::GET_SUPER => [2, 3, 4], Op::SUPER_CALL => [2, 3, 4],
+        Op::CALL => [2, 3, 4], Op::CALL_SPREAD => [2, 3, 4], Op::GET_SUPER => [2, 3, 4], Op::SUPER_CALL => [2, 3, 4], Op::SUPER_CALL_SPREAD => [2, 3, 4],
     ];
 
     /** @var ?array<int,list<int>> */
