@@ -8,42 +8,29 @@ use Phpromium\Dom\Node;
 
 final class Stylesheet
 {
-    public const INITIAL = [
-        'color' => '#000',
-        'font-size' => 16.0,
-        'font-weight' => '400',
-        'font-style' => 'normal',
-        'font-family' => 'serif',
-        'line-height' => 'normal',
-        'text-align' => 'left',
-        'white-space' => 'normal',
-        'list-style-type' => 'disc',
-        'text-transform' => 'none',
-        'visibility' => 'visible',
-        'text-decoration' => 'none',
-        'border-collapse' => 'separate',
-    ];
+    public const INITIAL = InheritedProperties::INITIAL;
+    private const MAX_RECORDS = 50000;
 
-    private readonly RuleIndex $userAgentRules;
-    private readonly RuleIndex $authorRules;
+    private static ?RuleSet $userAgentRules = null;
+
+    /** @var list<FontFace> */
+    public private(set) array $fontFaces = [];
+    private string $baseUrl = '';
+    private RuleSet $rules;
+    private StyleComputer $computer;
+    private StyleRecord $root;
+    private AncestorPath $path;
+    private float $rootFontSize = 16.0;
+    /** @var array<int,list<Sheet>> */
+    private array $shadowSheets = [];
+    /** @var array<string,RuleSet> */
+    private array $shadowRules = [];
+    /** @var ?list<Sheet> */
+    private ?array $sheets = null;
 
     public function __construct()
     {
-        $this->userAgentRules = new RuleIndex();
-        $this->authorRules = new RuleIndex();
-        self::addRules($this->userAgentRules, UserAgentStyles::SHEET);
-    }
-
-    public function parse(string $css): void
-    {
-        self::addRules($this->authorRules, $css);
-    }
-
-    private static function addRules(RuleIndex $index, string $css): void
-    {
-        foreach (RuleParser::parse($css) as $rule) {
-            $index->add($rule);
-        }
+        $this->replaceSheets([], [], '');
     }
 
     /** @return list<string> */
@@ -52,34 +39,60 @@ final class Stylesheet
         return Splitter::split($source, $separator);
     }
 
-    /** @param array<string,mixed> $parentStyle */
-    public function apply(Node $node, array $parentStyle): void
+    /**
+     * @param list<Sheet> $sheets
+     * @param array<int,list<Sheet>> $shadowSheets by the object id of the shadow root
+     */
+    public function replaceSheets(array $sheets, array $shadowSheets, string $baseUrl): void
     {
-        if ($node->tag === Node::TEXT) {
-            $node->style = array_intersect_key($parentStyle, self::INITIAL) + ['display' => 'inline'];
+        $this->baseUrl = $baseUrl;
+        if ($sheets === $this->sheets && $shadowSheets === $this->shadowSheets) {
             return;
         }
-        $node->hasBlock = null;
-        $node->style = $this->cascade($node)->computeStyle($parentStyle);
-        if ($node->style['display'] === 'none') {
-            return;
+        if ($sheets !== $this->sheets) {
+            $this->rules = new RuleSet($sheets);
         }
-        foreach ($node->children as $child) {
-            $this->apply($child, $node->style);
+        $this->path = new AncestorPath();
+        $this->sheets = $sheets;
+        $this->shadowSheets = $shadowSheets;
+        $this->collectDescriptors(array_merge($sheets, ...array_values($shadowSheets)));
+    }
+
+    /** @param list<Sheet> $sheets */
+    private function collectDescriptors(array $sheets): void
+    {
+        $this->fontFaces = array_merge(...array_map(static fn(Sheet $sheet) => $sheet->fontFaces, $sheets));
+        $keyframes = array_merge(...array_map(static fn(Sheet $sheet) => $sheet->keyframes, $sheets));
+        $properties = array_merge(...array_map(static fn(Sheet $sheet) => $sheet->properties, $sheets));
+        $computer = new StyleComputer($keyframes, $properties);
+        if (!isset($this->computer) || !$computer->isEquivalentTo($this->computer)) {
+            $this->computer = $computer;
+            $this->root = $computer->createRoot();
         }
     }
 
-    private function cascade(Node $node): Cascade
+    public function apply(Node $root): void
     {
-        $cascade = new Cascade(PresentationalHints::of($node));
-        foreach ($this->userAgentRules->match($node) as $rule) {
-            $cascade->addUserAgentDeclarations($rule->declarations);
+        if (StyleRecord::$created > self::MAX_RECORDS) {
+            StyleRecord::$created = 0;
+            $this->root = $this->computer->createRoot();
         }
-        foreach ($this->authorRules->match($node) as $rule) {
-            $cascade->addAuthorDeclarations($rule->declarations);
+        self::$userAgentRules ??= new RuleSet([SheetParser::parse(UserAgentStyles::SHEET)]);
+        $styler = new TreeStyler($this->computer, self::$userAgentRules, $this->shadowRulesOf(...), $this->baseUrl);
+        Viewport::$rootFontSize = $this->rootFontSize;
+        $fontSize = $styler->measureRoot($root, $this->root, $this->rules);
+        if ($fontSize !== $this->rootFontSize) {
+            Viewport::$rootFontSize = $this->rootFontSize = $fontSize;
+            $this->root = $this->computer->createRoot();
         }
-        $cascade->addAuthorDeclarations(Declaration::parseBlock($node->attribute('style') ?? ''));
+        $styler->apply($root, $this->root, $this->rules, $this->path);
+    }
 
-        return $cascade;
+    private function shadowRulesOf(Node $shadowRoot): RuleSet
+    {
+        $sheets = $this->shadowSheets[spl_object_id($shadowRoot)] ?? [];
+        $key = implode(',', array_map(static fn(Sheet $sheet) => $sheet->id, $sheets));
+
+        return $this->shadowRules[$key] ??= new RuleSet($sheets);
     }
 }

@@ -8,14 +8,18 @@ use Phpromium\Dom\Node;
 
 final class PresentationalHints
 {
-    private const SIZED = ['table', 'td', 'th', 'img', 'hr'];
+    private const ATTRIBUTES = ['bgcolor' => true, 'color' => true, 'align' => true, 'width' => true, 'height' => true, 'cellspacing' => true];
+    private const SIZED = ['table', 'td', 'th', 'img', 'hr', 'svg', 'video', 'iframe', 'embed', 'object'];
+
+    public static function mayApplyTo(Node $node): bool
+    {
+        return $node->tag === 'td' || $node->tag === 'th' || array_intersect_key($node->attributes, self::ATTRIBUTES) !== [];
+    }
 
     /** @return array<string,string> */
     public static function of(Node $node): array
     {
-        return $node->attributes === [] && $node->tag !== 'td' && $node->tag !== 'th'
-            ? []
-            : self::colors($node) + self::alignment($node) + self::dimensions($node) + self::tableSpacing($node) + self::cellBox($node);
+        return self::colors($node) + self::alignment($node) + self::dimensions($node) + self::tableSpacing($node) + self::cellBox($node);
     }
 
     /** @return array<string,string> */

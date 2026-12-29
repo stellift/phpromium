@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Phpromium\Dom;
 
+use Phpromium\Css\CustomProperties;
+
 final class Node
 {
     public const TEXT = '#text';
@@ -15,8 +17,16 @@ final class Node
     public ?Node $parent = null;
     /** @var array<string,mixed> */
     public array $style = [];
-    public ?array $intrinsic = null;
-    public ?bool $hasBlock = null;
+    public ?CustomProperties $customProperties = null;
+    public ?Node $before = null;
+    public ?Node $after = null;
+    public ?Node $shadowRoot = null;
+    public ?Node $host = null;
+    public ?string $styleText = null;
+    /** @var list<string> */
+    public array $adoptedStyles = [];
+    public float $scrollX = 0.0;
+    public float $scrollY = 0.0;
     /** @var ?array<string,int> */
     private ?array $classes = null;
 
@@ -73,7 +83,7 @@ final class Node
         $this->children = [];
     }
 
-    private function index(): int
+    public function index(): int
     {
         return (int) array_search($this, $this->parent->children, true);
     }
@@ -115,6 +125,17 @@ final class Node
     public function classes(): array
     {
         return $this->classes ??= array_flip(preg_split('/\s+/', $this->attributes['class'] ?? '', -1, PREG_SPLIT_NO_EMPTY));
+    }
+
+    /** @return list<Node> */
+    public function renderedChildren(): array
+    {
+        return $this->shadowRoot === null ? $this->children : $this->shadowRoot->children;
+    }
+
+    public function renderedParent(): ?Node
+    {
+        return $this->parent?->host ?? $this->parent;
     }
 
     /** @return list<Node> */
