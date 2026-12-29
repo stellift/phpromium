@@ -7,10 +7,10 @@ namespace Phpromium\Paint;
 use Phpromium\Graphics\AffineTransform;
 use Phpromium\Graphics\Canvas;
 use Phpromium\Layout\Display\PushEffectItem;
+use Phpromium\Paint\Style\ScrollbarColor;
 
 final class InnerScrollbars
 {
-    private const COLOR = [120, 120, 140, 0.6];
     private const THICKNESS = 5.0;
     private const MARGIN = 2.0;
     private const MIN_THUMB = 20.0;
@@ -21,16 +21,17 @@ final class InnerScrollbars
         if (($style['scrollbar-width'] ?? 'auto') === 'none') {
             return;
         }
+        $color = ScrollbarColor::of($style);
         $scrolled = $canvas->transform;
         $canvas->transform = $scrolled->after(AffineTransform::translation($effect->scrollX, $effect->scrollY));
         $top = $effect->y + $offset;
         if (self::isScrollable($style, 'y') && $effect->contentHeight > $effect->height + 1) {
             [$start, $length] = self::thumb($effect->height, $effect->contentHeight, $effect->scrollY);
-            $canvas->fillRect($effect->x + $effect->width - self::THICKNESS - self::MARGIN, $top + $start, self::THICKNESS, $length, self::COLOR);
+            $canvas->fillRect($effect->x + $effect->width - self::THICKNESS - self::MARGIN, $top + $start, self::THICKNESS, $length, $color);
         }
         if (self::isScrollable($style, 'x') && $effect->contentWidth > $effect->width + 1) {
             [$start, $length] = self::thumb($effect->width, $effect->contentWidth, $effect->scrollX);
-            $canvas->fillRect($effect->x + $start, $top + $effect->height - self::THICKNESS - self::MARGIN, $length, self::THICKNESS, self::COLOR);
+            $canvas->fillRect($effect->x + $start, $top + $effect->height - self::THICKNESS - self::MARGIN, $length, self::THICKNESS, $color);
         }
         $canvas->transform = $scrolled;
     }

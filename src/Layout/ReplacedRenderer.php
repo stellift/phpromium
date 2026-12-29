@@ -21,9 +21,9 @@ use Phpromium\Layout\Display\TextItem;
 final class ReplacedRenderer
 {
     private const FOCUS_ATTRIBUTE = 'data-foco';
-    private const CARET_COLOR = [0, 0, 0, 1.0];
     private const SELECTION_COLOR = [51, 144, 255, 0.35];
     private const TICK_COLOR = [30, 100, 220, 1.0];
+    private const DARK_TICK_COLOR = [153, 200, 255, 1.0];
     private const TICK_INSET = 3;
     private const TICK_SIZE = 7;
     private const PLACEHOLDER_OPACITY = 0.62;
@@ -104,7 +104,7 @@ final class ReplacedRenderer
     private function renderTick(Node $node, BoxGeometry $box): void
     {
         if ($node->attribute('checked') !== null) {
-            $this->display->add(new RectangleItem($box->x + self::TICK_INSET, $box->y + self::TICK_INSET, self::TICK_SIZE, self::TICK_SIZE, self::TICK_COLOR, $node));
+            $this->display->add(new RectangleItem($box->x + self::TICK_INSET, $box->y + self::TICK_INSET, self::TICK_SIZE, self::TICK_SIZE, isset($node->style['used-color-scheme']) ? self::DARK_TICK_COLOR : self::TICK_COLOR, $node));
         }
     }
 
@@ -142,7 +142,7 @@ final class ReplacedRenderer
             $after = FormControl::type($node) === 'password' ? str_repeat('*', count(Font::chars($after))) : $after;
             [$edge, $baseline] = $edges[$isMultiline ? min(substr_count($before, "\n"), count($edges) - 1) : 0];
             $caretX = max($box->contentX, $edge - ($after === '' ? 0 : $font->width($after, $size)));
-            $this->display->add(new RectangleItem($caretX, $baseline - $size * 0.85, 1, $size * 1.1, self::CARET_COLOR, $node));
+            $this->display->add(new RectangleItem($caretX, $baseline - $size * 0.85, 1, $size * 1.1, TextStyle::caretColor($node->style), $node));
         }
     }
 

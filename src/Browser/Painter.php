@@ -11,11 +11,12 @@ use Phpromium\Paint\DisplayIndex;
 use Phpromium\Paint\DisplayListPainter;
 use Phpromium\Paint\ScrollView;
 use Phpromium\Paint\Style\BoxDecoration;
+use Phpromium\Paint\Style\ScrollbarColor;
 
 final class Painter
 {
     private const WHITE = [255, 255, 255, 1.0];
-    private const SCROLLBAR = [120, 120, 140, 0.6];
+    private const DARK = [18, 18, 18, 1.0];
     private const SCROLLBAR_WIDTH = 6;
     private const MIN_THUMB = 24;
 
@@ -40,21 +41,22 @@ final class Painter
         $items = $page->layout->items;
         (new DisplayListPainter($canvas, $page->images, $page->url, $view))->paint($items, 0, count($items), DisplayIndex::of($page->layout));
         $canvas->resetState($this->top);
-        $this->paintScrollbar($page->layout->height, $scroll);
+        $this->paintScrollbar($page->layout->height, $scroll, ScrollbarColor::of($page->root()->style));
     }
 
     private function paintCanvasBackground(Page $page, ScrollView $view): void
     {
         $canvas = $this->canvas;
-        $canvas->fillRect(0, $this->top, $canvas->width, $canvas->height, self::WHITE);
         $html = $page->root();
+        $base = isset($html->style['used-color-scheme']) ? self::DARK : self::WHITE;
+        $canvas->fillRect(0, $this->top, $canvas->width, $canvas->height, $base);
         foreach ([$html, $html->find('body')] as $node) {
             $color = Color::parse($node?->style['background-color'] ?? '');
             $decoration = $node === null ? null : BoxDecoration::ofCanvas($node->style);
             if ($decoration === null && ($color === null || $color[3] <= 0)) {
                 continue;
             }
-            $canvas->fillRect(0, $this->top, $canvas->width, $canvas->height, $color ?? self::WHITE);
+            $canvas->fillRect(0, $this->top, $canvas->width, $canvas->height, $color ?? $base);
             if ($decoration !== null) {
                 $this->paintCanvasLayers($page, $decoration, $view);
             }
@@ -71,7 +73,8 @@ final class Painter
         $boxes->paintLayers($decoration, $shape, [0.0, $view->offset, (float) $canvas->width, $height]);
     }
 
-    private function paintScrollbar(float $contentHeight, float $scroll): void
+    /** @param array{int,int,int,float} $color */
+    private function paintScrollbar(float $contentHeight, float $scroll, array $color): void
     {
         $viewHeight = $this->canvas->height - $this->top;
         if ($contentHeight <= $viewHeight) {
@@ -79,6 +82,6 @@ final class Painter
         }
         $thumb = max(self::MIN_THUMB, $viewHeight * $viewHeight / $contentHeight);
         $y = $this->top + $scroll / ($contentHeight - $viewHeight) * ($viewHeight - $thumb);
-        $this->canvas->fillRect($this->canvas->width - self::SCROLLBAR_WIDTH - 2, $y, self::SCROLLBAR_WIDTH, $thumb, self::SCROLLBAR);
+        $this->canvas->fillRect($this->canvas->width - self::SCROLLBAR_WIDTH - 2, $y, self::SCROLLBAR_WIDTH, $thumb, $color);
     }
 }

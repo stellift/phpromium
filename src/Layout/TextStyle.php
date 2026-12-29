@@ -56,4 +56,13 @@ final class TextStyle
     {
         return StyleColor::parse($style['-webkit-text-fill-color'] ?? 'currentcolor', $style['color']) ?? self::FALLBACK_COLOR;
     }
+
+    /**
+     * @param array<string,mixed> $style
+     * @return array{int,int,int,float}
+     */
+    public static function caretColor(array $style): array
+    {
+        return StyleColor::parse($style['caret-color'] ?? 'currentcolor', $style['color']) ?? StyleColor::parse('currentcolor', $style['color']);
+    }
 }
