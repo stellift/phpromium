@@ -28,7 +28,7 @@ final class StyleComputer
      * @param list<StyleRule> $userAgentRules
      * @param list<StyleRule> $authorRules
      */
-    public function compute(StyleRecord $parent, array $userAgentRules, ?Declarations $hints, array $authorRules, ?Declarations $inline): StyleRecord
+    public function compute(StyleRecord $parent, array $userAgentRules, ?Declarations $hints, array $authorRules, ?Declarations $inline, ContainerUnits $units): StyleRecord
     {
         $defaults = [];
         foreach ($userAgentRules as $rule) {
@@ -53,7 +53,9 @@ final class StyleComputer
             $values = $declarations->important + $values;
         }
 
-        return new StyleRecord($this->resolve($values, $defaults, $parent, $customProperties), $customProperties);
+        $style = $this->resolve($values, $defaults, $parent, $customProperties, $units);
+
+        return new StyleRecord($style, $customProperties, $units->areUsed);
     }
 
     /**
@@ -136,7 +138,7 @@ final class StyleComputer
      * @param array<string,string|PendingValue> $defaults
      * @return array<string,mixed>
      */
-    private function resolve(array $values, array $defaults, StyleRecord $parent, CustomProperties $customProperties): array
+    private function resolve(array $values, array $defaults, StyleRecord $parent, CustomProperties $customProperties, ContainerUnits $units): array
     {
         $style = $parent->inherited;
         $declared = $expanded = [];
@@ -148,6 +150,9 @@ final class StyleComputer
             if ($value instanceof PendingValue) {
                 $expanded[spl_object_id($value)] ??= $this->expandPending($value, $customProperties);
                 $value = $expanded[spl_object_id($value)][$property] ?? 'unset';
+            }
+            if (stripos($value, 'cq') !== false) {
+                $value = $units->resolve($value);
             }
             if (isset(self::WIDE_KEYWORDS[$value])) {
                 $value = self::resolveKeyword($property, $value, $parent);

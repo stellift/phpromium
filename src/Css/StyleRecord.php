@@ -16,7 +16,7 @@ final class StyleRecord
     public readonly array $textStyle;
 
     /** @param array<string,mixed> $style */
-    public function __construct(public readonly array $style, public readonly CustomProperties $customProperties)
+    public function __construct(public readonly array $style, public readonly CustomProperties $customProperties, public readonly bool $usesContainerUnits = false)
     {
         self::$created++;
         $this->inherited = InheritedProperties::select($style);

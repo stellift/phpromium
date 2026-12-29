@@ -85,13 +85,27 @@ final class TreeStyler
             $key .= "|$property:$value";
         }
 
-        return $parent->children[$key] ??= $this->computer->compute(
+        return $this->shareRecord($parent, $key, $node->renderedParent(), fn(ContainerUnits $units) => $this->computer->compute(
             $parent,
             $userAgentRules->rules,
             $hints === [] ? null : Declarations::fromValues($hints),
             $authorRules->rules,
             $inline === '' ? null : Declarations::parseInline($inline, $this->baseUrl),
-        );
+            $units,
+        ));
+    }
+
+    /** @param Closure(ContainerUnits): StyleRecord $compute */
+    private function shareRecord(StyleRecord $parent, string $key, ?Node $innermostContainer, Closure $compute): StyleRecord
+    {
+        $record = $parent->children[$key] ?? null;
+        if ($record !== null && !$record->usesContainerUnits) {
+            return $record;
+        }
+        $units = new ContainerUnits($this->containers, $innermostContainer);
+        $record ??= $parent->children[$key] = $compute($units);
+
+        return $record->usesContainerUnits ? $parent->children["$key|{$units->key()}"] ??= $compute($units) : $record;
     }
 
     private function selectAuthorRules(Node $node, AncestorPath $path, RuleCandidates $candidates, string $pseudoElement): RuleSelection
@@ -127,7 +141,7 @@ final class TreeStyler
                 continue;
             }
             $key = "$pseudoElement|$userAgentRules->key|$authorRules->key";
-            $records[] = $record->children[$key] ??= $this->computer->compute($record, $userAgentRules->rules, null, $authorRules->rules, null);
+            $records[] = $this->shareRecord($record, $key, $node, fn(ContainerUnits $units) => $this->computer->compute($record, $userAgentRules->rules, null, $authorRules->rules, null, $units));
         }
 
         return $records;

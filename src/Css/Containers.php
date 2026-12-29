@@ -10,10 +10,14 @@ use WeakMap;
 
 final class Containers
 {
+    private const TOLERANCE = 0.01;
+
     /** @var WeakMap<Node,array{float,float}> */
     private WeakMap $sizes;
     /** @var WeakMap<Node,array<string,array{ContainerQuery,bool}>> */
     private WeakMap $answers;
+    /** @var WeakMap<Node,array{float,float}> */
+    private WeakMap $unitSizes;
     /** @var array<string,array{float,float}> */
     private array $expectedSizes = [];
 
@@ -21,12 +25,16 @@ final class Containers
     {
         $this->sizes = new WeakMap();
         $this->answers = new WeakMap();
+        $this->unitSizes = new WeakMap();
     }
 
     public function forgetAnswers(): void
     {
         if (count($this->answers) > 0) {
             $this->answers = new WeakMap();
+        }
+        if (count($this->unitSizes) > 0) {
+            $this->unitSizes = new WeakMap();
         }
     }
 
@@ -57,17 +65,38 @@ final class Containers
 
     private static function isContainer(Node $node, ContainerQuery $query): bool
     {
-        $style = $node->style;
-        if (!isset($style['container-type']) && !isset($style['container'])) {
-            return false;
-        }
-        $shorthand = explode('/', $style['container'] ?? '');
-        $type = trim($style['container-type'] ?? $shorthand[1] ?? 'normal');
+        $type = self::containerType($node);
         if ($type !== 'size' && ($type !== 'inline-size' || $query->needsHeight)) {
             return false;
         }
 
-        return $query->name === '' || in_array($query->name, preg_split('/\s+/', trim($style['container-name'] ?? $shorthand[0])), true);
+        return $query->name === '' || in_array($query->name, preg_split('/\s+/', trim($node->style['container-name'] ?? '')), true);
+    }
+
+    /** @return array{float,float} */
+    public function unitSize(?Node $innermost): array
+    {
+        return [$this->unitExtent($innermost, 0), $this->unitExtent($innermost, 1)];
+    }
+
+    private function unitExtent(?Node $innermost, int $axis): float
+    {
+        $viewport = [(float) Viewport::$width, (float) Viewport::$height];
+        for ($container = $innermost; $container !== null; $container = $container->renderedParent()) {
+            $type = self::containerType($container);
+            if ($type === 'size' || ($type === 'inline-size' && $axis === 0)) {
+                $this->unitSizes[$container] ??= $this->sizes[$container] ?? $viewport;
+
+                return $this->unitSizes[$container][$axis];
+            }
+        }
+
+        return $viewport[$axis];
+    }
+
+    private static function containerType(Node $node): string
+    {
+        return $node->style['container-type'] ?? 'normal';
     }
 
     /** @param Closure(Node): ?array{float,float} $measure */
@@ -83,6 +112,14 @@ final class Containers
             foreach ($answers as $condition => [$query, $isMatching]) {
                 $this->expectedSizes[$condition] = $size;
                 $isChanged = $isChanged || $query->matches(...$size) !== $isMatching;
+            }
+        }
+
+        foreach ($this->unitSizes as $container => $used) {
+            $size = $measure($container);
+            if ($size !== null) {
+                $this->sizes[$container] = $size;
+                $isChanged = $isChanged || abs($size[0] - $used[0]) > self::TOLERANCE || (self::containerType($container) === 'size' && abs($size[1] - $used[1]) > self::TOLERANCE);
             }
         }
 

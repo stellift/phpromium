@@ -242,6 +242,14 @@ $check('container queries', [$orders(), $byId($page->document, 'narrow')->style[
 $page->resize(400);
 $check('container queries after a resize', $orders(), [null, '2', null]);
 
+$unitStyles = '<style>.c{container-type:inline-size}.t{width:50cqw;font-size:calc(5cqw + 2px)}#deep{--k:20cqb;width:10cqw;height:var(--k)}</style>';
+$units = $unitStyles . '<div class=c style="width:300px"><p class=t id=small></p></div><div class=c style="width:500px"><p class=t id=large></p></div><p class=t id=loose></p>'
+    . '<div style="container-type:size;width:400px;height:200px"><div class=c style="width:100px"><p id=deep></p></div></div>';
+$page = new Page(new HttpClient(), 'file:///units.html', $units, 1280, false);
+$sizes = static fn(string $id) => array_slice($page->layout->bounds($byId($page->document, $id)), 2);
+$check('container units', [$sizes('small')[0], $sizes('large')[0], $sizes('loose')[0], $sizes('deep')], [150.0, 250.0, 640.0, [10.0, 40.0]]);
+$check('container units in fonts', $byId($page->document, 'large')->style['font-size'], 27.0);
+
 $folder = __DIR__ . '/web/css';
 $page = new Page(new HttpClient(), "file://$folder/index.html", file_get_contents("$folder/index.html"), 1280, false);
 $check('@import and <link>', [$byId($page->document, 'x')->style['order'], $byId($page->document, 'x')->style['flex-grow'], $byId($page->document, 'x')->style['z-index']], ['3', '2', '1']);
