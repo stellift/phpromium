@@ -15,6 +15,16 @@ final class PreparsedFunction
         private readonly string $freeNames,
     ) {}
 
+    public function __serialize(): array
+    {
+        return [$this->end, $this->isArrow, $this->arity, $this->freeNames];
+    }
+
+    public function __unserialize(array $data): void
+    {
+        [$this->end, $this->isArrow, $this->arity, $this->freeNames] = $data;
+    }
+
     /** @return list<string> */
     public function freeNames(): array
     {

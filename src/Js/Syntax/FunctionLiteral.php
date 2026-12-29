@@ -29,7 +29,7 @@ final class FunctionLiteral
     public int $parametersStart = 0;
     private int $arity = PreparsedFunction::UNKNOWN_ARITY;
 
-    private ?ScriptSource $source = null;
+    public private(set) ?ScriptSource $source = null;
     private int $start = 0;
     private int $end = 0;
 
@@ -39,6 +39,18 @@ final class FunctionLiteral
         public readonly bool $isAsync = false,
         public readonly bool $isGenerator = false,
     ) {}
+
+    public function __serialize(): array
+    {
+        $this->isParsed && $this->arity();
+
+        return [$this->name, $this->kind, $this->isAsync, $this->isGenerator, $this->scope, $this->outerScope, $this->parameters, $this->body, $this->isStrict, $this->isParsed, $this->isImplicitConstructor, $this->selfName, $this->parameterCount, $this->parametersStart, $this->arity, $this->source, $this->start, $this->end];
+    }
+
+    public function __unserialize(array $data): void
+    {
+        [$this->name, $this->kind, $this->isAsync, $this->isGenerator, $this->scope, $this->outerScope, $this->parameters, $this->body, $this->isStrict, $this->isParsed, $this->isImplicitConstructor, $this->selfName, $this->parameterCount, $this->parametersStart, $this->arity, $this->source, $this->start, $this->end] = $data;
+    }
 
     public function isArrow(): bool
     {

@@ -61,7 +61,6 @@ final class BytecodeGenerator
         $generator->generateFunction();
         $code->instructions = $generator->resolveLabels();
         $code->registerCount = $generator->registerCount;
-        $code->feedback = array_fill(0, count($code->instructions), Feedback::NONE);
     }
 
     private function emit(int $op, mixed $a = null, mixed $b = null, mixed $c = null, mixed $d = null): int
@@ -155,7 +154,11 @@ final class BytecodeGenerator
             $this->completion = $this->newRegister();
             $this->loadConstant(null, $this->completion);
         }
-        foreach ($this->function->body as $statement) {
+        $statements = $this->function->body;
+        $this->function->body = [];
+        foreach (array_keys($statements) as $index) {
+            $statement = $statements[$index];
+            $statements[$index] = null;
             $this->statement($statement);
         }
         $this->emitReturn($this->completion);
@@ -958,8 +961,8 @@ final class BytecodeGenerator
             'RegExpLiteral' => $this->emit(Op::NEW_REGEXP, $target, $node['pattern'], $node['flags']),
             'TemplateLiteral' => $this->templateLiteral($node, $target),
             'TaggedTemplate' => $this->taggedTemplate($node, $target),
-            'ArrayExpression' => $this->arrayExpression($node['elements'], $target),
-            'ObjectExpression' => $this->objectExpression($node, $target),
+            'ArrayExpression' => $this->instantiateTemplate($node, $target) || $this->arrayExpression($node['elements'], $target),
+            'ObjectExpression' => $this->instantiateTemplate($node, $target) || $this->objectExpression($node, $target),
             'FunctionExpression' => $this->newFunction($node['function'], null, $target),
             'ClassExpression' => $this->classExpression($node, $target),
             'BinaryExpression' => $this->binaryExpression($node, $target),
@@ -1054,8 +1057,8 @@ final class BytecodeGenerator
                 },
                 fn() => $this->emit(Op::TYPEOF_GLOBAL, $target, $argument['name']),
             );
-        } elseif ($node['operator'] === '-' && is_int($argument['value'] ?? null) && $argument['value'] !== 0) {
-            $this->loadConstant(-$argument['value'], $target);
+        } elseif (($constant = ConstantFolder::evaluate($node)) !== Hole::Absent) {
+            $this->loadConstant($constant, $target);
         } else {
             $this->emit(self::UNARY[$node['operator']], $target, $this->expression($argument));
         }
@@ -1461,6 +1464,18 @@ final class BytecodeGenerator
         $this->code->calleeNames[$pc] = self::describe($node['tag']);
     }
 
+    private function instantiateTemplate(array $node, int $target): bool
+    {
+        $template = ConstantFolder::evaluate($node);
+        if (!$template instanceof LiteralTemplate || ($node['elements'] ?? $node['properties']) === []) {
+            return false;
+        }
+        $this->emit(Op::INSTANTIATE_TEMPLATE, $target, count($this->code->literals));
+        $this->code->literals[] = $template;
+
+        return true;
+    }
+
     private function arrayExpression(array $elements, int $target): void
     {
         if (!self::hasSpread($elements) && !in_array(null, $elements, true)) {
@@ -1507,9 +1522,7 @@ final class BytecodeGenerator
     {
         $plain = [];
         foreach ($properties as $property) {
-            $key = $property['key'] ?? null;
-            $isPlain = $property['kind'] === 'init' && $key['type'] === 'Literal' && $key['value'] !== '__proto__' && !is_float($key['value']);
-            if (!$isPlain || count($plain) === self::MAX_LITERAL_REGISTERS) {
+            if (!ConstantFolder::isPlain($property) || count($plain) === self::MAX_LITERAL_REGISTERS) {
                 break;
             }
             $plain[] = $property;

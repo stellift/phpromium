@@ -6,6 +6,8 @@ namespace Phpromium\Js\Syntax;
 
 final class Parser
 {
+    private const TOKENS_BETWEEN_RELEASES = 100_000;
+
     private const BINARY_PRECEDENCE = [
         '??' => 1, '||' => 2, '&&' => 3, '|' => 4, '^' => 5, '&' => 6,
         '==' => 7, '!=' => 7, '===' => 7, '!==' => 7,
@@ -21,6 +23,7 @@ final class Parser
 
     /** @var list<Token> */
     private array $tokens;
+    private int $firstKeptToken = 0;
     /** @var array<int,int> */
     private array $matching;
     private int $index = 0;
@@ -49,6 +52,7 @@ final class Parser
             $script->body[] = $parser->parseStatement();
         }
         $script->scope->resolveReferences(true);
+        $script->locate($source, 0, strlen($text));
 
         return $script;
     }
@@ -56,8 +60,8 @@ final class Parser
     public static function parseDeferred(FunctionLiteral $function, ScriptSource $source): void
     {
         $start = $function->parametersStart;
-        $parser = new self($source, $start, $source->functions[$start]->end);
-        unset($source->functions[$start]);
+        $parser = new self($source, $start, $source->functions()[$start]->end);
+        $source->take($start);
         $parser->function = $function->outerScope->function;
         $parser->scope = $function->outerScope;
         $parser->deferredFunction = $function;
@@ -231,10 +235,21 @@ final class Parser
                 $this->fail("Missing '}'");
             }
             $statements[] = $this->parseStatement();
+            if ($this->index - $this->firstKeptToken > self::TOKENS_BETWEEN_RELEASES) {
+                $this->releaseConsumedTokens();
+            }
         }
         $this->next();
 
         return $statements;
+    }
+
+    private function releaseConsumedTokens(): void
+    {
+        for ($end = $this->index - 1; $this->firstKeptToken < $end; $this->firstKeptToken++) {
+            $this->tokens[$this->firstKeptToken] = null;
+        }
+        gc_mem_caches();
     }
 
     private function parseVariableStatement(): array

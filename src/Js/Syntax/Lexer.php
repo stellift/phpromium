@@ -82,7 +82,7 @@ final class Lexer
         if ($start === 0 && str_starts_with($this->source, '#!')) {
             $this->offset = strcspn($this->source, "\n");
         }
-        $functions = $this->script->functions;
+        $functions = $this->script->functions();
         while (true) {
             preg_match(self::TOKEN, $this->source, $match, 0, $this->offset);
             $trivia = $match[1];

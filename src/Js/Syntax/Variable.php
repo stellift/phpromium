@@ -17,6 +17,16 @@ final class Variable
         public readonly int $position,
     ) {}
 
+    public function __serialize(): array
+    {
+        return [$this->name, $this->kind, $this->scope, $this->position, $this->captured, $this->register, $this->slot];
+    }
+
+    public function __unserialize(array $data): void
+    {
+        [$this->name, $this->kind, $this->scope, $this->position, $this->captured, $this->register, $this->slot] = $data;
+    }
+
     public function hasDeadZone(): bool
     {
         return $this->kind === 'let' || $this->kind === 'const' || $this->kind === 'class';

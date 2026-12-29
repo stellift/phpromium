@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Phpromium\Js\Bytecode;
 
 use Closure;
+use Phpromium\Js\Bytecode\Cache\BytecodeStorage;
+use Phpromium\Js\Bytecode\Cache\StoredBytecode;
 use Phpromium\Js\Runtime\JsArray;
 use Phpromium\Js\Syntax\FunctionLiteral;
 
@@ -19,6 +21,8 @@ final class CodeObject
     public array $calleeNames = [];
     /** @var list<array{list<?string>,list<string>}> */
     public array $templates = [];
+    /** @var list<LiteralTemplate> */
+    public array $literals = [];
     /** @var array<int,JsArray> */
     public array $templateObjects = [];
 
@@ -31,15 +35,60 @@ final class CodeObject
     public ?Closure $compiled = null;
     public ?Closure $directEntry = null;
 
+    public ?BytecodeStorage $storage = null;
+    public ?StoredBytecode $stored = null;
+    private int $hotnessAtLastRelease = 0;
+
     public function __construct(public readonly FunctionLiteral $literal) {}
 
     public function ensureBytecode(): void
     {
-        if ($this->instructions === null) {
+        if ($this->instructions !== null) {
+            return;
+        }
+        if ($this->stored !== null) {
+            [$this->instructions, $this->registerCount, $this->calleeNames, $this->templates, $this->literals] = $this->stored->read();
+        } else {
             $this->literal->ensureParsed();
             BytecodeGenerator::generate($this);
             $this->literal->releaseSyntax();
+            $this->store();
         }
+        if ($this->feedback === []) {
+            $this->feedback = array_fill(0, count($this->instructions), Feedback::NONE);
+        }
+        $this->storage?->track($this);
+    }
+
+    private function store(): void
+    {
+        if ($this->storage !== null) {
+            $this->stored = $this->storage->append(serialize([$this->instructions, $this->registerCount, $this->calleeNames, $this->templates, $this->literals]));
+            foreach ($this->children as $child) {
+                $child->storage = $this->storage;
+            }
+        }
+    }
+
+    public function releaseUnusedInstructions(): bool
+    {
+        if ($this->compiled === null && $this->hotness !== $this->hotnessAtLastRelease) {
+            $this->hotnessAtLastRelease = $this->hotness;
+            return false;
+        }
+        $this->instructions = null;
+
+        return true;
+    }
+
+    public function __serialize(): array
+    {
+        return [$this->literal, $this->children, $this->storage, $this->stored];
+    }
+
+    public function __unserialize(array $data): void
+    {
+        [$this->literal, $this->children, $this->storage, $this->stored] = $data;
     }
 
     public function install(Closure $compiled): void

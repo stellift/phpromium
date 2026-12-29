@@ -130,6 +130,8 @@ final class Op
 
     public const APPEND_HOLE = 106;
 
+    public const INSTANTIATE_TEMPLATE = 107;
+
     public static function name(int $op): string
     {
         static $names;

@@ -29,6 +29,16 @@ final class StaticScope
         $this->isInsideWith = $isWith || ($parent !== null && $parent->isInsideWith);
     }
 
+    public function __serialize(): array
+    {
+        return [$this->variables, $this->references, $this->heapSize, $this->isInsideWith, $this->parent, $this->function, $this->isFunctionScope, $this->isWith];
+    }
+
+    public function __unserialize(array $data): void
+    {
+        [$this->variables, $this->references, $this->heapSize, $this->isInsideWith, $this->parent, $this->function, $this->isFunctionScope, $this->isWith] = $data;
+    }
+
     public function declare(string $name, string $kind, int $position): Variable
     {
         $existing = $this->variables[$name] ?? null;
