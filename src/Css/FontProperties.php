@@ -87,7 +87,7 @@ final class FontProperties
             'bold' => '700',
             'bolder' => (int) $parentWeight >= self::MIN_BOLD ? '900' : ((int) $parentWeight >= 350 ? '700' : '400'),
             'lighter' => (int) $parentWeight >= self::MIN_BOLD ? ((int) $parentWeight >= 800 ? '700' : '400') : '100',
-            default => $value,
+            default => str_contains($value, '(') ? (string) max(1, min(1000, MathExpression::evaluate($value, 0, null) ?? (float) $parentWeight)) : $value,
         };
     }
 
