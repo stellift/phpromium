@@ -1,0 +1,60 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Phpromium\Graphics;
+
+final class BinaryReader
+{
+    public function __construct(private readonly string $data, private int $offset = 0) {}
+
+    public function uint16At(int $offset): int
+    {
+        return isset($this->data[$offset + 1]) ? ord($this->data[$offset]) << 8 | ord($this->data[$offset + 1]) : 0;
+    }
+
+    public function int16At(int $offset): int
+    {
+        $value = $this->uint16At($offset);
+
+        return $value > 0x7fff ? $value - 0x10000 : $value;
+    }
+
+    public function uint32At(int $offset): int
+    {
+        return unpack('N', $this->data, $offset)[1];
+    }
+
+    public function uint8(): int
+    {
+        return ord($this->data[$this->offset++]);
+    }
+
+    public function int8(): int
+    {
+        $value = $this->uint8();
+
+        return $value > 0x7f ? $value - 0x100 : $value;
+    }
+
+    public function uint16(): int
+    {
+        $value = $this->uint16At($this->offset);
+        $this->offset += 2;
+
+        return $value;
+    }
+
+    public function int16(): int
+    {
+        $value = $this->int16At($this->offset);
+        $this->offset += 2;
+
+        return $value;
+    }
+
+    public function skip(int $bytes): void
+    {
+        $this->offset += $bytes;
+    }
+}
