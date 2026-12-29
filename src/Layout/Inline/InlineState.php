@@ -8,6 +8,7 @@ use Phpromium\Layout\Box;
 use Phpromium\Layout\BoxEdges;
 use Phpromium\Layout\Fragment\BoxFragment;
 use Phpromium\Layout\Fragment\Fragment;
+use Phpromium\Layout\Fragment\OutOfFlowFragment;
 use Phpromium\Layout\Fragment\TextFragment;
 
 final class InlineState
@@ -28,6 +29,17 @@ final class InlineState
     {
         $this->children[] = $fragment;
         $this->lastText = null;
+    }
+
+    public function hasContent(): bool
+    {
+        return array_any($this->children, self::isVisible(...));
+    }
+
+    private static function isVisible(Fragment $fragment): bool
+    {
+        return !$fragment instanceof OutOfFlowFragment
+            && !($fragment instanceof BoxFragment && $fragment->box->isInline && $fragment->width <= 0.0 && $fragment->children === []);
     }
 
     public function close(float $x, bool $isEnd): BoxFragment

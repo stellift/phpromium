@@ -190,7 +190,7 @@ final class LineBuilder
     private function placeOutOfFlow(Box $box): void
     {
         $isInline = str_starts_with($box->node->style['display'] ?? '', 'inline');
-        $hasContent = array_any($this->states, static fn(InlineState $state) => $state->children !== []);
+        $hasContent = array_any($this->states, static fn(InlineState $state) => $state->hasContent());
         $fragment = new OutOfFlowFragment($box);
         $fragment->moveTo($isInline ? $this->x : $this->container->edges->left, 0.0);
         $this->lineRelative[] = [$fragment, $isInline || !$hasContent ? 'top' : 'below', 0.0];
