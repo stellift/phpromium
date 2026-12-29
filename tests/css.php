@@ -74,6 +74,7 @@ foreach ([
     [':is(ul, ol) > :where(.k)', $list, 'a c'], ['p:lang(pt)', '<div lang=pt-BR><p id=p></div><p lang=en id=e>', 'p'],
     ['input:placeholder-shown', '<input id=i placeholder=q><input id=j placeholder=q value=v>', 'i'],
     ['[data-a="X" i]', '<i id=1 data-a=x></i><i id=2 data-a=y></i>', '1'], ['[data-a=X]', '<i id=1 data-a=x></i>', ''], ['[data-a$="b"]', '<i id=1 data-a=ab></i>', '1'],
+    ['[class*=\ k-]', '<i id=1 class="a k-1"></i><i id=2 class="k-1"></i>', '1'],
     ['input:disabled', '<input id=i disabled><input id=j>', 'i'], ['.sm\:x', '<i id=1 class="sm:x"></i>', '1'], ['.\31 0', '<i id=1 class="10"></i>', '1'],
     ['a:link', '<a id=1 href=x></a><a id=2></a>', '1'], ['p:hover', $mixed, ''], ['#nope, p#p1', $mixed, 'p1'], ['*|p#p1', $mixed, 'p1'],
 ] as [$selector, $body, $expected]) {
@@ -156,6 +157,7 @@ foreach ([
     ['translate:1px 2px;scale:2;transform:rotate(3deg)', 'transform', 'translate(1px, 2px) scale(2) rotate(3deg)'],
     ['-webkit-transform:scale(2)', 'transform', 'scale(2)'], ['width:10px;width:-moz-available', 'width', '10px'], ['width:100%;width:round(up,100%,1px)', 'width', 'round(up,100%,1px)'],
     ['display:block;display:-ms-grid', 'display', 'block'], ['display:-webkit-box;-webkit-line-clamp:2', 'display', 'block'], ['display:-webkit-flex', 'display', 'flex'],
+    ['font-weight:clamp(400, 700, 900)', 'font-weight', '700'], ['font-weight:calc(2 * 800)', 'font-weight', '1000'],
     ['letter-spacing:.5em;font-size:20px', 'letter-spacing', '10px'], ['font:italic bold 12px/2 "My Font", serif', 'font-weight', '700'], ['font:italic bold 12px/2 "My Font", serif', 'line-height', '2'],
     ['font:italic bold 12px/2 "My Font", serif', 'font-families', '"My Font", serif'], ['font-size:2em;line-height:1.5em', 'line-height', '48px'], ['z-index:calc(1 + 2)', 'z-index', '3'], ['opacity:50%', 'opacity', '0.5'], ['white-space:nowrap;white-space:wrap', 'white-space', 'normal'],
     ['text-decoration:underline dotted red', 'text-decoration-color', 'red'], ['text-decoration:underline dotted red', 'text-decoration', 'underline'],
