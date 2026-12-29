@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Phpromium\Css\SheetParser;
 use Phpromium\Css\Stylesheet;
 use Phpromium\Css\Viewport;
+use Phpromium\Dom\DocumentMode;
 use Phpromium\Dom\Node;
 use Phpromium\Html\Parser;
 use Phpromium\Html\Serializer;
@@ -262,6 +263,8 @@ $boxes('selects ignore the line height', '', '<select id=a style="font-size:16px
 $boxes('range, file and color have own sizes', '', '<input type=range id=a style="vertical-align:top"><input type=color id=b style="vertical-align:top"><input type=file id=c style="vertical-align:top"><input type=color id=d style="width:20px;height:30px;padding:0;vertical-align:top">', ['a' => [2, 2, 129, 16], 'b' => [133, 0, 50, 27], 'c' => [183, 0, 278, 21], 'd' => [461, 0, 20, 30]]);
 $boxes('native ticks ignore author boxes', '', '<input type=radio id=a style="border:5px solid;padding:5px;vertical-align:top"><input type=checkbox id=b style="appearance:none;border:2px solid;padding:3px;vertical-align:top">', ['a' => [5, 3, 13, 13], 'b' => [25, 3, 10, 10]]);
 $boxes('progress and meter have own sizes', '', '<progress id=a style="vertical-align:top">x</progress><meter id=b style="font-size:20px;vertical-align:top">x</meter><progress id=c style="width:50px;height:30px;border:1px solid;vertical-align:top"></progress>', ['a' => [0, 0, 100, 10], 'b' => [100, 0, 100, 20], 'c' => [200, 0, 50, 30]]);
+$boxes('a minimum height lets margins escape', '', '<div id=a style="min-height:10px"><p style="margin:0 0 16px">a</p></div><div id=b style="min-height:50px"><p style="margin:0 0 16px">a</p></div><div id=c style="max-height:10px"><p style="margin:0 0 16px">a</p></div><i id=d>x</i>', ['a' => [0, 0, 1000, 20], 'b' => [0, 36, 1000, 50], 'c' => [0, 86, 1000, 10], 'd' => [0, 100, 5, 11]]);
+$boxes('a rule has two borders', '', '<hr id=a><hr id=b size=6 width=50 align=right><hr id=c size=1 noshade>', ['a' => [0, 5, 1000, 2], 'b' => [948, 12, 52, 6], 'c' => [0, 23, 1000, 1]]);
 $boxes('a closed box ends before a forced break', '', "<pre style=\"margin:0\"><b id=a>x\n</b><b id=b>y\n</b></pre>", ['a' => [0, 3, 6, 14], 'b' => [0, 23, 6, 14]]);
 $long = implode(' ', array_fill(0, 40, 'aa bbb'));
 $boxes('long text wraps in runs', '', "<div id=a style=\"width:100px\">$long</div>", ['a' => [0, 0, 100, 280]]);
@@ -289,6 +292,22 @@ $layout->run($quirky->elements()[0]);
 $heights = array_map(static fn(string $id) => $layout->bounds($byId($quirky, $id))[3], ['a', 'b', 'c', 'd', 'f']);
 $check('quirks mode ignores empty struts and passes heights', $heights, [10.0, 12.0, 9.0, 40.0, Viewport::$height / 2]);
 $check('quirks mode resets table fonts', $byId($quirky, 'e')->style['font-size'], 16.0);
+foreach ([
+    ['', 'quirks'], ['<!DOCTYPE html>', 'standards'], ['<!doctype HTML SYSTEM "about:legacy-compat">', 'standards'], ['<!DOCTYPE foo>', 'quirks'], ['<!DOCTYPE html bogus>', 'quirks'],
+    ['<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN" "http://www.w3.org/TR/html4/strict.dtd">', 'standards'], ['<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2 Final//EN">', 'quirks'],
+    ['<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">', 'quirks'], ['<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">', 'limited'],
+    ["<!DOCTYPE html PUBLIC '-//W3C//DTD XHTML 1.0 Transitional//EN' 'http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd'>", 'limited'],
+    ['<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">', 'standards'],
+] as [$doctype, $expected]) {
+    $root = Parser::parseDocument("$doctype<html><body></body></html>", false)->elements()[0];
+    $check("mode of $doctype", DocumentMode::isQuirky($root) ? 'quirks' : (DocumentMode::hasQuirkyLines($root) ? 'limited' : 'standards'), $expected);
+}
+$quirky = Parser::parseDocument('<html><body id=a style="margin:10px"><p id=b>x<table id=c cellpadding=0 cellspacing=0><tr><td><div><p id=d>y</p></div></table></body></html>', false);
+$sheet->apply($quirky->elements()[0]);
+$layout->run($quirky->elements()[0]);
+$check('quirks mode stretches the body', $layout->bounds($byId($quirky, 'a'))[3], Viewport::$height - 26);
+$check('quirks mode drops default margins in body and cells', [$layout->bounds($byId($quirky, 'b'))[1], $layout->bounds($byId($quirky, 'd'))[1]], [10.0, $layout->bounds($byId($quirky, 'c'))[1]]);
+$check('quirks mode keeps tables in paragraphs', $byId($quirky, 'c')->parent, $byId($quirky, 'b'));
 
 $drawnTexts = static function (string $html) use ($render): array {
     [$layout] = $render('', $html);
