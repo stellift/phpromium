@@ -129,9 +129,9 @@ final class Horizon
             return $this->tones[$level][$line];
         }
         $y = $line * self::CELL;
-        $row = Bayer::mix($this->flat, $this->haze, Bayer::mask($level, $y, $this->width, self::CELL));
+        [$from, $to, $share] = $level <= Bayer::LEVELS ? [$this->flat, $this->haze, $level] : [$this->haze, $this->spark, min(Bayer::LEVELS - 1, $level - Bayer::LEVELS)];
 
-        return $this->tones[$level][$line] = Bayer::mix($row, $this->spark, Bayer::mask(min(Bayer::LEVELS - 1, $level - Bayer::LEVELS), $y, $this->width, self::CELL));
+        return $this->tones[$level][$line] = Bayer::mix($from, $to, Bayer::mask($share, $y, $this->width, self::CELL));
     }
 
     public function row(int $line, ?Glow $glow = null): string

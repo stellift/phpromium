@@ -16,6 +16,8 @@ final class ScaledImage implements PixelSource
     private array $rows = [];
     /** @var array<int,string> */
     private array $sampledRows = [];
+    private ?string $lastSource = null;
+    private string $lastSampled = '';
     /** @var ?list<array{int,int}> */
     private ?array $columns = null;
 
@@ -82,12 +84,16 @@ final class ScaledImage implements PixelSource
     {
         if (!isset($this->sampledRows[$y])) {
             unset($this->sampledRows[$y - 2]);
-            $row = $this->averagedSourceRow($y << $this->verticalHalvings, $this->verticalHalvings);
-            $row = $this->image['alpha'] ? PackedPixels::premultiply($row) : PackedPixels::swapRedAndBlue($row);
+            $source = $this->averagedSourceRow($y << $this->verticalHalvings, $this->verticalHalvings);
+            if ($source === $this->lastSource) {
+                return $this->sampledRows[$y] = $this->lastSampled;
+            }
+            $this->lastSource = $source;
+            $row = $this->image['alpha'] ? PackedPixels::premultiply($source) : PackedPixels::swapRedAndBlue($source);
             for ($step = 0; $step < $this->horizontalHalvings; $step++) {
                 $row = PackedPixels::halveRow($row);
             }
-            $this->sampledRows[$y] = substr($row, 0, $this->sampledWidth * 4);
+            $this->sampledRows[$y] = $this->lastSampled = substr($row, 0, $this->sampledWidth * 4);
         }
 
         return $this->sampledRows[$y];

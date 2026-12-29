@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Phpromium\Shell\Stage;
 
+use Phpromium\Graphics\PackedPixels;
 use Phpromium\Shell\Theme;
 
 final class Sky
@@ -36,9 +37,15 @@ final class Sky
             return self::$image;
         }
         self::$imageKey = $key;
-        $swapped = static fn(array $color) => [$color[2], $color[1], $color[0], 1.0];
-        $horizon = new Horizon($width, $height, $swapped($theme->ground), $swapped($theme->haze), $swapped($theme->spark));
+        $rows = [];
+        $previous = $swapped = '';
+        foreach (self::rows($width, $height, $theme) as $row) {
+            if ($row !== $previous) {
+                $swapped = PackedPixels::swapRedAndBlue($previous = $row);
+            }
+            $rows[] = $swapped;
+        }
 
-        return self::$image = ['w' => $width, 'h' => $height, 'rows' => $horizon->rows(), 'alpha' => false];
+        return self::$image = ['w' => $width, 'h' => $height, 'rows' => $rows, 'alpha' => false];
     }
 }
