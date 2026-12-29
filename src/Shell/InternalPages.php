@@ -4,28 +4,28 @@ declare(strict_types=1);
 
 namespace Phpromium\Shell;
 
+use Phpromium\Browser\Page;
 use Phpromium\Browser\PageLoader;
+use Phpromium\Css\ColorScheme;
+use Phpromium\Css\Viewport;
 use Phpromium\Shell\Icons\Mark;
-use Phpromium\Shell\Session\Preferences;
-use Phpromium\Shell\Start\Poster;
+use Phpromium\Shell\Stage\Sky;
 use Phpromium\Shell\Start\StartSites;
-use Phpromium\Shell\Start\Swatch;
 use Phpromium\Shell\Tabs\Address;
 
 final class InternalPages
 {
     public const CRASH_URL = 'about:crash';
-    public const COLORS_URL = 'about:colors';
+    private const SKY_URL = 'about:sky';
 
-    public function __construct(private readonly StartSites $sites, private readonly Preferences $preferences) {}
+    public function __construct(private readonly StartSites $sites) {}
 
     public function find(string $url): ?string
     {
         return match (true) {
-            $url === PageLoader::HOME_URL => $this->home(),
-            str_starts_with($url, self::CRASH_URL . '?') => $this->message(
-                'broken crimson',
-                self::brokenMark(),
+            $url === PageLoader::HOME_URL => self::fill('home.html', ['{{sites}}' => $this->sites->markup()]),
+            str_starts_with($url, self::CRASH_URL . '?') => self::message(
+                'broken',
                 'This page closed unexpectedly',
                 'The browser ran out of memory or hit an error while showing it. The other tabs were kept.',
                 Address::wanted($url),
@@ -34,40 +34,34 @@ final class InternalPages
         };
     }
 
-    private function home(): string
-    {
-        $poster = Poster::pick(Theme::named($this->preferences->theme), $this->preferences->colors);
-
-        return $this->fill('home.html', [
-            '{{ground}}' => $poster->ground->value,
-            '{{mark}}' => Mark::markup($poster->body, $poster->band, ''),
-            '{{field}}' => $poster->field->value,
-            '{{button}}' => $poster->button->value,
-            '{{band}}' => $poster->button->color(),
-            '{{sites}}' => $this->sites->markup($poster->tiles),
-        ]);
-    }
-
     public function error(string $message, string $url): string
     {
-        return $this->message('leaving cobalt', Mark::markup(Swatch::Snow, Swatch::Ice, ''), 'Something went wrong', $message, $url);
+        return self::message('leaving', 'Something went wrong', $message, $url);
     }
 
-    private static function brokenMark(): string
+    /** @return bool whether the page needs a new layout */
+    public static function dress(Page $page): bool
     {
-        $markup = '';
-        foreach (Mark::cases() as $index => $piece) {
-            $markup .= $piece->alone(Swatch::Snow, Swatch::Night, "class=m$index");
+        $sky = $page->isInternal ? $page->document->find('img') : null;
+        if ($sky === null) {
+            return false;
         }
+        [$width, $height] = [(int) Viewport::$width, (int) Viewport::$height];
+        $theme = Theme::named(ColorScheme::current());
+        $reference = self::SKY_URL . "?$theme->name-$width-$height";
+        if ($sky->attribute('src') === $reference) {
+            return false;
+        }
+        $page->imageLoader->provide($reference, Sky::image($width, $height, $theme));
+        $sky->setAttribute('src', $reference);
 
-        return $markup;
+        return true;
     }
 
-    private function message(string $scene, string $drawing, string $title, string $message, string $url): string
+    private static function message(string $scene, string $title, string $message, string $url): string
     {
-        return $this->fill('message.html', [
+        return self::fill('message.html', [
             '{{scene}}' => $scene,
-            '{{drawing}}' => $drawing,
             '{{title}}' => htmlspecialchars($title),
             '{{message}}' => htmlspecialchars($message),
             '{{url}}' => htmlspecialchars($url),
@@ -75,10 +69,27 @@ final class InternalPages
     }
 
     /** @param array<string,string> $values */
-    private function fill(string $file, array $values): string
+    private static function fill(string $file, array $values): string
     {
-        $page = $this->preferences->theme === 'dark' ? Swatch::Night : Swatch::Snow;
+        $colors = ':root{' . self::colors(Theme::light()) . '}@media (prefers-color-scheme:dark){:root{' . self::colors(Theme::dark()) . '}}';
 
-        return strtr((string) file_get_contents(dirname(__DIR__) . "/Browser/$file"), ['{{page}}' => $page->value, '{{swatches}}' => Swatch::stylesheet()] + $values);
+        return strtr((string) file_get_contents(dirname(__DIR__) . "/Browser/$file"), ['{{colors}}' => $colors, '{{mark}}' => Mark::markup()] + $values);
+    }
+
+    private static function colors(Theme $theme): string
+    {
+        $colors = [
+            'ground' => $theme->ground,
+            'paper' => $theme->paper,
+            'field' => $theme->field,
+            'line' => $theme->line,
+            'ink' => $theme->ink,
+            'muted' => $theme->muted,
+            'accent' => $theme->accent,
+            'band' => $theme->band,
+            'hover' => $theme->hover,
+        ];
+
+        return implode(';', array_map(static fn(string $name, array $color) => "--$name:rgba(" . implode(',', $color) . ')', array_keys($colors), $colors));
     }
 }

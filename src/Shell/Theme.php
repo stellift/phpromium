@@ -19,6 +19,7 @@ final class Theme
      * @param array{int,int,int,float} $hover
      * @param array{int,int,int,float} $shadow the edge around the page: a shadow in the light, a glow in the dark
      * @param array{int,int,int,float} $veil what the page fades to behind the palette
+     * @param array{int,int,int,float} $band the coloured part of the mark
      */
     private function __construct(
         public readonly string $name,
@@ -34,6 +35,7 @@ final class Theme
         public readonly array $hover,
         public readonly array $shadow,
         public readonly array $veil,
+        public readonly array $band,
         public readonly int $irisDensity,
     ) {}
 
@@ -67,6 +69,7 @@ final class Theme
             hover: [30, 91, 255, 0.08],
             shadow: [139, 165, 197, 1.0],
             veil: [160, 187, 219, 0.56],
+            band: self::CRIMSON,
             irisDensity: 24,
         );
     }
@@ -87,6 +90,7 @@ final class Theme
             hover: [150, 190, 255, 0.1],
             shadow: [62, 86, 150, 1.0],
             veil: [14, 30, 82, 0.72],
+            band: self::BLUE,
             irisDensity: 22,
         );
     }

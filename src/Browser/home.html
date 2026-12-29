@@ -1,46 +1,34 @@
 <!doctype html>
 <title>Página inicial</title>
 <style>
-{{swatches}}
+{{colors}}
 *{box-sizing:border-box}
-body{margin:0;font:16px 'shell text',sans-serif}
-main{display:grid;grid-template:repeat(4,25vh) / 50vh 1fr 1fr;height:100vh;overflow:hidden}
-a{color:inherit;text-decoration:none}
-.mark{position:relative;grid-row:span 2;overflow:hidden}
-.mark svg{position:absolute;left:4vh;bottom:0;width:42vh;height:34.700vh}
-header{position:relative;grid-column:span 2}
-h1{position:absolute;left:4vh;right:0;top:0;margin:0;font-size:calc((100vw - 58vh)*.2068);line-height:24vh;font-weight:700;letter-spacing:-.045em;text-indent:-.062em;white-space:nowrap}
-p{position:absolute;right:4vh;bottom:2vh;margin:0;font-size:max(13px,1.700vh);line-height:1.2}
-form{display:flex;grid-column:span 2}
-input{height:25vh;margin:0;border:0;border-radius:0;font:max(18px,3.200vh) 'shell text',sans-serif}
-input[name=q]{flex:1;min-width:0;padding:0 4vh}
-input[name=q]:focus{border-bottom:1vh solid {{band}};padding-top:1vh}
-input[type=submit]{width:25vh;padding:0;font-weight:600}
-nav{display:contents}
-nav a{display:flex;flex-direction:column;justify-content:flex-end;padding:3.200vh 4vh;overflow:hidden;font-size:max(17px,3.200vh);line-height:1.2;font-weight:600;letter-spacing:-.02em}
-nav img{flex:none;width:36px;height:36px;margin-bottom:10px}
-nav span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-nav a:nth-child(5n+1){justify-content:flex-start;border-radius:0 0 25vh 0}
-nav a:nth-child(3){border-radius:0 25vh 0 0}
-nav a:nth-child(4){border-radius:0 25vh 0 0}
-nav a:nth-child(5){border-radius:25vh 0 0 0}
-@media (max-aspect-ratio:13/10){
-h1{line-height:20vh}
-}
-@media (max-aspect-ratio:1/1){
-main{grid-template:30vh 14vh 12vh repeat(3,1fr) / 1fr 1fr}
-.mark{grid-row:auto;grid-column:span 2}
-.mark svg{height:25vh;width:30.300vh}
-h1{font-size:min(14vh,calc((100vw - 8vh)*.2068));line-height:11vh}
-input{height:12vh}
-input[type=submit]{width:110px}
-nav a:nth-child(n){border-radius:0}
-}
+body{margin:0;background:var(--ground);color:var(--ink);font:15px/20px 'shell text',sans-serif}
+.sky{display:block;position:absolute;left:0;top:0;width:100vw;height:100vh}
+main{position:relative;display:flex;flex-direction:column;align-items:center;width:min(624px,100vw - 48px);margin:0 auto;padding-top:max(24px,(100vh - 396px)*.42)}
+.mark{width:116px;height:96px;fill:var(--ink)}
+.band{fill:var(--band)}
+h1{margin:20px 0 0;font-size:46px;line-height:52px;font-weight:600;letter-spacing:-.045em}
+p{margin:4px 0 0;color:var(--muted)}
+form{width:100%;margin:32px 0 0}
+input{display:block;width:100%;height:56px;margin:0;padding:0 20px;border:1px solid var(--line);border-radius:14px;background:var(--paper);color:var(--ink);font:19px 'shell text',sans-serif}
+input::placeholder{color:var(--muted)}
+input:focus{border-color:var(--accent);outline:2px solid var(--accent);outline-offset:-1px}
+nav{display:grid;grid-template-columns:repeat(6,1fr);width:100%;margin-top:16px}
+a{display:flex;flex-direction:column;align-items:center;min-width:0;padding:12px 6px 10px;border-radius:9px;color:var(--muted);font-size:13px;line-height:16px;text-decoration:none}
+a:hover{background:var(--hover);color:var(--ink)}
+b{display:flex;align-items:center;justify-content:center;width:36px;height:36px;margin-bottom:8px;border:1px solid var(--line);border-radius:10px;background:var(--field);color:var(--accent);font-size:15px;font-weight:600}
+.known{background:#fff}
+.known img{width:20px;height:20px}
+span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (max-width:560px){nav{grid-template-columns:repeat(3,1fr)}}
 </style>
-<body class="{{page}}">
+<body>
+<img class=sky alt="">
 <main>
-<a class="mark {{ground}}" href="about:colors" title="Trocar as cores">{{mark}}</a>
-<header><h1>phpromium</h1><p>Um navegador inteiro em PHP. Sim, PHP.</p></header>
-<form action="https://html.duckduckgo.com/html/"><input class="{{field}}" name=q placeholder="Buscar na web" autocomplete=off><input class="{{button}}" type=submit value=Buscar></form>
+{{mark}}
+<h1>phpromium</h1>
+<p>Um navegador inteiro em PHP. Sim, PHP.</p>
+<form action="https://html.duckduckgo.com/html/"><input name=q placeholder="Buscar na web" autocomplete=off></form>
 <nav>{{sites}}</nav>
 </main>

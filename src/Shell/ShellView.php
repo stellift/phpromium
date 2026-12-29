@@ -39,7 +39,6 @@ final class ShellView
     /** @var list<string> */
     private array $panel = [];
     private ?PaletteLayout $panelLayout = null;
-    private bool $isEntering = false;
     private ?Reveal $reveal = null;
     public private(set) bool $isHeld = false;
     public bool $isRevealing {
@@ -95,15 +94,10 @@ final class ShellView
         $this->isPageDamaged = true;
     }
 
-    public function damageEntrance(): void
-    {
-        $this->isEntering = true;
-    }
-
     /** @param array{int,int,int,float} $accent */
-    public function hold(PixelBounds $area, int $x, int $y, bool $isOpening, array $accent): void
+    public function hold(int $x, int $y, bool $isOpening, array $accent): void
     {
-        $this->reveal = new Reveal($this->reveal?->rows() ?? $this->snapshot(), $area, $x, $y, $isOpening, $accent);
+        $this->reveal = new Reveal($this->reveal?->rows() ?? $this->snapshot(), $this->layout->window, $x, $y, $isOpening, $accent);
         $this->isHeld = true;
     }
 
@@ -159,9 +153,8 @@ final class ShellView
             $this->display->present($this->pageRows(), $this->layout->page->left, $this->layout->page->top);
         } else {
             $this->isPanelDamaged && $this->palette->isOpen && $this->panelLayout !== null && $this->presentPanel();
-            $this->isEntering && $this->presentEntrance();
         }
-        $this->isPageDamaged = $this->isPanelDamaged = $this->isEntering = false;
+        $this->isPageDamaged = $this->isPanelDamaged = false;
     }
 
     private function flushReveal(Reveal $reveal, Display $display): void
@@ -172,11 +165,11 @@ final class ShellView
             $this->paint($area);
             $reveal->covers($area) || $display->present(Pixels::slice($this->surface->rows, $area), $area->left, $area->top);
         }
-        if ($isStarting || $this->isPageDamaged || $this->isPanelDamaged || $this->isEntering) {
+        if ($isStarting || $this->isPageDamaged || $this->isPanelDamaged) {
             $this->drawPage();
             $areas[] = $this->layout->page;
         }
-        $this->isPageDamaged = $this->isPanelDamaged = $this->isEntering = false;
+        $this->isPageDamaged = $this->isPanelDamaged = false;
         $areas === [] || $reveal->show($this->surface->rows);
         if ($isStarting) {
             $this->motion->place(Reveal::MOTION, 0);
@@ -190,12 +183,6 @@ final class ShellView
         if (!$this->motion->isMoving(Reveal::MOTION)) {
             $this->reveal = null;
         }
-    }
-
-    private function presentEntrance(): void
-    {
-        [$rows, $left, $top] = $this->stage->enteringRows() ?? [$this->pageRows(), 0, 0];
-        $this->display->present($rows, $this->layout->page->left + $left, $this->layout->page->top + $top);
     }
 
     private function presentPanel(): void

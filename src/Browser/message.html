@@ -1,34 +1,29 @@
 <!doctype html>
 <title>{{title}}</title>
 <style>
-{{swatches}}
+{{colors}}
 *{box-sizing:border-box}
-body{margin:0;font:18px/28px 'shell text',sans-serif}
-.page{display:flex;height:100vh;min-height:360px;overflow:hidden}
-.scene{position:relative;flex:none;width:50vw;max-width:75vh;overflow:hidden}
-.scene svg{position:absolute;width:60vh;height:49.550vh}
-.leaving svg{left:32vh;bottom:0}
-.broken svg{width:44vh;height:36.300vh}
-.broken .m0{left:6vh;bottom:-1vh;transform:rotate(180deg)}
-.broken .m1{left:9vh;bottom:30vh;transform:rotate(18deg)}
-.broken .m2{left:12vh;bottom:52vh;transform:rotate(-14deg)}
-main{align-self:flex-end;min-width:0;max-width:680px;padding:7vh 6vh}
-h1{margin:0 0 18px;font-size:min(56px,5vw);line-height:1.05;font-weight:700;letter-spacing:-.04em}
-p{margin:0 0 6px;overflow-wrap:anywhere}
+body{margin:0;background:var(--ground);color:var(--ink);font:15px/22px 'shell text',sans-serif}
+.sky{display:block;position:absolute;left:0;top:0;width:100vw;height:100vh}
+main{position:relative;display:flex;flex-direction:column;align-items:center;width:min(560px,100vw - 48px);margin:0 auto;padding-top:max(24px,(100vh - 372px)*.42);text-align:center}
+.mark{width:116px;height:96px;fill:var(--ink)}
+.band{fill:var(--band)}
+.leaving{width:116px;height:96px;overflow:hidden;border-right:2px solid var(--line)}
+.leaving .mark{margin-left:52px}
+.broken .mark{transform:translateY(8px) rotate(180deg)}
+h1{margin:28px 0 0;font-size:32px;line-height:40px;font-weight:600;letter-spacing:-.035em}
+p{max-width:100%;margin:8px 0 0;color:var(--muted);overflow-wrap:anywhere}
 .address{font:11px/22px 'shell accent',monospace}
-.retry{display:inline-block;margin-top:28px;padding:18px 32px;font-weight:600;text-decoration:none}
-@media (prefers-color-scheme:dark){
-body{background:#070c18;color:#fff}
-.retry.night{background:#f1f6fb;color:#070c18}
-}
+a{margin-top:28px;padding:11px 24px;border:1px solid var(--line);border-radius:14px;background:var(--paper);color:var(--ink);font-size:15px;line-height:20px;font-weight:500;text-decoration:none}
+a:hover{border-color:var(--accent)}
+a:focus{border-color:var(--accent);outline:2px solid var(--accent);outline-offset:-1px}
 </style>
-<body class=snow>
-<div class=page>
-<div class="scene {{scene}}">{{drawing}}</div>
+<body>
+<img class=sky alt="">
 <main>
+<div class={{scene}}>{{mark}}</div>
 <h1>{{title}}</h1>
 <p>{{message}}</p>
 <p class=address>{{url}}</p>
-<a class="retry night" href="{{url}}">Try again</a>
+<a href="{{url}}">Try again</a>
 </main>
-</div>

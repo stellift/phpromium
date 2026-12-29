@@ -12,12 +12,8 @@ enum ThemeChoice: string
 
     public function next(string $desktop): self
     {
-        $matching = $desktop === 'dark' ? self::Dark : self::Light;
+        $opposite = $desktop === 'dark' ? self::Light : self::Dark;
 
-        return match ($this) {
-            self::Automatic => $matching === self::Dark ? self::Light : self::Dark,
-            $matching => self::Automatic,
-            default => $matching,
-        };
+        return $this === $opposite ? self::Automatic : $opposite;
     }
 }

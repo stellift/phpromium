@@ -151,8 +151,12 @@ final class Browser
         $hasNewImages = false;
         $lastRepaint = microtime(true);
         while ($this->isRunning) {
-            $hasInput = $this->processEvents($hasPendingImages ? 0 : min($this->timeUntilWork(), $this->shell->timeUntilFrame()));
+            $hasInput = $this->processEvents($hasPendingImages && !$this->shell->isInTransition ? 0 : min($this->timeUntilWork(), $this->shell->timeUntilFrame()));
             $this->shell->tick();
+            if ($this->shell->isInTransition && $this->page !== null) {
+                $this->continueTransition($hasInput);
+                continue;
+            }
             $this->nextBusyRepaint = max($this->nextBusyRepaint, microtime(true) + self::BUSY_REPAINT_INTERVAL);
             $this->scripts?->runDueTasks();
             $this->followScriptNavigation();
@@ -188,8 +192,20 @@ final class Browser
         }
     }
 
+    private function continueTransition(bool $hasInput): void
+    {
+        $this->obeyShell();
+        if ($hasInput && $this->page !== null) {
+            $this->update();
+            $this->paint();
+        }
+    }
+
     private function timeUntilWork(): float
     {
+        if ($this->shell->isInTransition) {
+            return self::IDLE_WAIT;
+        }
         $wait = min(self::IDLE_WAIT, $this->scripts?->timeUntilNextTask() ?? INF);
 
         return $this->scripts?->isChanged ? max(0, min($wait, $this->nextRepaint - microtime(true))) : $wait;
@@ -231,6 +247,7 @@ final class Browser
             return false;
         }
         $this->useViewport();
+        InternalPages::dress($this->page);
         $this->page->resize($this->width);
         $this->scripts?->dispatchToWindow('resize');
         $this->scrollTo($this->scroll);
@@ -241,6 +258,7 @@ final class Browser
     private function keepShellAlive(): void
     {
         $this->events->handleArrived($this->shell->handle(...));
+        $this->postponeRestyle();
         $this->shell->tick();
         if ($this->isFetching && $this->isLeavingPage()) {
             throw new LoadInterrupted('Page load stopped by the user');
@@ -249,7 +267,7 @@ final class Browser
 
     private function isLeavingPage(): bool
     {
-        return $this->shell->hasCommand() || $this->shell->tabs->active !== $this->tab;
+        return $this->shell->isLeavingPage() || $this->shell->tabs->active !== $this->tab;
     }
 
     private function obeyShell(): void
@@ -289,6 +307,14 @@ final class Browser
         $this->paint();
     }
 
+    private function postponeRestyle(): void
+    {
+        if ($this->shell->takeRestyle()) {
+            $this->needsRestyle = true;
+            $this->shell->revealWithoutPage();
+        }
+    }
+
     private function restyleLate(): bool
     {
         if (!$this->needsRestyle || $this->shell->isRevealing) {
@@ -303,7 +329,8 @@ final class Browser
 
     private function applyColorScheme(): void
     {
-        $this->page->applyColorScheme();
+        InternalPages::dress($this->page);
+        $this->scripts === null ? $this->page->applyColorScheme() : $this->scripts->applyColorScheme();
         $this->scrollTo($this->scroll);
     }
 
@@ -347,9 +374,15 @@ final class Browser
 
             return $isScrolling;
         });
-        $isDirty = $this->updateWhileBusy() || $isDirty;
+        $this->postponeRestyle();
+        $isDirty = (!$this->shell->isInTransition && $this->updateWhileBusy()) || $isDirty;
         $isDirty && $this->paint();
         $this->shell->tick();
+        while ($this->shell->isInTransition && !$this->isLeavingPage()) {
+            $this->events->handleArrived($this->shell->handle(...), $this->shell->timeUntilFrame());
+            $this->postponeRestyle();
+            $this->shell->tick();
+        }
         $this->isLeavingPage() && $this->scripts->interrupt('Script stopped because the page is being left');
     }
 
@@ -439,6 +472,7 @@ final class Browser
         } else {
             $this->input = new PageInput($this->page, null, $this->window);
         }
+        $this->input->needsRefresh = InternalPages::dress($this->page) || $this->input->needsRefresh;
         $this->update();
         $this->loadTime = sprintf('%d ms', (microtime(true) - $start) * 1000);
         $this->shell->finishLoading($this->tab, $this->page, $this->loadTime);
@@ -498,11 +532,6 @@ final class Browser
     {
         $previous = $this->page->url;
         $url = Url::resolve($this->page->baseUrl, $reference);
-        if ($url === InternalPages::COLORS_URL && $previous === PageLoader::HOME_URL) {
-            $this->shell->switchColors();
-            $this->obeyShell();
-            return;
-        }
         if (Url::isLocalFile($url) && !Url::isLocalFile($previous)) {
             return;
         }

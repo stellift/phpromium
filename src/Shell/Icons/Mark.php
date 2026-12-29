@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Phpromium\Shell\Icons;
 
 use Phpromium\Graphics\Canvas;
-use Phpromium\Shell\Start\Swatch;
 use Phpromium\Shell\Theme;
 use Phpromium\Svg\Document;
 
@@ -22,49 +21,41 @@ enum Mark: string
     private const TINY_BODY = 'M0 14V8l3-3h2v2l3 3h3v4H8v-2L7 11H4l-1 1v2zM7 2h6l3 3v5h-3L12 9H9L7 7zM13 11h3v3h-2z';
     private const TINY_BAND = 'M5 5h2v2l2 2h2v2H8L5 8z';
 
-    public static function markup(Swatch $body, Swatch $band, string $attributes): string
+    public static function markup(): string
     {
-        $markup = "<svg $attributes viewBox=\"" . self::VIEW_BOX . '">';
-        foreach (self::cases() as $piece) {
-            $markup .= $piece->path($body, $band);
-        }
-
-        return "$markup</svg>";
+        return '<svg class=mark viewBox="' . self::VIEW_BOX . '">' . implode('', array_map(static fn(self $piece) => $piece->path($piece === self::Band ? 'class=band' : ''), self::cases())) . '</svg>';
     }
 
-    public function alone(Swatch $body, Swatch $band, string $attributes): string
+    private function path(string $attributes): string
     {
-        return "<svg $attributes viewBox=\"" . self::VIEW_BOX . "\">{$this->path($body, $band)}</svg>";
-    }
-
-    private function path(Swatch $body, Swatch $band): string
-    {
-        $color = $this === self::Band ? $band->color() : $body->color();
-
-        return "<path fill=\"$color\" d=\"$this->value\"/>";
+        return "<path $attributes d=\"$this->value\"/>";
     }
 
     public static function draw(Canvas $canvas, int $x, int $y, int $size, Theme $theme): void
     {
-        [$body, $band] = $theme->isDark ? [Swatch::Snow, Swatch::Cobalt] : [Swatch::Night, Swatch::Crimson];
-        self::drawColored($canvas, $x, $y, $size, $body, $band);
+        self::drawColored($canvas, $x, $y, $size, $theme->ink, $theme->band);
     }
 
-    private static function drawColored(Canvas $canvas, int $x, int $y, int $size, Swatch $body, Swatch $band): void
+    /**
+     * @param array{int,int,int,float} $body
+     * @param array{int,int,int,float} $band
+     */
+    private static function drawColored(Canvas $canvas, int $x, int $y, int $size, array $body, array $band): void
     {
         /** @var array<string,array{w:int,h:int,rows:list<string>,alpha:bool}> $images */
         static $images = [];
-        $key = "mark:$size:$body->value:$band->value";
+        [$body, $band] = [Theme::hex($body), Theme::hex($band)];
+        $key = "mark:$size:$body:$band";
         $image = $images[$key] ??= Document::parse(self::square($size, $body, $band))->rasterize($size, $size);
         $canvas->drawImage($x, $y, $size, $size, $image, $key);
     }
 
-    private static function square(int $size, Swatch $body, Swatch $band): string
+    private static function square(int $size, string $body, string $band): string
     {
         $isTiny = $size <= self::TINY_SIZE;
         $shapes = $isTiny
-            ? "<path fill=\"{$body->color()}\" d=\"" . self::TINY_BODY . "\"/><path fill=\"{$band->color()}\" d=\"" . self::TINY_BAND . '"/>'
-            : implode('', array_map(static fn(self $piece) => $piece->path($body, $band), self::cases()));
+            ? "<path fill=\"$body\" d=\"" . self::TINY_BODY . "\"/><path fill=\"$band\" d=\"" . self::TINY_BAND . '"/>'
+            : implode('', array_map(static fn(self $piece) => $piece->path('fill="' . ($piece === self::Band ? $band : $body) . '"'), self::cases()));
 
         return "<svg width=\"$size\" height=\"$size\" viewBox=\"" . ($isTiny ? self::TINY_VIEW_BOX : self::SQUARE_VIEW_BOX) . "\">$shapes</svg>";
     }
@@ -73,9 +64,9 @@ enum Mark: string
     public static function tile(int $size): array
     {
         $canvas = new Canvas($size, $size);
-        $canvas->fillRect(0, 0, $size, $size, Swatch::Cobalt->channels());
+        $canvas->fillRect(0, 0, $size, $size, Theme::BLUE);
         $inset = intdiv($size, 16);
-        self::drawColored($canvas, $inset, $inset, $size - 2 * $inset, Swatch::Snow, Swatch::Ice);
+        self::drawColored($canvas, $inset, $inset, $size - 2 * $inset, Theme::dark()->ink, Theme::dark()->accent);
 
         return $canvas->rows;
     }

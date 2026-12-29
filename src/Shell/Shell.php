@@ -10,7 +10,6 @@ use Phpromium\Browser\PageLoader;
 use Phpromium\Css\ColorScheme;
 use Phpromium\Graphics\Canvas;
 use Phpromium\Graphics\PixelBounds;
-use Phpromium\Layout\HitTester;
 use Phpromium\Platform\Cursor;
 use Phpromium\Platform\Display;
 use Phpromium\Shell\Icons\FaviconLoader;
@@ -23,10 +22,8 @@ use Phpromium\Shell\Session\SessionStore;
 use Phpromium\Shell\Sidebar\Control;
 use Phpromium\Shell\Sidebar\Hit;
 use Phpromium\Shell\Sidebar\Sidebar;
-use Phpromium\Shell\Stage\Entrance;
 use Phpromium\Shell\Stage\PageStage;
 use Phpromium\Shell\Stage\Sky;
-use Phpromium\Shell\Start\Poster;
 use Phpromium\Shell\Start\StartSites;
 use Phpromium\Shell\Tabs\Address;
 use Phpromium\Shell\Tabs\Snapshot;
@@ -59,7 +56,6 @@ final class Shell
     private readonly Preferences $preferences;
     private ?Command $command = null;
     private bool $isResizing = false;
-    private bool $hasEntered = false;
     /** @var array{int,int} */
     private array $pointer = [0, 0];
     private bool $isGrabbing = false;
@@ -86,7 +82,7 @@ final class Shell
         $this->tabs = new TabList(new Tab(PageLoader::HOME_URL));
         $this->visits = new Visits();
         $this->favicons = new FaviconLoader();
-        $this->internalPages = new InternalPages(new StartSites($this->visits, $this->favicons), $this->preferences);
+        $this->internalPages = new InternalPages(new StartSites($this->visits, $this->favicons));
         $palette = new Palette($this->tabs, $this->visits);
         $this->loading = new Loading($motion);
         $this->stage = new PageStage($motion);
@@ -159,9 +155,19 @@ final class Shell
         return $command;
     }
 
-    public function hasCommand(): bool
+    public function isLeavingPage(): bool
     {
-        return $this->command !== null;
+        return $this->command !== null && $this->command->kind !== CommandKind::Restyle;
+    }
+
+    public function takeRestyle(): bool
+    {
+        if ($this->command?->kind !== CommandKind::Restyle) {
+            return false;
+        }
+        $this->command = null;
+
+        return true;
     }
 
     public function open(Tab $tab, bool $isActivated): void
@@ -219,6 +225,9 @@ final class Shell
 
     public function finishLoading(Tab $tab, Page $page, string $status): void
     {
+        if ($page->isInternal && $this->stage->isEmpty() && !$this->isBare) {
+            $this->stage->show(Sky::rows($this->viewportWidth, $this->viewportHeight, $this->view->theme));
+        }
         $this->stage->expectChange();
         if (Address::host($page->url) !== Address::host($tab->url)) {
             $tab->favicon = null;
@@ -227,20 +236,6 @@ final class Shell
         $this->setStatus($status);
         $this->visits->add($page->url, $tab->label());
         $this->remember();
-        $this->hasEntered || $this->enter($page);
-    }
-
-    private function enter(Page $page): void
-    {
-        $this->hasEntered = true;
-        $tile = $page->url === PageLoader::HOME_URL && $this->motion->isEnabled && !$this->isBare ? $page->document->find('a') : null;
-        $mark = $tile?->find('svg');
-        if ($mark === null) {
-            return;
-        }
-        [$left, $top, $width, $height] = HitTester::bounds($page->layout->items, $tile);
-        $area = new PixelBounds((int) $left + ShellLayout::CARD_RADIUS, (int) $top + ShellLayout::CARD_RADIUS, (int) ($left + $width), (int) ($top + $height));
-        $this->stage->enter(new Entrance($area, HitTester::bounds($page->layout->items, $mark), Poster::pick($this->view->theme, $this->preferences->colors)));
     }
 
     public function describe(Tab $tab, Page $page): void
@@ -285,6 +280,9 @@ final class Shell
 
     public bool $isRevealing {
         get => $this->view->isRevealing;
+    }
+    public bool $isInTransition {
+        get => $this->view->isRevealing || $this->motion->isMoving(self::SIDEBAR) || $this->motion->isMoving(ShellView::PANEL);
     }
 
     public function revealWithoutPage(): void
@@ -348,7 +346,6 @@ final class Shell
             'tab', 'open', Sidebar::SELECTION => $this->view->damage($layout->list()),
             ShellView::HIGHLIGHT => $this->view->damagePanel(),
             ShellView::PANEL, PageStage::VEIL, PageStage::DISSOLVE => $this->view->damagePage(),
-            Entrance::MOTION => $this->motion->isMoving(Entrance::MOTION) ? $this->view->damageEntrance() : $this->view->damagePage(),
             default => null,
         };
     }
@@ -499,25 +496,6 @@ final class Shell
         $this->motion->isMoving(self::SIDEBAR) || $this->moveSidebar();
     }
 
-    public function switchColors(): void
-    {
-        $this->preferences->colors = ($this->preferences->colors + 1) % Poster::COUNT;
-        $this->preferences->save();
-        $this->hold($this->view->layout->page, $this->pointer, true, Theme::CRIMSON);
-        $this->order(new Command(CommandKind::Reload));
-    }
-
-    /**
-     * @param array{int,int} $center
-     * @param array{int,int,int,float} $accent
-     */
-    private function hold(PixelBounds $area, array $center, bool $isOpening, array $accent): void
-    {
-        if ($this->motion->isEnabled && !$this->isBare && $this->view->display !== null && !$this->stage->isEmpty()) {
-            $this->view->hold($area, $center[0], $center[1], $isOpening, $accent);
-        }
-    }
-
     /** @return array{int,int} */
     private function appearanceCenter(): array
     {
@@ -530,7 +508,9 @@ final class Shell
     private function switchTheme(array $center): bool
     {
         $this->preferences->chooseNext($this->motion->now());
+        $this->sidebar->state->theme = $this->preferences->choice;
         $this->setStatus("{$this->preferences->choice->value} theme");
+        $this->view->flush();
         $this->useTheme($center);
 
         return true;
@@ -544,11 +524,13 @@ final class Shell
         if ($theme->name === $this->view->theme->name) {
             return;
         }
-        $this->hold($this->view->layout->window, $center, $theme->isDark, Theme::BLUE);
+        if ($this->motion->isEnabled && !$this->isBare && $this->view->display !== null && !$this->stage->isEmpty()) {
+            $this->view->hold($center[0], $center[1], $theme->isDark, Theme::BLUE);
+        }
         $this->view->theme = $theme;
         $this->view->damageAll();
         ColorScheme::set($theme->name);
-        $this->order(new Command($this->tabs->active->url === PageLoader::HOME_URL ? CommandKind::Reload : CommandKind::Restyle));
+        $this->order(new Command(CommandKind::Restyle));
     }
 
     private function submit(string $url, ?int $tab, bool $opensTab): void

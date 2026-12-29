@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Phpromium\Shell\Session;
 
 use Phpromium\Shell\ShellLayout;
-use Phpromium\Shell\Start\Poster;
 
 final class Preferences
 {
@@ -18,7 +17,6 @@ final class Preferences
     }
     public int $sidebarWidth = ShellLayout::DEFAULT_SIDEBAR;
     public bool $isCollapsed = false;
-    public int $colors = 0;
 
     private function __construct(private readonly ?JsonFile $file, private readonly DesktopTheme $desktop) {}
 
@@ -29,7 +27,6 @@ final class Preferences
         $preferences->choice = ThemeChoice::tryFrom((string) ($data['theme'] ?? '')) ?? ($directory === null ? ThemeChoice::Light : ThemeChoice::Automatic);
         $preferences->sidebarWidth = max(ShellLayout::MIN_SIDEBAR, min(ShellLayout::MAX_SIDEBAR, (int) ($data['sidebarWidth'] ?? ShellLayout::DEFAULT_SIDEBAR)));
         $preferences->isCollapsed = ($data['isCollapsed'] ?? false) === true;
-        $preferences->colors = max(0, (int) ($data['colors'] ?? 0)) % Poster::COUNT;
 
         return $preferences;
     }
@@ -50,6 +47,6 @@ final class Preferences
 
     public function save(): void
     {
-        $this->file?->write(['theme' => $this->choice->value, 'sidebarWidth' => $this->sidebarWidth, 'isCollapsed' => $this->isCollapsed, 'colors' => $this->colors]);
+        $this->file?->write(['theme' => $this->choice->value, 'sidebarWidth' => $this->sidebarWidth, 'isCollapsed' => $this->isCollapsed]);
     }
 }

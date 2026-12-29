@@ -76,6 +76,13 @@ final class ImageLoader
         return $this->queue !== [] || $this->undecoded !== [] || $this->active !== [];
     }
 
+    /** @param array{w:int,h:int,rows:list<string>,alpha:bool} $image */
+    public function provide(string $reference, array $image): void
+    {
+        $this->images[$reference] = $image;
+        $this->requests[$reference] = ImageRequest::Loaded;
+    }
+
     public function hasArrived(): bool
     {
         return $this->undecoded !== [];

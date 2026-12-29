@@ -37,6 +37,7 @@ final class PageLoader
         }
 
         $page = new Page($this->client, $url, $markup, $width, $this->isScripting, $referrer, $startTime, microtime(true));
+        $page->isInternal = $isInternal;
         if ($isInternal) {
             Typeface::lendToPage();
             $this->isScripting || $page->relayout();

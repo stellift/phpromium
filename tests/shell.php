@@ -26,8 +26,6 @@ use Phpromium\Shell\Session\SettingsDatabase;
 use Phpromium\Shell\Session\ThemeChoice;
 use Phpromium\Shell\Pixels;
 use Phpromium\Shell\Start\StartSites;
-use Phpromium\Shell\Start\Swatch;
-use Phpromium\Shell\Start\Poster;
 use Phpromium\Shell\Stage\Reveal;
 use Phpromium\Shell\InternalPages;
 use Phpromium\Shell\LoadingBar;
@@ -124,14 +122,26 @@ $time = 10.0;
 $motion = new Motion(true, static function () use (&$time): float {
     return $time;
 });
+$step = static function (float $seconds) use ($motion, &$time): array {
+    $time += $seconds;
+
+    return $motion->advance();
+};
 $motion->animate('x', 100, 0.2);
-$time += 0.1;
+$step(0.8);
+$check('motion starts with the first frame, however late', $motion->value('x') === 0.0);
+$step(0.04);
+$step(0.04);
 $middle = $motion->value('x');
 $check('motion eases out', $middle > 50 && $middle < 100);
 $motion->animate('x', 0, 0.2);
 $check('an interrupted motion continues from where it is', abs($motion->value('x') - $middle) < 0.001);
-$time += 5;
-$check('a late frame lands on the target once', $motion->advance() === ['x'] && $motion->value('x') === 0.0 && !$motion->isMoving() && $motion->advance() === []);
+$step(5);
+$check('a pause between frames is a small step', $motion->value('x') > 10 && $motion->isMoving());
+for ($frames = 1; $motion->isMoving(); $frames++) {
+    $step(5);
+}
+$check('motion lands on the target once', $frames === 5 && $motion->value('x') === 0.0 && $step(1) === []);
 $still = new Motion(false);
 $still->animate('x', 7);
 $check('without animations values change at once', $still->value('x') === 7.0 && !$still->isMoving());
@@ -268,7 +278,7 @@ $check('cut offers the text to the clipboard', $display->clipboard === 'zy');
 $shell->handle(['paste', 'about:phpromium']);
 $shell->pressKey($key(Key::ENTER));
 $command = $shell->takeCommand();
-$check('enter opens the pasted address', $command?->kind === CommandKind::Open && $command->url === 'about:phpromium' && !$shell->hasCommand());
+$check('enter opens the pasted address', $command?->kind === CommandKind::Open && $command->url === 'about:phpromium' && !$shell->isLeavingPage());
 $settle();
 $shell->pressKey($key(ord('B'), CONTROL | SHIFT));
 $width = $shell->viewportWidth;
@@ -362,41 +372,13 @@ $visits->add('https://a.example/one', 'One');
 $visits->add('about:phpromium', 'Home');
 $visits->add('http://user:secret@www.b.example/two', 'Two <b>');
 $visits->add('https://a.example/three', 'Three');
-$swatches = Poster::pick(Theme::light(), 0)->tiles;
-$sites = new StartSites($visits, new FaviconLoader())->markup($swatches);
+$sites = new StartSites($visits, new FaviconLoader())->markup();
 preg_match_all('/href="([^"]*)"/', $sites, $links);
 $check('recent sites come first on the start page', array_slice($links[1], 0, 3) === ['https://a.example/', 'http://www.b.example/', 'https://pt.wikipedia.org/'] && count($links[1]) === 6);
 $check('sites never show credentials', !str_contains($sites, 'secret'));
-$preferences = Preferences::load(null);
-$pages = new InternalPages(new StartSites(new Visits(), new FaviconLoader()), $preferences);
+$pages = new InternalPages(new StartSites(new Visits(), new FaviconLoader()));
 $start = $pages->find('about:phpromium');
 $check('internal pages are complete', str_contains($start, 'name=q') && str_contains($start, 'pt.wikipedia.org') && !str_contains($start . $pages->error('Failed', 'https://a.example/') . $pages->find('about:crash?https%3A%2F%2Fa.example%2F'), '{{'));
-$luminance = static function (string $color): float {
-    $linear = array_map(static fn(int $value) => $value <= 10 ? $value / 255 / 12.92 : (($value / 255 + 0.055) / 1.055) ** 2.4, sscanf($color, '#%02x%02x%02x'));
-
-    return 0.2126 * $linear[0] + 0.7152 * $linear[1] + 0.0722 * $linear[2];
-};
-$contrast = static function (string $first, string $second) use ($luminance): float {
-    [$dark, $light] = [min($luminance($first), $luminance($second)), max($luminance($first), $luminance($second))];
-
-    return ($light + 0.05) / ($dark + 0.05);
-};
-$lowest = min(array_map(static fn(Swatch $swatch) => min($contrast($swatch->color(), $swatch->ink()), $contrast($swatch->hover(), $swatch->ink()), $contrast($swatch->color(), $swatch->quietInk())), Swatch::cases()));
-$check(sprintf('every text on the poster is readable (%.2f)', $lowest), $lowest >= 4.5);
-$isClear = true;
-foreach ([Theme::light(), Theme::dark()] as $theme) {
-    for ($index = 0; $index < Poster::COUNT; $index++) {
-        $poster = Poster::pick($theme, $index);
-        [$first, $second, $third, $fourth, $fifth, $sixth] = $poster->tiles;
-        $neighbours = [
-            [$poster->ground, $poster->body], [$poster->body, $poster->band], [$poster->ground, $poster->field], [$poster->field, $poster->button], [$poster->ground, $first],
-            [$poster->field, $second], [$poster->field, $third], [$poster->button, $third], [$first, $second], [$second, $third],
-            [$first, $fourth], [$second, $fifth], [$third, $sixth], [$fourth, $fifth], [$fifth, $sixth],
-        ];
-        $isClear = $isClear && array_all($neighbours, static fn(array $pair) => $pair[0] !== $pair[1]);
-    }
-}
-$check('neighbouring tiles never share a color', $isClear);
 $tile = Mark::tile(32);
 $check('the window icon is an opaque square', count($tile) === 32 && strlen($tile[0]) === 128 && count(array_unique($tile)) > 8);
 
@@ -440,8 +422,7 @@ for ($step = 0; $step < 3; $step++) {
     $preferences->chooseNext(3);
     $cycle[] = "{$preferences->choice->value}:$preferences->theme";
 }
-$check('the theme button goes through all choices', $cycle === ['dark:dark', 'light:light', 'auto:light']);
-$preferences->chooseNext(3);
+$check('every press of the theme button changes the theme', $cycle === ['dark:dark', 'auto:light', 'dark:dark']);
 $check('the theme choice is remembered', Preferences::load("$directory/state", new DesktopTheme(null))->choice === ThemeChoice::Dark);
 array_map(unlink(...), glob("$directory/state/*"));
 array_map(rmdir(...), ["$directory/state", "$directory/dconf", $directory]);
@@ -485,7 +466,13 @@ foreach ([true, false] as $isAnimated) {
     $switch();
     $check('a second switch starts from what is on the screen', $shell->isRevealing && count(array_diff_assoc($before, $display->screen->rows)) < 80);
     $frames = $finish();
-    $check('the circle ends with the new theme and rests', $frames > 20 && !$shell->isRevealing && $display->screen->rows === $shell->compose());
+    $switch();
+    for ($slow = 0; $shell->timeUntilFrame() < INF; $slow++) {
+        $time += 0.8;
+        $shell->tick();
+    }
+    $check('slow steps still show the circle', $slow >= 8 && $display->screen->rows === $shell->compose());
+    $check('the circle ends with the new theme and rests', $frames > 20 && !$shell->isRevealing);
 }
 
 $shell = new Shell(1100, 760, false);

@@ -61,17 +61,35 @@ final class Haze
     private static function withStars(array $rows, int $width, int $height, int $top, Theme $theme): array
     {
         for ($index = 1; $index * self::STAR_SPACING < $height * 4; $index++) {
-            [$x, $y] = Sky::starPosition($index, $width, $height);
+            [$x, $y] = self::starPosition($index, $width, $height);
             if ($y < $top) {
                 continue;
             }
             foreach ([$y, $y + 1] as $line) {
                 if (isset($rows[$line]) && $x + 2 <= $width) {
-                    $rows[$line] = substr_replace($rows[$line], Sky::star($index, $theme), $x * 4, 8);
+                    $rows[$line] = substr_replace($rows[$line], self::star($index, $theme), $x * 4, 8);
                 }
             }
         }
 
         return $rows;
+    }
+
+    private static function star(int $index, Theme $theme): string
+    {
+        $brightness = (crc32("light $index") % 100 / 100) ** 3;
+        $faint = $theme->haze;
+        $bright = $theme->isDark ? $theme->ink : Theme::IRIS;
+        $color = array_map(static fn(int $channel) => (int) ($faint[$channel] + ($bright[$channel] - $faint[$channel]) * (0.15 + 0.85 * $brightness)), [0, 1, 2]);
+
+        return Theme::pixels([...$color, 1.0], self::CELL);
+    }
+
+    /** @return array{int,int} */
+    private static function starPosition(int $index, int $width, int $height): array
+    {
+        [, $across, $down] = unpack('V2', md5("star $index", true));
+
+        return [$across % max(1, intdiv($width, 2) - 1) * 2, $down % max(1, intdiv($height, 2) - 1) * 2];
     }
 }

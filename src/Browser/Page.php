@@ -28,6 +28,7 @@ final class Page
         get => $this->imageLoader->images;
     }
     public ?Node $focused = null;
+    public bool $isInternal = false;
     private bool $hasNewFonts = false;
     private int $baseVersion = -1;
     private ?string $baseReference = null;
