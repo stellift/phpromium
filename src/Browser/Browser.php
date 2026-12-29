@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Phpromium\Browser;
 
+use Phpromium\Css\InteractionState;
 use Phpromium\Css\Viewport;
 use Phpromium\Dom\FormControl;
 use Phpromium\Dom\Node;
@@ -30,6 +31,8 @@ final class Browser
     private const LEFT_BUTTON = 1;
     private const WHEEL_UP = 4;
     private const WHEEL_DOWN = 5;
+    private const WHEEL_LEFT = 6;
+    private const WHEEL_RIGHT = 7;
     private const BACK_BUTTON = 8;
     private const FORWARD_BUTTON = 9;
 
@@ -70,9 +73,10 @@ final class Browser
     {
         $this->navigate(new Request($url));
         $deadline = microtime(true) + self::SCREENSHOT_TIMEOUT;
-        while (microtime(true) < $deadline && $this->page->loadNextImage());
+        $this->page->loadImages($deadline);
         $this->scripts?->settle(self::SCRIPT_SETTLE_TIME);
         $this->page->refresh();
+        $this->page->loadImages($deadline);
         $this->scrollToAnchor();
         $start = microtime(true);
         $this->paint();
@@ -105,8 +109,8 @@ final class Browser
             $isDirty = $this->processEvents($hasPendingImages ? 0 : min(self::IDLE_WAIT, $this->scripts?->timeUntilNextTask() ?? INF));
             $isDirty = $this->runScripts() || $isDirty;
             if (!$isDirty) {
-                $hasPendingImages = $this->page->loadNextImage();
-                $hasNewImages = $hasNewImages || $hasPendingImages;
+                $hasPendingImages = $this->page->loadNextImage($this->scroll);
+                $hasNewImages = $this->page->takeNewResources() || $hasNewImages;
             }
             if ($hasNewImages && (!$hasPendingImages || microtime(true) - $lastRepaint > self::IMAGE_REPAINT_INTERVAL)) {
                 $this->page->relayout();
@@ -191,6 +195,8 @@ final class Browser
             $this->paint();
         }
         $this->focused = null;
+        InteractionState::focus(null);
+        InteractionState::hover(null);
         $this->scripts = null;
         $this->page = $this->loader->load($request, $this->width);
         if ($isNewEntry) {
@@ -365,6 +371,7 @@ final class Browser
     private function focus(Node $field): void
     {
         $this->focused = $field;
+        InteractionState::focus($field);
         $field->setAttribute('data-foco', '');
         $this->dispatch($field, 'focus');
     }
@@ -374,6 +381,7 @@ final class Browser
         $this->toolbar->blur();
         $field = $this->focused;
         $this->focused = null;
+        InteractionState::focus(null);
         if ($field !== null) {
             $field->removeAttribute('data-foco');
             $this->dispatch($field, 'blur');
@@ -384,12 +392,30 @@ final class Browser
     {
         match ($button) {
             self::LEFT_BUTTON => $y < Toolbar::HEIGHT ? $this->clickToolbar($x) : $this->clickPage($x, $y - Toolbar::HEIGHT),
-            self::WHEEL_UP => $this->scrollBy(-self::WHEEL_STEP),
-            self::WHEEL_DOWN => $this->scrollBy(self::WHEEL_STEP),
+            self::WHEEL_UP => $this->turnWheel($x, $y, 0, -self::WHEEL_STEP),
+            self::WHEEL_DOWN => $this->turnWheel($x, $y, 0, self::WHEEL_STEP),
+            self::WHEEL_LEFT => $this->turnWheel($x, $y, -self::WHEEL_STEP, 0),
+            self::WHEEL_RIGHT => $this->turnWheel($x, $y, self::WHEEL_STEP, 0),
             self::BACK_BUTTON => $this->travel(-1),
             self::FORWARD_BUTTON => $this->travel(1),
             default => null,
         };
+    }
+
+    private function turnWheel(int $x, int $y, float $dx, float $dy): void
+    {
+        $target = $y < Toolbar::HEIGHT ? null : $this->nodeAt($x, $y - Toolbar::HEIGHT);
+        $scroller = $target === null ? null : $this->page->layout->scrollInnermost($target, $dx, $dy);
+        if ($scroller === null) {
+            $this->scrollBy($dy);
+        } else {
+            $this->dispatch($scroller, 'scroll');
+        }
+    }
+
+    private function nodeAt(int $x, int $y): Node
+    {
+        return HitTester::find($this->page->layout->items, $x, $y + $this->scroll, $this->scroll) ?? $this->page->root();
     }
 
     private function clickToolbar(int $x): void
@@ -406,7 +432,7 @@ final class Browser
     private function clickPage(int $x, int $y): void
     {
         $page = $this->page;
-        $target = HitTester::find($page->layout->items, $x, $y + $this->scroll) ?? $page->root();
+        $target = $this->nodeAt($x, $y);
         $position = ['clientX' => $x, 'clientY' => $y, 'pageX' => $x, 'pageY' => $y + (int) $this->scroll, 'button' => 0];
         $this->dispatch($target, 'mousedown', $position);
         $this->blur();
@@ -416,7 +442,7 @@ final class Browser
             $this->activate($target);
         }
         if ($page === $this->page) {
-            $page->relayout();
+            $page->refresh();
         }
     }
 

@@ -70,7 +70,7 @@ final class Toolbar
     public function paint(Canvas $canvas, History $history): void
     {
         $font = Font::get('sans');
-        $canvas->clipTop = 0;
+        $canvas->resetState();
         $canvas->fillRect(0, 0, $canvas->width, self::HEIGHT, self::BACKGROUND);
         $canvas->fillRect(0, self::HEIGHT - 1, $canvas->width, 1, self::SEPARATOR);
         $canvas->drawText(12, 27, '←', $font, 20, $history->canMove(-1) ? self::ENABLED : self::DISABLED);

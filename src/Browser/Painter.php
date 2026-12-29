@@ -6,11 +6,11 @@ namespace Phpromium\Browser;
 
 use Phpromium\Css\Color;
 use Phpromium\Graphics\Canvas;
-use Phpromium\Layout\Display\DisplayItem;
-use Phpromium\Layout\Display\ImageItem;
-use Phpromium\Layout\Display\RectangleItem;
-use Phpromium\Layout\Display\TextDecoration;
-use Phpromium\Layout\Display\TextItem;
+use Phpromium\Paint\BoxDecorationPainter;
+use Phpromium\Paint\DisplayIndex;
+use Phpromium\Paint\DisplayListPainter;
+use Phpromium\Paint\ScrollView;
+use Phpromium\Paint\Style\BoxDecoration;
 
 final class Painter
 {
@@ -23,56 +23,52 @@ final class Painter
 
     public function paint(Page $page, float $scroll): void
     {
-        $canvas = $this->canvas;
-        $canvas->clipTop = $this->top;
-        $canvas->fillRect(0, $this->top, $canvas->width, $canvas->height, self::WHITE);
-        $canvas->fillRect(0, $this->top, $canvas->width, $canvas->height, self::background($page));
-        $offset = $this->top - $scroll;
-        foreach ($page->layout->items as $item) {
-            $y = $item->y + $offset;
-            if ($item->isVisible() && $y <= $canvas->height && $y + $item->height >= $this->top) {
-                $this->paintItem($page, $item, $offset);
-            }
+        $collectsCycles = gc_enabled();
+        gc_disable();
+        $this->paintPage($page, $scroll);
+        if ($collectsCycles) {
+            gc_enable();
         }
+    }
+
+    private function paintPage(Page $page, float $scroll): void
+    {
+        $canvas = $this->canvas;
+        $canvas->resetState($this->top);
+        $view = new ScrollView($this->top, $scroll, $canvas->height - $this->top);
+        $this->paintCanvasBackground($page, $view);
+        $items = $page->layout->items;
+        (new DisplayListPainter($canvas, $page->images, $page->url, $view))->paint($items, 0, count($items), DisplayIndex::of($page->layout));
+        $canvas->resetState($this->top);
         $this->paintScrollbar($page->layout->height, $scroll);
     }
 
-    private function paintItem(Page $page, DisplayItem $item, float $offset): void
+    private function paintCanvasBackground(Page $page, ScrollView $view): void
     {
-        match (true) {
-            $item instanceof TextItem => $this->paintText($item, $offset),
-            $item instanceof RectangleItem => $this->canvas->fillRect($item->x, $item->y + $offset, $item->width, $item->height, $item->color),
-            $item instanceof ImageItem => $this->paintImage($page, $item, $offset),
-        };
-    }
-
-    private static function background(Page $page): array
-    {
+        $canvas = $this->canvas;
+        $canvas->fillRect(0, $this->top, $canvas->width, $canvas->height, self::WHITE);
         $html = $page->root();
         foreach ([$html, $html->find('body')] as $node) {
             $color = Color::parse($node?->style['background-color'] ?? '');
-            if ($color !== null && $color[3] > 0) {
-                return $color;
+            $decoration = $node === null ? null : BoxDecoration::ofCanvas($node->style);
+            if ($decoration === null && ($color === null || $color[3] <= 0)) {
+                continue;
             }
+            $canvas->fillRect(0, $this->top, $canvas->width, $canvas->height, $color ?? self::WHITE);
+            if ($decoration !== null) {
+                $this->paintCanvasLayers($page, $decoration, $view);
+            }
+            return;
         }
-
-        return self::WHITE;
     }
 
-    private function paintImage(Page $page, ImageItem $item, float $offset): void
+    private function paintCanvasLayers(Page $page, BoxDecoration $decoration, ScrollView $view): void
     {
-        $source = $item->node->attribute('src');
-        $this->canvas->drawImage($item->x, $item->y + $offset, $item->width, $item->height, $page->images[$source], md5($page->baseUrl . $source));
-    }
-
-    private function paintText(TextItem $item, float $offset): void
-    {
-        $baseline = round($item->baseline + $offset);
-        $this->canvas->drawText($item->x, $baseline, $item->text, $item->font, $item->size, $item->color);
-        if ($item->decoration !== TextDecoration::None) {
-            $y = $item->decoration === TextDecoration::Underline ? $baseline + max(1, round($item->size * 0.1)) : $baseline - round($item->size * 0.3);
-            $this->canvas->fillRect($item->x, $y, $item->width, max(1, round($item->size / 16)), $item->color);
-        }
+        $canvas = $this->canvas;
+        $boxes = new BoxDecorationPainter($canvas, $page->images, $page->url);
+        $height = max($page->layout->height, $canvas->height - $this->top);
+        $shape = $boxes->shape(null, 0, $view->offset, $canvas->width, $height);
+        $boxes->paintLayers($decoration, $shape, [0.0, $view->offset, (float) $canvas->width, $height]);
     }
 
     private function paintScrollbar(float $contentHeight, float $scroll): void
