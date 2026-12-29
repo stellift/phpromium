@@ -21,6 +21,10 @@ class FontFaceSet extends EventTarget {
   forEach(callback, self) { this.#faces.forEach(face => callback.call(self, face, face, this)); }
   [Symbol.iterator]() { return this.#faces.values(); }
 }
+const mediaQueries = new Set();
+const updateMediaQueries = () => mediaQueries.forEach(update => update());
+native.observeMedia(updateMediaQueries);
+window.addEventListener('resize', updateMediaQueries);
 class MediaQueryList extends EventTarget {
   #media;
   #matches;
@@ -29,7 +33,7 @@ class MediaQueryList extends EventTarget {
     super();
     this.#media = String(media);
     this.#matches = native.matchesMedia(this.#media);
-    window.addEventListener('resize', () => this.#update());
+    mediaQueries.add(() => this.#update());
   }
   get media() { return this.#media; }
   get matches() { return this.#matches; }

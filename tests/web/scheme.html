@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<style>#box { color: red } @media (prefers-color-scheme: dark) { #box { color: blue } }</style>
+<div id="box">box</div><div id="log"></div><div id="style"></div>
+<script>
+const query = matchMedia('(prefers-color-scheme: dark)');
+const log = document.getElementById('log');
+log.textContent = query.matches;
+query.addEventListener('change', event => { log.textContent += ` listener:${event.matches}:${event instanceof MediaQueryListEvent}:${event.media}`; });
+query.onchange = event => {
+  log.textContent += ` property:${event.matches}`;
+  document.getElementById('style').textContent = getComputedStyle(document.getElementById('box')).color;
+};
+query.addListener(event => { log.textContent += ` legacy:${event.matches}`; });
+matchMedia('(min-width: 1px)').onchange = () => { log.textContent += ' wrong'; };
+</script>

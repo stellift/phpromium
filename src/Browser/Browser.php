@@ -158,7 +158,7 @@ final class Browser
                 $this->isRunning && $this->reload();
                 continue;
             }
-            $hasInput = $this->followViewport() || $hasInput || $this->hasNewPage;
+            $hasInput = $this->followViewport() || $this->followColorScheme() || $hasInput || $this->hasNewPage;
             $this->hasNewPage = false;
             $hasPendingImages = $this->page->loadArrivedImages($this->scroll, self::IMAGE_TIME);
             $hasNewImages = $this->page->takeNewResources() || $hasNewImages;

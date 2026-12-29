@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Phpromium\Browser\Browser;
+use Phpromium\Css\ColorScheme;
 use Phpromium\Css\Length;
 use Phpromium\Net\Request;
 use Phpromium\Net\Url;
@@ -114,6 +115,21 @@ $check('location navega', $read('page')->url === 'about:phpromium');
 
 $call('navigate', new Request('file://' . __DIR__ . '/web/names.html'));
 $check('ids and names are globals', $node('result')->textContent() === 'DIV object true|IMG|undefined|own|undefined|2|undefined|DIV true false|gone');
+
+$call('navigate', new Request('file://' . __DIR__ . '/web/scheme.html'));
+$check('matchMedia in light', $node('log')->textContent() === 'false');
+$box = $node('box');
+$check('page in light', $box->style['color'] === 'red');
+ColorScheme::set('dark');
+$call('applyColorScheme');
+$check('a new color scheme changes the page', $box->style['color'] === 'blue' && $node('box') === $box);
+$call('update');
+$check('matchMedia announces the new scheme', $node('log')->textContent() === 'false property:true listener:true:true:(prefers-color-scheme: dark) legacy:true');
+$check('a script sees the new style', $node('style')->textContent() === 'blue');
+$call('navigate', new Request('file://' . __DIR__ . '/web/scheme.html'));
+$check('matchMedia in dark', $node('log')->textContent() === 'true' && $node('box')->style['color'] === 'blue');
+ColorScheme::set('light');
+$call('applyColorScheme');
 
 $call('navigate', new Request('file://' . __DIR__ . '/web/scroller.html'));
 $call('press', 5, 50, 60);

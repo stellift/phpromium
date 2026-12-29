@@ -89,6 +89,8 @@ final class ScriptHost
     private bool $isReportingError = false;
     /** @var ?Closure():void */
     public ?Closure $onBusy = null;
+    /** @var ?Closure():void */
+    public ?Closure $onMediaChange = null;
     private float $nextBreath = 0;
 
     public function __construct(public readonly Page $page, public readonly History $history, public readonly StorageAreas $storage = new StorageAreas())
@@ -474,6 +476,13 @@ final class ScriptHost
     {
         $this->scheduleEvent($scroller, 'scroll');
         $this->renderingObservers->isActive() && $this->frames->schedule();
+    }
+
+    public function applyColorScheme(): void
+    {
+        $this->refreshLayout();
+        $this->page->applyColorScheme();
+        $this->onMediaChange === null || $this->guard($this->onMediaChange);
     }
 
     public function invalidateLayout(): void

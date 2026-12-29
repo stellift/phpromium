@@ -28,6 +28,9 @@ final class NativeBindings extends Bindings
             $timings->resources = [];
         });
         $this->method($native, 'browserVersion', 0, static fn() => UserAgent::PRODUCT);
+        $this->method($native, 'observeMedia', 1, function (mixed $self, array $arguments): void {
+            $this->host->onMediaChange = fn() => $this->engine->call($arguments[0], null, []);
+        });
         $this->method($native, 'matchesMedia', 1, fn(mixed $self, array $arguments) => MediaQuery::matches($this->string($arguments[0])));
         $this->method($native, 'textWidth', 3, fn(mixed $self, array $arguments) => $this->textWidth($this->string($arguments[0]), $this->string($arguments[1]), (float) $this->number($arguments[2])));
     }
