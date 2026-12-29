@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Phpromium\Paint\Style;
 
+use Phpromium\Css\CssString;
 use Phpromium\Css\Splitter;
 
 final class BackgroundLayer
@@ -91,7 +92,7 @@ final class BackgroundLayer
 
     private static function parseUrl(string $image): ?string
     {
-        return preg_match('/^url\(\s*(["\']?)(.*?)\1\s*\)$/is', $image, $match) && $match[2] !== '' ? $match[2] : null;
+        return preg_match('/^url\(\s*(["\']?)(.*?)\1\s*\)$/is', $image, $match) && $match[2] !== '' ? CssString::unescape($match[2]) : null;
     }
 
     /** @return array{string,string} */
