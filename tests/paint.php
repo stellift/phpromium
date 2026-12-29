@@ -16,6 +16,7 @@ use Phpromium\Graphics\Emoji\ColorTable;
 use Phpromium\Graphics\Emoji\EmojiFont;
 use Phpromium\Graphics\FaceTraits;
 use Phpromium\Graphics\Font;
+use Phpromium\Graphics\FontTables;
 use Phpromium\Graphics\OpenTypeFile;
 use Phpromium\Graphics\WebFace;
 use Phpromium\Graphics\WebFontRegistry;
@@ -354,6 +355,31 @@ foreach (['condensed' => 'bold.otf', 'normal' => 'serif.ttf', 'expanded' => 'var
 }
 $widthOf = static fn(string $stretch): float => $flexible(['font-families' => 'Widths', 'font-stretch' => $stretch])->width('A', 100);
 $check('font-stretch picks the face', $isClose($widthOf('expanded'), 40) && $isClose($widthOf('normal'), $widths('serif.ttf', 'A') * 100) && $isClose($widthOf('60%'), $widths('bold.otf', 'A') * 100));
+
+$static = static function (float $width, float $stretch) use ($fontData, $variable): OpenTypeFile {
+    $tables = array_diff_key(FontTables::read($fontData('variable.ttf')), ['fvar' => 1, 'gvar' => 1, 'avar' => 1, 'HVAR' => 1]);
+    $tables['hmtx'] = pack('n*', 400, 0, 250, 0, (int) ($width * $variable->unitsPerEm), 100, 300, 50, 1000, 0, 1000, 0, 1000, 500);
+    $tables['STAT'] = pack('NnnNnNn', 0x10001, 8, 1, 20, 1, 28, 2) . 'wdth' . pack('nn', 256, 0) . pack('nnnnnN', 2, 1, 0, 0, 256, (int) ($stretch * 0x10000));
+    $offset = 12 + 16 * count($tables);
+    $directory = $body = '';
+    foreach ($tables as $tag => $table) {
+        $directory .= $tag . pack('N3', 0, $offset + strlen($body), strlen($table));
+        $body .= $table . str_repeat("\0", -strlen($table) & 3);
+    }
+
+    return new OpenTypeFile(pack('Nn4', 0x10000, count($tables), 0, 0, 0) . $directory . $body);
+};
+$check('static design position', $static(0.3, 62.5)->designPosition() === ['wdth' => 62.5] && $variable->designPosition() === []);
+foreach ([[0.31, 50, 'ultra-condensed'], [0.3, 25, 'ultra-condensed'], [0.35, 75, 'condensed'], [0.4, 100, 'normal'], [0.5, 125, 'expanded']] as [$width, $stretch, $keyword]) {
+    WebFontRegistry::add('Statics', new WebFace($static($width, $stretch), FaceTraits::fromDescriptors('400', 'normal', $keyword)));
+}
+$staticWidth = static fn(array $style): float => round($flexible(['font-families' => 'Statics'] + $style)->width('A', 100), 3);
+$check('stretch picks among static faces', $staticWidth([]) === 40.0 && $staticWidth(['font-stretch' => 'condensed']) === 35.0 && $staticWidth(['font-stretch' => '150%']) === 50.0);
+$check('wdth setting picks among static faces', $staticWidth(['font-variation-settings' => '"ROND" 0, "wdth" 75']) === 35.0);
+$check('equal descriptors are told apart by the file', $staticWidth(['font-variation-settings' => '"wdth" 25']) === 30.0 && $staticWidth(['font-variation-settings' => '"wdth" 50']) === 31.0);
+WebFontRegistry::add('Mixed', new WebFace($variable, FaceTraits::fromDescriptors('400 900', 'normal', '50% 100%')));
+WebFontRegistry::add('Mixed', new WebFace($static(0.9, 125), FaceTraits::fromDescriptors('400', 'normal', 'expanded')));
+$check('variable face keeps its own axis', $isClose($flexible(['font-families' => 'Mixed', 'font-variation-settings' => '"wdth" 125'])->width('A', 100), 40));
 
 $canvas = new Canvas(40, 30);
 $canvas->drawText(2, 20, 'A', $flexible(), 10, [0, 0, 0, 1.0]);
