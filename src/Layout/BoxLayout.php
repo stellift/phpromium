@@ -9,6 +9,7 @@ use Phpromium\Layout\Fragment\BoxFragment;
 use Phpromium\Layout\Grid\GridFormatter;
 use Phpromium\Layout\Grid\TrackContribution;
 use Phpromium\Layout\Inline\InlineFormatter;
+use Phpromium\Layout\Inline\InlineMetrics;
 use Phpromium\Layout\Inline\LineClamp;
 use Phpromium\Layout\Table\TableFormatter;
 
@@ -54,7 +55,7 @@ final class BoxLayout
         $size = HeightRange::resolve($box, $constraints, $this->context->sizer, $fragment->width, $edges);
         $space = $size->contentSpace($fragment, $constraints);
         $fragment->hasDefiniteHeight = $space->percentageHeight !== null;
-        $natural = $this->formatContent($fragment, $space, $constraints) + $edges->vertical;
+        $natural = max($this->formatContent($fragment, $space, $constraints), self::markerHeight($box)) + $edges->vertical;
         $fragment->naturalHeight = $natural;
         $fragment->height = $size->apply($box, $natural);
         if ($box->node->tag === 'button' && !$box->isAnonymous && $box->display !== 'flex' && $box->display !== 'inline-flex') {
@@ -63,6 +64,11 @@ final class BoxLayout
         }
 
         return $fragment;
+    }
+
+    private static function markerHeight(Box $box): float
+    {
+        return $box->display === 'list-item' && ($box->style['list-style-type'] ?? 'none') !== 'none' ? InlineMetrics::of($box)->lineHeight : 0.0;
     }
 
     private function createFragment(Box $box, Constraints $constraints): BoxFragment
