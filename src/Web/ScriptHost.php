@@ -8,6 +8,7 @@ use Closure;
 use Phpromium\Browser\History;
 use Phpromium\Browser\Page;
 use Phpromium\Dom\Node;
+use Phpromium\Js\Bytecode\Background\BackgroundCompiler;
 use Phpromium\Js\Engine;
 use Phpromium\Js\Runtime\Inspector;
 use Phpromium\Js\Runtime\JsError;
@@ -101,7 +102,7 @@ final class ScriptHost
             fwrite(STDERR, "js $level: $message\n");
         }, self::TASK_TIME_LIMIT);
         $this->engine->onUncaught = $this->reportToWindow(...);
-        $this->engine->onInterrupt = $this->keepAlive(...);
+        $this->engine->onInterrupt = BackgroundCompiler::$onWait = $this->keepAlive(...);
         $this->engine->onUnhandledRejection = $this->reportRejection(...);
         $this->interfaces = new InterfaceRegistry($this->engine);
         $this->exceptions = new DomExceptions($this->engine, $this->interfaces);

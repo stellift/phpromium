@@ -94,7 +94,9 @@ final class ModuleLoader
         if ($local !== null) {
             $this->receive($load, $url, $local);
         } else {
-            $this->host->fetchResource($url, 'script')->whenDone(fn(Transfer $transfer) => $this->host->tasks->schedule(fn() => $this->receive($load, $url, $transfer->response), 0));
+            $transfer = $this->host->fetchResource($url, 'script');
+            $transfer->whenDone(static fn(Transfer $transfer) => ScriptCompilation::start($transfer, true));
+            $transfer->whenDone(fn(Transfer $transfer) => $this->host->tasks->schedule(fn() => $this->receive($load, $url, $transfer->response), 0));
         }
 
         return $load;

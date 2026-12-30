@@ -10,6 +10,7 @@ use Phpromium\Net\Request;
 use Phpromium\Net\Response;
 use Phpromium\Net\Transfer;
 use Phpromium\Net\Url;
+use Phpromium\Web\Scripts\ScriptCompilation;
 
 final class ResourceLoader
 {
@@ -56,7 +57,11 @@ final class ResourceLoader
     {
         preg_match_all('~<(?:script\b[^>]*?\ssrc|link\b(?=[^>]*?\srel\s*=\s*["\']?stylesheet\b)[^>]*?\shref)\s*=\s*(?:"([^"]+)"|\'([^\']+)\'|([^\s>"\']+))~i', $markup, $matches, PREG_SET_ORDER | PREG_UNMATCHED_AS_NULL);
         foreach ($matches as $match) {
-            $this->start($baseUrl, html_entity_decode($match[1] ?? $match[2] ?? $match[3]));
+            $transfer = $this->start($baseUrl, html_entity_decode($match[1] ?? $match[2] ?? $match[3]));
+            if (stripos($match[0], '<script') === 0) {
+                $isModule = preg_match('~\stype\s*=\s*["\']?module\b~i', $match[0]) === 1;
+                $transfer->whenDone(static fn(Transfer $transfer) => ScriptCompilation::start($transfer, $isModule));
+            }
         }
     }
 }

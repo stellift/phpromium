@@ -6,6 +6,7 @@ namespace Phpromium;
 
 use Phpromium\Browser\Browser;
 use Phpromium\Browser\PageLoader;
+use Phpromium\Js\Bytecode\Background\BackgroundCompiler;
 use Phpromium\Js\Jit\TierManager;
 use Phpromium\Js\Shell as ScriptShell;
 use Phpromium\Net\Url;
@@ -115,6 +116,9 @@ final class Cli
         }
         $width = max(self::MIN_WIDTH, (int) $this->width);
         $height = max(self::MIN_HEIGHT, (int) $this->height);
+        if ($this->isScripting) {
+            BackgroundCompiler::start();
+        }
         if ($this->screenshot !== null) {
             $shell = $this->isWholeWindow ? new Shell($width, $height, false, new Motion(false), $this->preferences(null), buttons: $this->hasSystemFrame ? null : DesktopButtons::locate()) : null;
             (new Browser($width, $height, $this->isScripting, $shell))->screenshot($this->url(), $this->screenshot);

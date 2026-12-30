@@ -12,16 +12,30 @@ use Phpromium\Web\ScriptHost;
 
 final class ClassicScript implements LoadingScript
 {
-    public function __construct(private readonly ScriptHost $host, private readonly Node $element, private readonly Transfer $transfer) {}
+    private const POLL_INTERVAL = 0.005;
+
+    public function __construct(private readonly ScriptHost $host, private readonly Node $element, private readonly Transfer $transfer)
+    {
+        $transfer->whenDone(static fn(Transfer $transfer) => ScriptCompilation::start($transfer, false));
+    }
 
     public function isReady(): bool
     {
-        return $this->transfer->isDone();
+        return $this->transfer->isDone() && !ScriptCompilation::isRunning($this->transfer);
     }
 
     public function whenReady(Closure $listener): void
     {
-        $this->transfer->whenDone(static fn() => $listener());
+        $this->transfer->whenDone(fn() => $this->waitForCompilation($listener));
+    }
+
+    private function waitForCompilation(Closure $listener): void
+    {
+        if ($this->isReady()) {
+            $listener();
+        } else {
+            $this->host->tasks->schedule(fn() => $this->waitForCompilation($listener), self::POLL_INTERVAL);
+        }
     }
 
     public function run(): void
