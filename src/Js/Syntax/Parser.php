@@ -66,11 +66,11 @@ final class Parser
     {
         $start = $function->parametersStart;
         $parser = new self($source, $start, $source->functions()[$start]->end);
-        $source->take($start);
         $parser->function = $function->outerScope->function;
         $parser->scope = $function->outerScope;
         $parser->deferredFunction = $function;
         $function->isArrow() ? $parser->parseArrowRest($function, $start) : $parser->parseFunctionRest($function, $start);
+        $source->take($start);
     }
 
     private function next(): Token
