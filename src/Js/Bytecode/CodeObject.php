@@ -70,6 +70,10 @@ final class CodeObject
         if ($this->instructions !== null) {
             return;
         }
+        $precompiled = $this->stored === null ? $this->literal->takePrecompiled() : null;
+        if ($precompiled !== null) {
+            $this->adopt(...$precompiled);
+        }
         if ($this->stored !== null) {
             [$this->instructions, $this->registerCount, $this->calleeNames, $this->templates, $this->literals, $this->constants] = $this->stored->read();
             foreach ($this->replacements as [$old, $new, $copy]) {
@@ -97,6 +101,28 @@ final class CodeObject
                 $child->storage = $this->storage;
             }
         }
+    }
+
+    private function adopt(CodeObject $compiled, string $bytecode): void
+    {
+        $offset = $this->storage->length;
+        $this->storage->append($bytecode);
+        $this->literal->adopt($compiled->literal);
+        $this->stored = $compiled->stored->moveTo($this->storage, $offset);
+        $this->children = $pending = $compiled->children;
+        while ($pending !== []) {
+            $code = array_pop($pending);
+            $code->storage = $this->storage;
+            $code->stored = $code->stored?->moveTo($this->storage, $offset);
+            $code->literal->moveTo($this->literal->source);
+            array_push($pending, ...$code->children);
+        }
+    }
+
+    public function discardBytecode(): void
+    {
+        $this->instructions = null;
+        $this->initialRegisters = $this->constants = $this->calleeNames = $this->templates = $this->literals = $this->feedback = [];
     }
 
     public function isStorable(): bool

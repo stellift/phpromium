@@ -26,6 +26,11 @@ final class StoredBytecode
         [$this->storage, $this->offset, $this->length] = $data;
     }
 
+    public function moveTo(BytecodeStorage $storage, int $distance): self
+    {
+        return new self($storage, $this->offset + $distance, $this->length);
+    }
+
     public function bytes(): string
     {
         return $this->storage->read($this->offset, $this->length);

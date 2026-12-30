@@ -107,9 +107,14 @@ final class Engine
         return new ScriptFunction($this, $code, null);
     }
 
+    public static function moduleSource(string $source): string
+    {
+        return $source . self::MODULE_MARK;
+    }
+
     public function compileModule(string $source): CodeObject
     {
-        $source .= self::MODULE_MARK;
+        $source = self::moduleSource($source);
 
         return $this->load($source, true, fn() => Parser::parseModule($source, $this->parsesLazily));
     }

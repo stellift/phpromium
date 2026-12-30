@@ -13,6 +13,7 @@ final class BytecodeStorage
     private const WORTHWHILE_GROWTH = 0.02;
 
     public int $length = 0;
+    public bool $isTemporary = false;
     private int $addedCount = 0;
     private int $savedLength = 0;
     /** @var list<CodeObject> */
@@ -58,6 +59,11 @@ final class BytecodeStorage
             : stream_get_contents($this->added, $length, $offset - $this->savedLength);
     }
 
+    public function bytes(): string
+    {
+        return $this->read(0, $this->length);
+    }
+
     /** @param resource $target */
     public function copyTo($target): void
     {
@@ -73,8 +79,8 @@ final class BytecodeStorage
 
     public function isWorthSaving(): bool
     {
-        return $this->savedLength === 0
-            ? $this->addedCount > 0
+        return $this->savedLength === 0 || $this->isTemporary
+            ? $this->length > 0
             : $this->addedCount >= self::WORTHWHILE_FUNCTIONS && $this->length - $this->savedLength >= $this->savedLength * self::WORTHWHILE_GROWTH;
     }
 

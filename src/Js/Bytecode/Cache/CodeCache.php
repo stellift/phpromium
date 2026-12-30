@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Phpromium\Js\Bytecode\Cache;
 
+use Phpromium\Js\Bytecode\Background\BackgroundCompiler;
 use Phpromium\Js\Bytecode\CodeObject;
 use Phpromium\Js\Syntax\ScriptSource;
 
@@ -36,7 +37,25 @@ final class CodeCache
             $this->used[] = [$source, $code, null];
         }
 
-        return $code ?? ($this->isCacheable($source) ? $this->findSimilar($source) : null);
+        return $code ?? ($this->isCacheable($source) ? $this->findSimilar($source) ?? $this->findPrecompiled($source) : null);
+    }
+
+    public function isKnown(string $source): bool
+    {
+        $known = $this->store->has($source) ? null : $this->store->similarSource($source);
+
+        return $this->store->has($source) || ($known !== null && ScriptDifference::between($known, $source) !== null);
+    }
+
+    private function findPrecompiled(string $source): ?CodeObject
+    {
+        $code = BackgroundCompiler::shared()?->take($source);
+        if ($code !== null) {
+            $code->storage->isTemporary = true;
+            $this->used[] = [$source, $code, null];
+        }
+
+        return $code;
     }
 
     private function findSimilar(string $source): ?CodeObject

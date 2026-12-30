@@ -17,7 +17,7 @@ final class CodeStore
     private const START_LENGTH = 64;
 
     private const COMPILED_FROM = [
-        '.', 'Bytecode', 'Bytecode/Cache', 'Syntax', 'Runtime', 'Jit', 'Jit/Codegen', 'Jit/Deoptimizer', 'Jit/Maglev', 'Jit/Maglev/Ir', 'Jit/Zend',
+        '.', 'Bytecode', 'Bytecode/Cache', 'Bytecode/Background', 'Syntax', 'Runtime', 'Jit', 'Jit/Codegen', 'Jit/Deoptimizer', 'Jit/Maglev', 'Jit/Maglev/Ir', 'Jit/Zend',
     ];
     private ?string $version = null;
 
