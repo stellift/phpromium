@@ -179,13 +179,17 @@ final class CodeObject
 
     public function __serialize(): array
     {
-        return [$this->literal, $this->children, $this->storage, $this->stored, $this->storedNatives];
+        return [$this->literal, $this->children, $this->storage, $this->stored, $this->storedNatives, $this->hotness > TierManager::WARM];
     }
 
     public function __unserialize(array $data): void
     {
-        [$this->literal, $this->children, $this->storage, $this->stored, $this->storedNatives] = $data;
-        $this->hotness = $this->storedNatives === [] ? 0 : TierManager::HOT;
+        [$this->literal, $this->children, $this->storage, $this->stored, $this->storedNatives, $wasWarm] = $data;
+        $this->hotness = match (true) {
+            $this->storedNatives !== [] => TierManager::HOT,
+            $wasWarm => TierManager::HOT - TierManager::WARM,
+            default => 0,
+        };
         $this->isPlain = !$this->literal->isAsync && !$this->literal->isGenerator && !$this->literal->isClassConstructor();
     }
 

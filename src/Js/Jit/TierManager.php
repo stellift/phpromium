@@ -12,7 +12,8 @@ use Phpromium\Js\Jit\Php\PhpTier;
 
 final class TierManager
 {
-    public const HOT = 1000;
+    public const HOT = 3000;
+    public const WARM = 1000;
     public const CALL_WEIGHT = 4;
     private const MAX_DEOPTIMIZATIONS = 8;
     private const MAX_INSTRUCTIONS = 5000;
