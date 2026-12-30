@@ -49,6 +49,8 @@ final class CodeObject
     /** @var array<int|string,StoredBytecode> machine code by loop offset or name of the entry */
     public array $storedNatives = [];
     private int $hotnessAtLastRelease = 0;
+    /** @var list<array{LiteralTemplate|string,LiteralTemplate|string,int}> old constant, new one and which of the copies */
+    private array $replacements = [];
 
     public readonly bool $isPlain;
 
@@ -70,13 +72,17 @@ final class CodeObject
         }
         if ($this->stored !== null) {
             [$this->instructions, $this->registerCount, $this->calleeNames, $this->templates, $this->literals, $this->constants] = $this->stored->read();
+            foreach ($this->replacements as [$old, $new, $copy]) {
+                $positions = $this->positionsOf($old);
+                $this->write($positions[$copy], $new);
+            }
         } else {
             $this->literal->ensureParsed();
             BytecodeGenerator::generate($this);
             $this->literal->releaseSyntax();
             $this->store();
         }
-        $this->initialRegisters = $this->registerCount === 0 ? [] : [...array_fill(0, $this->registerCount - count($this->constants), null), ...$this->constants];
+        $this->initialRegisters = $this->createRegisters();
         if ($this->feedback === []) {
             $this->feedback = array_fill(0, count($this->instructions), Feedback::NONE);
         }
@@ -108,28 +114,56 @@ final class CodeObject
     /** @return bool false if a constant is missing or the code does not use the old one as often as expected */
     public function replaceConstant(LiteralTemplate|string|null $old, LiteralTemplate|string|null $new, int $copy, int $copyCount): bool
     {
-        $this->ensureBytecode();
-        $isText = is_string($old) && is_string($new);
-        $constants = $isText ? array_keys($this->constants, $old, true) : [];
-        $positions = $isText
-            ? array_keys(array_filter($this->instructions, static fn(array $instruction) => $instruction[0] === Op::LOAD_CONST && $instruction[2] === $old))
-            : array_keys(array_map(serialize(...), $this->literals), serialize($old), true);
-        if (count($constants) + count($positions) !== $copyCount || ($constants !== [] && $positions !== []) || (!$isText && !$new instanceof LiteralTemplate)) {
+        if ($old === null || $new === null || is_string($old) !== is_string($new)) {
             return false;
         }
-        if ($constants !== []) {
-            $this->constants[$constants[$copy]] = $new;
-            $this->initialRegisters[$this->registerCount - count($this->constants) + $constants[$copy]] = $new;
-        } elseif ($isText) {
-            $this->instructions[$positions[$copy]][2] = $new;
-        } else {
-            $this->literals[$positions[$copy]] = $new;
+        $this->ensureBytecode();
+        $positions = $this->positionsOf($old);
+        if (count($positions) !== $copyCount || count(array_unique(array_column($positions, 0))) !== 1) {
+            return false;
         }
-        $this->store();
+        $this->write($positions[$copy], $new);
+        $this->initialRegisters = $this->createRegisters();
+        $this->replacements[] = [$old, $new, $copy];
         $this->storedNatives = [];
         $this->hotness = 0;
 
         return true;
+    }
+
+    /** @return list<array{string,int}> the list and the index of every copy of the constant */
+    private function positionsOf(LiteralTemplate|string $constant): array
+    {
+        $isText = is_string($constant);
+        $found = $isText ? [
+            'constants' => array_keys($this->constants, $constant, true),
+            'instructions' => array_keys(array_filter($this->instructions, static fn(array $instruction) => $instruction[0] === Op::LOAD_CONST && $instruction[2] === $constant)),
+        ] : ['literals' => array_keys(array_map(serialize(...), $this->literals), serialize($constant), true)];
+        $positions = [];
+        foreach ($found as $list => $indexes) {
+            foreach ($indexes as $index) {
+                $positions[] = [$list, $index];
+            }
+        }
+
+        return $positions;
+    }
+
+    /** @param array{string,int} $position */
+    private function write(array $position, LiteralTemplate|string $value): void
+    {
+        [$list, $index] = $position;
+        if ($list === 'instructions') {
+            $this->instructions[$index][2] = $value;
+        } else {
+            $this->{$list}[$index] = $value;
+        }
+    }
+
+    /** @return list<mixed> */
+    private function createRegisters(): array
+    {
+        return $this->registerCount === 0 ? [] : [...array_fill(0, $this->registerCount - count($this->constants), null), ...$this->constants];
     }
 
     public function releaseUnusedInstructions(): bool
