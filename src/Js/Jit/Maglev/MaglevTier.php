@@ -45,6 +45,7 @@ final class MaglevTier implements Tier
     /** @var array<int,ScriptFunction> */
     private array $installed = [];
     private int $nesting = 0;
+    private ?Frame $continuation = null;
     private MaglevRuntime $runtime;
 
     public function __construct(private readonly Tier $fallbackTier)
@@ -87,34 +88,40 @@ final class MaglevTier implements Tier
 
     private function enter(Engine $engine, ScriptFunction $callee, mixed $self, array $arguments, mixed $newTarget, ?Frame $frame): mixed
     {
-        if ($this->nesting >= self::MAX_NESTING || count($arguments) > self::MAX_ARGUMENTS) {
-            return InterpreterTier::interpret($engine, $callee, $self, $arguments, $newTarget, $frame);
-        }
-        $native = $frame === null ? $callee->code->nativeCode : null;
-        if ($native === null) {
-            $native = $this->prepare($engine, $callee, $arguments, $frame);
-            if ($native === null) {
-                return $this->fallback($callee->code)($engine, $callee, $self, $arguments, $newTarget, $frame);
+        do {
+            if ($this->nesting >= self::MAX_NESTING || count($arguments) > self::MAX_ARGUMENTS) {
+                return InterpreterTier::interpret($engine, $callee, $self, $arguments, $newTarget, $frame);
             }
-        }
-        $depth = ++$engine->depth;
-        if ($depth > Engine::MAX_DEPTH || --$engine->callBudget < 0) {
-            $engine->guardStack();
-        }
-        ZendHeap::$arguments = $frame === null ? [$callee, $self, ...$arguments] : [$callee, $self, ...$native->entryValues($frame)];
-        $this->nesting++;
-        try {
-            $kind = $this->isolate->call($native->address, $native->argumentCount);
-        } catch (Throwable $thrown) {
-            return $this->handleException($engine, $frame ?? new Frame($callee, $self, $arguments, $newTarget, [], $callee->scope), $thrown, $depth);
-        }
-        $this->nesting--;
-        $engine->depth = $depth - 1;
-        if ($kind === 0) {
-            return ZendHeap::$result;
-        }
+            $native = $frame === null ? $callee->code->nativeCode : null;
+            if ($native === null) {
+                $native = $this->prepare($engine, $callee, $arguments, $frame);
+                if ($native === null) {
+                    return $this->fallback($callee->code)($engine, $callee, $self, $arguments, $newTarget, $frame);
+                }
+            }
+            $depth = ++$engine->depth;
+            if ($depth > Engine::MAX_DEPTH || --$engine->callBudget < 0) {
+                $engine->guardStack();
+            }
+            ZendHeap::$arguments = $frame === null ? [$callee, $self, ...$arguments] : [$callee, $self, ...$native->entryValues($frame)];
+            $this->nesting++;
+            try {
+                $kind = $this->isolate->call($native->address, $native->argumentCount);
+                $this->nesting--;
+                $engine->depth = $depth - 1;
+                if ($kind === 0) {
+                    return ZendHeap::$result;
+                }
+                $thrown = null;
+            } catch (Throwable $thrown) {
+            }
+            $frame ??= new Frame($callee, $self, $arguments, $newTarget, [], $callee->scope);
+            $result = $thrown === null ? $this->resumeInInterpreter($engine, $frame) : $this->handleException($engine, $frame, $thrown, $depth);
+            $frame = $this->continuation;
+            $this->continuation = null;
+        } while ($frame !== null);
 
-        return $this->resumeInInterpreter($engine, $frame ?? new Frame($callee, $self, $arguments, $newTarget, [], $callee->scope));
+        return $result;
     }
 
     private function handleException(Engine $engine, Frame $entry, Throwable $thrown, int $depth): mixed
@@ -339,7 +346,9 @@ final class MaglevTier implements Tier
                 continue;
             }
             try {
-                $result = $engine->resume($this->interpretedFrame($frame, $index === count($frames) - 1 ? $entry : null, $thrown));
+                $resumed = $this->interpretedFrame($frame, $index === count($frames) - 1 ? $entry : null, $thrown);
+                $result = $engine->resume($resumed);
+                $this->continuation = $resumed->continuation;
                 $thrown = null;
             } catch (JsThrow|GeneratorReturn $next) {
                 $thrown = $next;
@@ -372,6 +381,7 @@ final class MaglevTier implements Tier
             $thrown === null ? $frame->pc : $frame->handler,
             $frame->handler,
             exception: $thrown instanceof JsThrow ? $thrown->value : $thrown,
+            isResumedByTier: $entry !== null,
         );
     }
 

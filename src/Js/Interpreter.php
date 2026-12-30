@@ -509,6 +509,10 @@ final class Interpreter
                                 $snapshot = new Frame($callee, $self, $arguments, $newTarget, $registers, $scope, $pc, $handler);
                                 $handler = Frame::NO_HANDLER;
                                 $engine->depth = $depth - 1;
+                                if ($frame->isResumedByTier && $frame->callers === []) {
+                                    $frame->continuation = $snapshot;
+                                    return null;
+                                }
                                 $value = $optimized($engine, $callee, $self, $arguments, $newTarget, $snapshot);
                                 $depth--;
                                 if ($frame->callers === []) {

@@ -13,6 +13,8 @@ final class Frame
 
     /** @var list<array> state of the functions that wait for a call made inside the interpreter */
     public array $callers = [];
+    /** @var ?Frame the state at a hot loop, where optimized code must take over */
+    public ?Frame $continuation = null;
 
     /**
      * @param list<mixed> $arguments
@@ -29,5 +31,6 @@ final class Frame
         public int $handler = self::NO_HANDLER,
         public readonly bool $canOptimize = true,
         public readonly mixed $exception = null,
+        public readonly bool $isResumedByTier = false,
     ) {}
 }
