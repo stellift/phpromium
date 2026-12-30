@@ -40,6 +40,7 @@ final class Engine
 {
     public const MAX_DEPTH = 5000;
     public const LOOP_BUDGET = 50_000;
+    private const MAX_OVERFLOWS = 2000;
     private const MODULE_MARK = "\n//module";
 
     public readonly Realm $realm;
@@ -64,6 +65,7 @@ final class Engine
     /** @var list<JsPromise> */
     private array $rejections = [];
     private float $deadline = INF;
+    private int $overflowCount = 0;
 
     /** @var SplQueue<Closure> */
     private SplQueue $microtasks;
@@ -164,6 +166,7 @@ final class Engine
     {
         $this->depth = 0;
         $this->deadline = microtime(true) + $this->timeLimit;
+        $this->overflowCount = 0;
         try {
             return $task();
         } finally {
@@ -354,9 +357,20 @@ final class Engine
     public function guardStack(): void
     {
         if ($this->depth > self::MAX_DEPTH) {
-            $this->throwError('RangeError', 'Maximum call stack size exceeded');
+            if (++$this->overflowCount > self::MAX_OVERFLOWS) {
+                throw new ScriptAborted('Script terminated after too many stack overflows');
+            }
+            throw self::createShallowThrow($this->newError('RangeError', 'Maximum call stack size exceeded'));
         }
         $this->callBudget = $this->checkInterrupts();
+    }
+
+    private static function createShallowThrow(JsObject $error): JsThrow
+    {
+        $fiber = new Fiber(static fn() => new JsThrow($error));
+        $fiber->start();
+
+        return $fiber->getReturn();
     }
 
     public function checkInterrupts(): int
