@@ -51,7 +51,7 @@ final class FrameScheduler
             $this->host->tasks->cancel($this->task);
         }
         $this->scheduledTime = $time;
-        $this->task = $this->host->tasks->schedule($this->run(...), $delay);
+        $this->task = $this->host->tasks->scheduleFrame($this->run(...), $delay);
     }
 
     private function run(): void
