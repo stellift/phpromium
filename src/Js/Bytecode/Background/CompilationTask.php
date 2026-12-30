@@ -19,9 +19,10 @@ final class CompilationTask
     public const OUTLINE = '.outline';
     public const FUNCTIONS = '.functions';
     private const MAX_PROCESSES = 8;
-    private const LENGTH_PER_PROCESS = 400_000;
-    private const WRAPPER_LENGTH = 100_000;
+    private const LENGTH_PER_PROCESS = 150_000;
+    private const WRAPPER_LENGTH = 30_000;
     private const BATCH_LENGTH = 400_000;
+    private const BATCH_TIME = 0.01;
 
     /** @var list<CodeObject> */
     private array $functions = [];
@@ -124,16 +125,22 @@ final class CompilationTask
             $functions[] = $this->functions[$index];
         }
         [$this->segments, $this->functions] = [[], []];
-        foreach ($functions as $index => $function) {
-            $compiled = self::compileWhole($function);
+        $start = microtime(true);
+        for ($index = 0; $index < count($functions); $index++) {
+            $function = $functions[$index];
+            $isWrapper = $function->literal->length() >= self::WRAPPER_LENGTH;
+            $compiled = $isWrapper ? self::compileParsed($function) : self::compileWhole($function);
+            if ($isWrapper && $compiled !== null) {
+                array_push($functions, ...self::unparsedFunctions($function));
+            }
             if ($compiled !== null) {
                 $batch[$function->literal->parametersStart] = $compiled;
                 $length += strlen($compiled);
             }
-            unset($functions[$index]);
-            if ($length >= self::BATCH_LENGTH) {
+            $functions[$index] = null;
+            if ($batch !== [] && ($length >= self::BATCH_LENGTH || microtime(true) - $start >= self::BATCH_TIME)) {
                 fwrite($file, PrecompiledFunctions::batch($batch));
-                [$batch, $length] = [[], 0];
+                [$batch, $length, $start] = [[], 0, microtime(true)];
             }
         }
         fwrite($file, ($batch === [] ? '' : PrecompiledFunctions::batch($batch)) . str_repeat("\0", 8));
@@ -141,9 +148,14 @@ final class CompilationTask
 
     private static function compileSegment(CodeObject $segment): ?string
     {
-        $scope = $segment->literal->outerScope;
-        $storage = $segment->storage = new BytecodeStorage();
-        $pending = [$segment];
+        return StaticScope::moveWithin($segment->literal->outerScope, static fn() => self::compileParsed($segment));
+    }
+
+    /** @return ?string the function without the inner functions that are not parsed yet */
+    private static function compileParsed(CodeObject $function): ?string
+    {
+        $storage = $function->storage = new BytecodeStorage();
+        $pending = [$function];
         try {
             while ($pending !== []) {
                 $code = array_pop($pending);
@@ -155,7 +167,7 @@ final class CompilationTask
             return null;
         }
 
-        return StaticScope::moveWithin($scope, static fn() => serialize([$segment, $storage->bytes()]));
+        return serialize([$function, $storage->bytes()]);
     }
 
     /** @return list<CodeObject> */
