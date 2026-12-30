@@ -17,6 +17,11 @@ final class RuleIndex
     /** @var array<string,list<int>> */
     private array $entriesByKey = [];
 
+    public function isEmpty(): bool
+    {
+        return $this->blocks === [];
+    }
+
     public function add(StyleBlock $block, string $prelude): void
     {
         $position = count($this->blocks) << self::SELECTOR_BITS;

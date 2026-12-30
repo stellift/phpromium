@@ -34,6 +34,8 @@ final class Stylesheet
     private array $shadowRules = [];
     /** @var ?list<Sheet> */
     private ?array $sheets = null;
+    /** @var ?list<Sheet> */
+    private ?array $ruleSheets = null;
     private readonly Containers $containers;
     /** @var array<int,SchemeDependent> */
     private array $schemeDependents = [];
@@ -138,10 +140,14 @@ final class Stylesheet
             return false;
         }
         $this->pageColorScheme = $pageColorScheme;
-        if ($sheets !== $this->sheets) {
-            $this->rules = new RuleSet($sheets);
+        $ruleSheets = array_values(array_filter($sheets, static fn(Sheet $sheet) => $sheet->hasRules()));
+        if ($ruleSheets !== $this->ruleSheets) {
+            $this->rules = new RuleSet($ruleSheets);
+            $this->ruleSheets = $ruleSheets;
+            $this->path = new AncestorPath();
+        } elseif ($shadowSheets !== $this->shadowSheets) {
+            $this->path = new AncestorPath();
         }
-        $this->path = new AncestorPath();
         $this->sheets = $sheets;
         $this->shadowSheets = $shadowSheets;
         $this->collectDescriptors();

@@ -37,6 +37,11 @@ final class Sheet
         return $this->variants[] = new self($this->baseUrl, $schemeQueries);
     }
 
+    public function hasRules(): bool
+    {
+        return !$this->rules->isEmpty() || $this->layers !== [];
+    }
+
     /** @return non-empty-list<self> */
     public function withActiveVariants(): array
     {
