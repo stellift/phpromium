@@ -221,7 +221,7 @@ final class Preparser
                 $this->expectsControlParen = true;
                 break;
             case 5:
-                $this->expectsControlParen = $this->textBefore($start, 1) === '}' && preg_match('~(?:^|[^\w$.])try$~D', $this->textBefore($this->lastOpening, self::LONGEST_KEYWORD)) === 1;
+                $this->expectsControlParen = preg_match('~' . self::SPACE . '\(~A', $this->source, $match, 0, $this->offset) === 1 && $this->textBefore($start, 1) === '}' && preg_match('~(?:^|[^\w$.])try$~D', $this->textBefore($this->lastOpening, self::LONGEST_KEYWORD)) === 1;
                 break;
             case 6:
                 $frame->names += self::IMPLICIT;
