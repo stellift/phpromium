@@ -8,8 +8,9 @@ use Phpromium\Js\Bytecode\Cache\CodeCache;
 
 final class GarbageCollector
 {
-    private const MIN_GROWTH = 48 * 1024 * 1024;
+    private const MIN_GROWTH = 96 * 1024 * 1024;
     private const MAX_GROWTH = 256 * 1024 * 1024;
+    private const FIRST_GROWTH = 512 * 1024 * 1024;
     private const GROWTH_FACTOR = 0.2;
     private const WORTHWHILE_FRACTION = 0.25;
     private const TIGHT_GROWTH = 24 * 1024 * 1024;
@@ -17,7 +18,7 @@ final class GarbageCollector
 
     private int $threshold;
     private int $cycleThreshold;
-    private int $growth = self::MIN_GROWTH;
+    private int $growth = self::FIRST_GROWTH;
     private readonly int $comfortableSize;
 
     public function __construct(private readonly CodeCache $codeCache)
