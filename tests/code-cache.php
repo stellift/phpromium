@@ -132,21 +132,22 @@ $check('runs a module from the stored copy', $runModule() === 823 && count($file
 
 array_map(unlink(...), $files());
 $padding = implode("\n", array_map(static fn(int $index) => "function p$index() { return $index; }", range(0, 2500)));
-$runVariant = static function (string $flags, string $names, string $extra = '') use ($padding): string {
+$variantSource = static fn(string $flags, string $names, string $extra = ''): string => <<<JS
+    (function () {
+    var table = {}; var index = 5; var letters = ['x', 'y', 'z', 'u', 'v', 'w', 't'];
+    $padding
+    function lists() { table.flags=[0x0, $flags, 7]; table.names=[["a", '$names'],["b"]]; table.text="$names and more".split(' ');$extra
+    return table; }
+    function unused() { return [98765]; }
+    console.log(JSON.stringify(lists()), lists.toString().split('\\n')[0], p7() + p2500());
+    })();
+    JS;
+$runVariant = static function (string $flags, string $names, string $extra = '') use ($variantSource): string {
     $output = '';
     $engine = new Engine(static function (string $level, string $message) use (&$output): void {
         $output .= $message;
     });
-    $engine->evaluate(<<<JS
-        (function () {
-        var table = {}; var index = 5; var letters = ['x', 'y', 'z', 'u', 'v', 'w', 't'];
-        $padding
-        function lists() { table.flags=[0x0, $flags, 7]; table.names=[["a", '$names'],["b"]]; table.text="$names and more".split(' ');$extra
-        return table; }
-        function unused() { return [98765]; }
-        console.log(JSON.stringify(lists()), lists.toString().split('\\n')[0], p7() + p2500());
-        })();
-        JS);
+    $engine->evaluate($variantSource($flags, $names, $extra));
     CodeCache::shared()->flush();
 
     return $output;
@@ -156,6 +157,17 @@ $expect = static fn(string $flags, int $number, string $names, string $extra = '
 $check('runs a large script', $runVariant('0x2000', 'one') === $expect('0x2000', 8192, 'one') && count($files()) === 2);
 $modified = $files();
 $check('reuses the code of a script with other lists', $runVariant('0x20000', 'another') === $expect('0x20000', 131072, 'another') && $files() === $modified);
+$describeAll = static function (CodeObject $code) use (&$describeAll): array {
+    $code->ensureBytecode();
+
+    return [serialize([$code->instructions, $code->literals, $code->constants, $code->initialRegisters]), ...array_merge(...array_map($describeAll, $code->children))];
+};
+$changedCode = CodeCache::shared()->find($variantSource('0x20000', 'another'));
+$described = $describeAll($changedCode);
+$changedCode->storage->releaseUnusedInstructions();
+$changedCode->storage->releaseUnusedInstructions();
+$check('keeps the other lists after releasing bytecode', $changedCode->instructions === null && str_contains(implode($described), 'another') && $describeAll($changedCode) === $described);
+CodeCache::shared()->flush();
 $runCopies = static fn(string $second): string => $runVariant('0x2000', 'one', "\ntable.first=[3, 'copy'];\ntable.second=$second;\nfor (const copy of [[4, 'loop']]) table.third=copy;");
 $copies = $runCopies("[3, 'copy']");
 $modified = $files();
