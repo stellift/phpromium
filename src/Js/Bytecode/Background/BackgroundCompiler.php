@@ -21,6 +21,7 @@ final class BackgroundCompiler
     /** @var ?Closure(): void runs while a script waits for its code */
     public static ?Closure $onWait = null;
 
+    private string $namePrefix = '';
     private int $taskCount = 0;
     /** @var array<string,string> name of the task by the key of the source */
     private array $tasks = [];
@@ -76,6 +77,17 @@ final class BackgroundCompiler
         @rmdir($directory);
     }
 
+    public function nameTasks(string $prefix): void
+    {
+        $this->namePrefix = $prefix;
+    }
+
+    public function expect(string $source, string $name): void
+    {
+        $this->tasks[self::keyOf($source)] ??= $name;
+        $this->deadlines[$name] = microtime(true) + self::TIMEOUT;
+    }
+
     /** @return ?string name of the task */
     public function compile(string $source, bool $isModule): ?string
     {
@@ -83,7 +95,7 @@ final class BackgroundCompiler
         if (strlen($source) < self::MIN_LENGTH || isset($this->tasks[$key])) {
             return $this->tasks[$key] ?? null;
         }
-        $name = (string) $this->taskCount++;
+        $name = $this->namePrefix . $this->taskCount++;
         if (@file_put_contents("$this->directory/$name" . CompilationTask::SOURCE, $source) === strlen($source)) {
             $this->tasks[$key] = $name;
             $this->deadlines[$name] = microtime(true) + self::TIMEOUT;

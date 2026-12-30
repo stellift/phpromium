@@ -11,6 +11,7 @@ final class Transfer
     public ?Response $response = null;
     public ?NetworkException $error = null;
     public int $redirects = 0;
+    public ?string $preparation = null;
     /** @var list<Closure(Transfer): void> */
     private array $listeners = [];
 

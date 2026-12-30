@@ -16,6 +16,7 @@ final class Request
         public readonly ?string $requiredOrigin = null,
         public readonly bool $sendsCredentials = true,
         public ?string $referrer = null,
+        public readonly ?string $scriptKind = null,
     ) {}
 
     public static function form(string $url, string $body): self

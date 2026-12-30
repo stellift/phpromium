@@ -210,10 +210,10 @@ final class ScriptHost
         $this->resources->attributeChanged($node, $name);
     }
 
-    public function fetchResource(string $reference, string $initiator): Transfer
+    public function fetchResource(string $reference, string $initiator, ?string $scriptKind = null): Transfer
     {
         $start = $this->now();
-        $transfer = $this->page->resources->start($this->page->baseUrl, $reference);
+        $transfer = $this->page->resources->start($this->page->baseUrl, $reference, scriptKind: $scriptKind);
         $transfer->whenDone(fn() => $this->timings->addResource($transfer->request->url, $initiator, $start, strlen($transfer->response->body ?? ''), $transfer->response->status ?? 0));
 
         return $transfer;

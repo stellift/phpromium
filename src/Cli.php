@@ -9,6 +9,9 @@ use Phpromium\Browser\PageLoader;
 use Phpromium\Js\Bytecode\Background\BackgroundCompiler;
 use Phpromium\Js\Jit\TierManager;
 use Phpromium\Js\Shell as ScriptShell;
+use Phpromium\Net\NetworkProcess;
+use Phpromium\Net\Request;
+use Phpromium\Net\Response;
 use Phpromium\Net\Url;
 use Phpromium\Platform\TimingDisplay;
 use Phpromium\Platform\X11Window;
@@ -24,6 +27,7 @@ use Phpromium\Shell\Session\StateDirectory;
 use Phpromium\Shell\Session\ThemeChoice;
 use Phpromium\Shell\Shell;
 use Phpromium\Shell\Start\StartSites;
+use Phpromium\Web\Scripts\ScriptCompilation;
 use RuntimeException;
 
 final class Cli
@@ -118,6 +122,7 @@ final class Cli
         $height = max(self::MIN_HEIGHT, (int) $this->height);
         if ($this->isScripting) {
             BackgroundCompiler::start();
+            self::startNetwork();
         }
         if ($this->screenshot !== null) {
             $shell = $this->isWholeWindow ? new Shell($width, $height, false, new Motion(false), $this->preferences(null), buttons: $this->hasSystemFrame ? null : DesktopButtons::locate()) : null;
@@ -129,6 +134,18 @@ final class Cli
         }
 
         return 0;
+    }
+
+    private static function startNetwork(): void
+    {
+        $compiler = BackgroundCompiler::shared();
+        if ($compiler !== null) {
+            NetworkProcess::start($compiler->directory, static function (Request $request, Response $response) use ($compiler): ?string {
+                $compiler->nameTasks('network-');
+
+                return ScriptCompilation::prepare($request, $response);
+            });
+        }
     }
 
     private function preferences(?string $directory): Preferences

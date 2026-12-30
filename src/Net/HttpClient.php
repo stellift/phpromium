@@ -17,10 +17,13 @@ final class HttpClient
     /** @var array<string,list<Socket>> */
     private array $idle = [];
 
+    /** @var array<int,array{resource,Closure(): void}> */
+    private array $watched = [];
+
     /** @var ?Closure(): void */
     public ?Closure $onWait = null;
 
-    public function __construct(public readonly CookieJar $cookies = new CookieJar()) {}
+    public function __construct(public readonly CookieJar $cookies = new CookieJar(), private readonly bool $isService = false) {}
 
     public function fetch(Request $request): Response
     {
@@ -47,12 +50,40 @@ final class HttpClient
         $transfer = new Transfer($request);
         try {
             $local = self::loadLocally($request->url);
-            $local === null ? $this->exchange($transfer) : $transfer->succeed($local);
+            match (true) {
+                $local !== null => $transfer->succeed($local),
+                !$this->isService && NetworkProcess::shared()?->fetch($transfer, $this) === true => null,
+                default => $this->exchange($transfer),
+            };
         } catch (NetworkException $error) {
             $transfer->fail($error);
         }
 
         return $transfer;
+    }
+
+    public function restart(Transfer $transfer): void
+    {
+        try {
+            $this->exchange($transfer);
+        } catch (NetworkException $error) {
+            $transfer->fail($error);
+        }
+    }
+
+    /**
+     * @param resource $stream
+     * @param Closure(): void $listener runs while the client polls and the stream has something to read
+     */
+    public function watch($stream, Closure $listener): void
+    {
+        $this->watched[(int) $stream] = [$stream, $listener];
+    }
+
+    /** @param resource $stream */
+    public function unwatch($stream): void
+    {
+        unset($this->watched[(int) $stream]);
     }
 
     private function exchange(Transfer $transfer): void
@@ -65,10 +96,15 @@ final class HttpClient
     {
         $entry = $this->active[spl_object_id($transfer)] ?? null;
         unset($this->active[spl_object_id($transfer)]);
-        $entry === null || $this->recycle($entry[1]);
+        $entry === null ? NetworkProcess::shared()?->forget($transfer) : $this->recycle($entry[1]);
     }
 
     public function isActive(): bool
+    {
+        return $this->active !== [] || $this->watched !== [];
+    }
+
+    public function isExchanging(): bool
     {
         return $this->active !== [];
     }
@@ -119,6 +155,9 @@ final class HttpClient
                 $read[$id] = $exchange->stream();
             }
         }
+        foreach ($this->watched as $number => [$stream]) {
+            $read["watched $number"] = $stream;
+        }
         if ($read === [] && $write === []) {
             return;
         }
@@ -126,6 +165,9 @@ final class HttpClient
         $ready = @stream_select($read, $write, $except, (int) $wait, (int) (fmod($wait, 1) * 1e6));
         foreach ($ready === 0 ? $this->active : array_intersect_key($this->active, $read + $write) as $id => [$transfer, $exchange]) {
             isset($this->active[$id]) && $exchange->hasStarted() && $this->advance($id, $transfer, $exchange, $ready !== 0);
+        }
+        foreach ($this->watched as $number => [, $listener]) {
+            isset($read["watched $number"]) && $listener();
         }
         $this->openWaiting();
     }

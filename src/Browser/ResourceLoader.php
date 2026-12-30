@@ -21,13 +21,13 @@ final class ResourceLoader
 
     public function __construct(private readonly HttpClient $client, private readonly string $pageUrl) {}
 
-    public function start(string $baseUrl, string $reference, float $timeout = self::TIMEOUT): Transfer
+    public function start(string $baseUrl, string $reference, float $timeout = self::TIMEOUT, ?string $scriptKind = null): Transfer
     {
         $url = Url::withoutFragment(Url::resolve($baseUrl, $reference));
 
         return $this->transfers[$url] ??= Url::isLocalFile($url) && !Url::isLocalFile($this->pageUrl)
             ? self::reject($url)
-            : $this->client->start(new Request($url, timeout: $timeout, referrer: $this->pageUrl));
+            : $this->client->start(new Request($url, timeout: $timeout, referrer: $this->pageUrl, scriptKind: $scriptKind));
     }
 
     private static function reject(string $url): Transfer
@@ -62,11 +62,14 @@ final class ResourceLoader
     {
         preg_match_all('~<(?:script\b[^>]*?\ssrc|link\b(?=[^>]*?\srel\s*=\s*["\']?stylesheet\b)[^>]*?\shref)\s*=\s*(?:"([^"]+)"|\'([^\']+)\'|([^\s>"\']+))~i', $markup, $matches, PREG_SET_ORDER | PREG_UNMATCHED_AS_NULL);
         foreach ($matches as $match) {
-            $transfer = $this->start($baseUrl, html_entity_decode($match[1] ?? $match[2] ?? $match[3]));
-            if (stripos($match[0], '<script') === 0) {
-                $isModule = preg_match('~\stype\s*=\s*["\']?module\b~i', $match[0]) === 1;
-                $transfer->whenDone(static fn(Transfer $transfer) => ScriptCompilation::start($transfer, $isModule));
-            }
+            $isModule = preg_match('~\stype\s*=\s*["\']?module\b~i', $match[0]) === 1;
+            $kind = match (true) {
+                stripos($match[0], '<script') !== 0 => null,
+                $isModule => ScriptCompilation::MODULE,
+                default => ScriptCompilation::SCRIPT,
+            };
+            $transfer = $this->start($baseUrl, html_entity_decode($match[1] ?? $match[2] ?? $match[3]), scriptKind: $kind);
+            $kind === null || $transfer->whenDone(static fn(Transfer $transfer) => ScriptCompilation::start($transfer, $kind));
         }
     }
 }

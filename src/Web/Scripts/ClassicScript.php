@@ -16,7 +16,7 @@ final class ClassicScript implements LoadingScript
 
     public function __construct(private readonly ScriptHost $host, private readonly Node $element, private readonly Transfer $transfer)
     {
-        $transfer->whenDone(static fn(Transfer $transfer) => ScriptCompilation::start($transfer, false));
+        $transfer->whenDone(static fn(Transfer $transfer) => ScriptCompilation::start($transfer, ScriptCompilation::SCRIPT));
     }
 
     public function isReady(): bool

@@ -123,7 +123,7 @@ final class ScriptRunner
         $reference = $script->attribute('src');
         $baseUrl = $this->host->page->baseUrl;
         if (!$this->isModule($script)) {
-            return new ClassicScript($this->host, $script, $this->host->fetchResource($reference ?? '', 'script'));
+            return new ClassicScript($this->host, $script, $this->host->fetchResource($reference ?? '', 'script', ScriptCompilation::SCRIPT));
         }
         $modules = $this->host->moduleLoader;
 

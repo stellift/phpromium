@@ -28,6 +28,38 @@ final class CookieJar
         }
     }
 
+    /** @return array<string,Cookie> */
+    public function all(): array
+    {
+        return $this->cookies;
+    }
+
+    public function replaceWith(self $other): void
+    {
+        $this->cookies = $other->cookies;
+    }
+
+    /**
+     * @param array<string,Cookie> $previous
+     * @return array{array<string,Cookie>,list<string>} cookies that are new or different and the identities of those that are gone
+     */
+    public function changesSince(array $previous): array
+    {
+        return [
+            array_filter($this->cookies, static fn(Cookie $cookie, string $identity) => ($previous[$identity] ?? null) !== $cookie, ARRAY_FILTER_USE_BOTH),
+            array_keys(array_diff_key($previous, $this->cookies)),
+        ];
+    }
+
+    /**
+     * @param array<string,Cookie> $changed
+     * @param list<string> $removed
+     */
+    public function apply(array $changed, array $removed): void
+    {
+        $this->cookies = array_diff_key(array_replace($this->cookies, $changed), array_flip($removed));
+    }
+
     public function storeFromScript(string $url, string $text): void
     {
         $this->store($url, $text, true);
