@@ -11,6 +11,7 @@ final class ParallelPreparser
 {
     private const PART_LENGTH = 200_000;
     private const SHORT_LENGTH = 5_000;
+    private const LONGEST_PART = 1_200_000;
     private const TAIL_LENGTH = 500;
     private const FUNCTION_BORDER = '~\};\n(?=(?:(?:[\w$]+\.)?[\w$]+=)+(?:(?:async )?function\b|class\b))~';
     private const LINE_BORDER = '~;\n(?=(?:[\w$]+\.)*+[\w$]++[=(])~';
@@ -60,7 +61,8 @@ final class ParallelPreparser
         for ($group = $first; $group < count($groups); $group += $step) {
             foreach ($groups[$group] as $index) {
                 $start = $ends[$index];
-                $parts[$index] = Preparser::scanStatements($source, $start, array_filter(array_slice($ends, $index + 1), static fn(int $end) => $end - $start >= self::SHORT_LENGTH));
+                $following = array_filter(array_slice($ends, $index + 1), static fn(int $end) => $end - $start >= self::SHORT_LENGTH && $end - $start <= self::LONGEST_PART);
+                $parts[$index] = Preparser::scanStatements($source, $start, $following);
                 if ($parts[$index] !== null) {
                     break;
                 }
