@@ -11,6 +11,7 @@ use Phpromium\Js\Jit\Maglev\MaglevTier;
 use Phpromium\Js\Jit\TierManager;
 use Phpromium\Js\Modules\Module;
 use Phpromium\Js\Modules\ModuleGraph;
+use Phpromium\Js\Runtime\ScriptAborted;
 
 require __DIR__ . '/../src/autoload.php';
 
@@ -92,6 +93,14 @@ foreach ([true, false] as $hasPhpTier) {
 }
 TierManager::$isPhpEnabled = false;
 
+$engine = new Engine(static fn() => null);
+try {
+    $engine->runTask(static fn() => $engine->evaluate('function retry() { try { retry(); } catch { retry(); } } retry();'));
+    $abortion = '';
+} catch (ScriptAborted $aborted) {
+    $abortion = $aborted->getMessage();
+}
+$check('stops scripts that keep overflowing the stack', str_contains($abortion, 'too many stack overflows'));
 $check('interpreter numbers opcodes like the compiler', (new ReflectionClass(Interpreter::class))->getConstants() == (new ReflectionClass(Op::class))->getConstants());
 CodeCache::shared()->flush();
 $check('stores small scripts', count($files()) > 0);
