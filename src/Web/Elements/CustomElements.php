@@ -24,6 +24,9 @@ final class CustomElements
     private array $byConstructor = [];
     /** @var array<string,JsPromise> */
     private array $awaited = [];
+    /** @var array<string,list<Node>> elements of the document by tag */
+    private array $elements = [];
+    private int $elementsVersion = -1;
 
     public function __construct(private readonly ScriptHost $host) {}
 
@@ -49,13 +52,27 @@ final class CustomElements
         $names = $observed === null ? [] : array_map($this->host->engine->conversions->toString(...), $this->host->engine->iteration->toList($observed));
         $definition = new CustomElementDefinition($name, $extends ?? $name, $constructor, $callbacks, array_flip($names));
         $this->byName[$name] = $this->byConstructor[spl_object_id($constructor)] = $definition;
-        foreach ($this->host->page->document->composedDescendants() as $node) {
+        foreach ($this->elementsOf($definition->localName) as $node) {
             $this->definitionFor($node) === $definition && $this->connect($node);
         }
         if (isset($this->awaited[$name])) {
             $this->awaited[$name]->resolve($constructor);
             unset($this->awaited[$name]);
         }
+    }
+
+    /** @return list<Node> */
+    private function elementsOf(string $tag): array
+    {
+        if ($this->elementsVersion !== Node::$version) {
+            $this->elementsVersion = Node::$version;
+            $this->elements = [];
+            foreach ($this->host->page->document->composedDescendants() as $node) {
+                $this->elements[$node->tag][] = $node;
+            }
+        }
+
+        return $this->elements[$tag] ?? [];
     }
 
     /** @return array<string,JsFunction> */
