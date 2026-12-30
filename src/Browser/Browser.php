@@ -66,6 +66,7 @@ final class Browser
     private ?PageInput $input = null;
     private readonly StorageAreas $storage;
     private float $nextRepaint = 0;
+    private float $lastUpdateCost = 0;
     private float $nextBusyRepaint = 0;
     private float $nextBusyImages = 0;
     private float $scroll = 0;
@@ -432,7 +433,8 @@ final class Browser
         $this->window?->setTitle("{$this->page->title} - phpromium");
         $this->shell->describe($this->tab, $this->page);
         $end = microtime(true);
-        $this->nextRepaint = $end + ($end - $start) * self::REPAINT_COST_FACTOR;
+        $this->nextRepaint = $end + min($end - $start, $this->lastUpdateCost) * self::REPAINT_COST_FACTOR;
+        $this->lastUpdateCost = $end - $start;
 
         return true;
     }
