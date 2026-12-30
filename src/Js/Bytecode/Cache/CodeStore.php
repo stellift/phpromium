@@ -50,7 +50,16 @@ final class CodeStore
 
     public function read(string $source): ?CodeObject
     {
-        $path = $this->fileOf($source);
+        return self::readFile($this->fileOf($source), $source);
+    }
+
+    public function has(string $source): bool
+    {
+        return is_file($this->fileOf($source));
+    }
+
+    public static function readFile(string $path, string $source): ?CodeObject
+    {
         $file = is_file($path) ? @fopen($path, 'rb') : false;
         if ($file === false) {
             return null;
@@ -74,10 +83,17 @@ final class CodeStore
         if (!is_dir($this->directory) && !@mkdir($this->directory, 0700, true)) {
             return;
         }
-        $temporary = $this->directory . '/' . bin2hex(random_bytes(8)) . '.partial';
+        if (self::writeFile($this->fileOf($source), $code) && strlen($source) >= self::SIMILAR_LENGTH) {
+            $this->writeSource($source);
+        }
+    }
+
+    public static function writeFile(string $path, CodeObject $code): bool
+    {
+        $temporary = dirname($path) . '/' . bin2hex(random_bytes(8)) . '.partial';
         $file = @fopen($temporary, 'w+b');
         if ($file === false) {
-            return;
+            return false;
         }
         $graph = ScriptArchive::pack($code);
         $functions = $code->literal->source->storedFunctions();
@@ -88,13 +104,13 @@ final class CodeStore
         $footer = $isWritten ? $lengths . self::checksum($file, $bodyLength, $lengths) : '';
         $isWritten = $isWritten && fseek($file, $bodyLength) === 0 && @fwrite($file, $footer) === self::FOOTER_LENGTH;
         fclose($file);
-        if (!$isWritten || !@rename($temporary, $this->fileOf($source))) {
+        if (!$isWritten || !@rename($temporary, $path)) {
             @unlink($temporary);
-            return;
+
+            return false;
         }
-        if (strlen($source) >= self::SIMILAR_LENGTH) {
-            $this->writeSource($source);
-        }
+
+        return true;
     }
 
     private function writeSource(string $source): void
