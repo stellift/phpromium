@@ -139,6 +139,7 @@ final class DocumentLoader
             return false;
         }
         $this->isComplete = true;
+        $this->host->page->stopWaitingForStylesheets();
         $this->host->timings->mark('domComplete');
         $this->host->changeReadyState('complete');
         $this->host->timings->mark('loadEventStart');

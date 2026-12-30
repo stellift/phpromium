@@ -147,6 +147,11 @@ final class Page
         );
     }
 
+    public function stopWaitingForStylesheets(): void
+    {
+        $this->stylesheets->isWaiting = false;
+    }
+
     public function refresh(): void
     {
         $this->stylesheets->load($this->document, $this->baseUrl, $this->stylesheet);

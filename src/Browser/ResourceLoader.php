@@ -38,6 +38,11 @@ final class ResourceLoader
         return $transfer;
     }
 
+    public function isPending(string $url): bool
+    {
+        return !$this->start($url, $url)->isDone();
+    }
+
     public function load(string $baseUrl, string $reference, float $timeout): Response
     {
         $response = $this->client->wait($this->start($baseUrl, $reference, $timeout));

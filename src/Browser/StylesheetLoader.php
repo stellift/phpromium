@@ -27,6 +27,7 @@ final class StylesheetLoader
     /** @var array<string,?string> */
     private array $sources = [];
     private int $requests = 0;
+    public bool $isWaiting = true;
     private string $pageColorScheme = '';
 
     public function __construct(private readonly ResourceLoader $resources) {}
@@ -68,7 +69,10 @@ final class StylesheetLoader
             if ($node->tag === 'style') {
                 array_push($sheets, ...$this->embedded($node, $baseUrl));
             } elseif ($node->tag === 'link' && self::isStylesheetLink($node)) {
-                array_push($sheets, ...$this->linked(Url::resolve($baseUrl, $node->attributes['href']), '', 0));
+                $url = Url::resolve($baseUrl, $node->attributes['href']);
+                if ($this->isWaiting || !$this->resources->isPending($url)) {
+                    array_push($sheets, ...$this->linked($url, '', 0));
+                }
             } elseif ($node->tag === 'meta' && $this->pageColorScheme === '') {
                 $this->pageColorScheme = self::declaredColorScheme($node);
             }
