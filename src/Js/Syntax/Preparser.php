@@ -17,6 +17,7 @@ final class Preparser
         . '|(=>|[(){}\[\]`/,;:]))';
     private const BRACKETS = '~' . self::SKIPPED . '|[^\w$\x80-\xff\\\\/(){}\[\]`\'"=.\n]++)*+' . self::EVENTS . '~As';
     private const LISTS = '~' . self::SKIPPED . '|[^\w$\x80-\xff\\\\/(){}\[\]`\'"=.\n,;:]++)*+' . self::EVENTS . '~As';
+    private const GAP = '~' . self::SKIPPED . '|[^\w$\x80-\xff\\\\/(){}\[\]`\'"=.\n]++)*+$~AsD';
     private const FUNCTION_HEAD = '~' . self::SPACE . '\*?+' . self::SPACE . '(' . self::NAME . ')?+' . self::SPACE . '(?=\()~As';
     private const PARAMETERS_END = '~' . self::SPACE . '(=>)?+' . self::SPACE . '(\{)?+~As';
     private const REGEXP = '~/(?:[^/\\\\\[\n]++|\\\\.|\[(?:[^\]\\\\\n]++|\\\\.)*+\])++/[a-z]*+~A';
@@ -30,10 +31,12 @@ final class Preparser
 
     private const KEYWORDS = [
         'function' => 1, 'var' => 2, 'let' => 3, 'const' => 3, 'if' => 4, 'for' => 4, 'while' => 4, 'switch' => 4, 'with' => 4, 'catch' => 5,
-        'super' => 6, 'in' => 7, 'new' => 8, 'case' => 9, 'break' => 0, 'class' => 0, 'continue' => 0, 'debugger' => 0, 'default' => 0,
+        'super' => 6, 'in' => 7, 'new' => 8, 'case' => 9, 'break' => 0, 'class' => 12, 'continue' => 0, 'debugger' => 0, 'default' => 0,
         'delete' => 0, 'do' => 0, 'else' => 0, 'export' => 0, 'extends' => 11, 'false' => 0, 'finally' => 0, 'import' => 10, 'instanceof' => 0,
-        'null' => 0, 'return' => 0, 'throw' => 0, 'true' => 0, 'try' => 0, 'typeof' => 0, 'void' => 0,
+        'null' => 0, 'return' => 13, 'throw' => 0, 'true' => 0, 'try' => 0, 'typeof' => 0, 'void' => 0, 'await' => 14, 'yield' => 14,
     ];
+    private const PATTERN = '~[{\[]((?:[\w$:\s]*+,?+)*+)[}\]]~A';
+    private const SHORTEST_SEGMENT = 5_000;
     private const IMPLICIT = [StaticScope::THIS => true, StaticScope::ARGUMENTS => true, StaticScope::NEW_TARGET => true, StaticScope::HOME_OBJECT => true];
 
     private const PAREN = 0;
@@ -76,11 +79,101 @@ final class Preparser
         return $preparser->run() ? $preparser->functions : null;
     }
 
+    /** @return ?self a preparser that has read everything before the end of a statement, or null if no statement ends there */
+    public static function scanUntil(string $source, int $end): ?self
+    {
+        $preparser = new self($source);
+
+        return $preparser->advance($end) ? $preparser : null;
+    }
+
+    /**
+     * @param list<int> $ends
+     * @return ?array{int,array{array<int,PreparsedFunction>,array<string,true>,array<string,true>,bool}} functions, names and declarations of whole statements, and whether they may become a segment, after the first of the ends that ends a statement
+     */
+    public static function scanStatements(string $source, int $start, array $ends): ?array
+    {
+        $preparser = new self($source);
+        $preparser->offset = $start;
+
+        foreach ($ends as $end) {
+            if ($preparser->advance($end) && $preparser->depth === 0) {
+                return [$end, [$preparser->functions, $preparser->frame->names, $preparser->frame->declared, $preparser->frame->isSplittable]];
+            }
+            if (!$preparser->isBalanced) {
+                break;
+            }
+        }
+
+        return null;
+    }
+
+    /** @param array{array<int,PreparsedFunction>,array<string,true>,array<string,true>,bool} $statements */
+    public function skipStatements(array $statements, int $end): void
+    {
+        [$functions, $names, $declared, $isSplittable] = $statements;
+        preg_match('~' . self::SPACE . '~A', $this->source, $space, 0, $this->offset);
+        $start = $this->offset + strlen($space[0]);
+        if ($isSplittable && $end - $start >= self::SHORTEST_SEGMENT && !isset($functions[$start]) && $this->canSplit($start, $end)) {
+            $this->functions[$start] = new PreparsedFunction($end, true, 0, implode(' ', array_keys($names)), implode(' ', array_keys($declared)));
+        }
+        $this->frame->isSplittable = $this->frame->isSplittable && $isSplittable;
+        $this->functions += $functions;
+        $this->frame->names += $names;
+        if ($isSplittable || $this->frame->bodyDepth === $this->depth) {
+            $this->frame->declared += $declared;
+        }
+        $this->offset = $end;
+    }
+
+    private function canSplit(int $start, int $end): bool
+    {
+        if ($this->frame->outer === null || $this->source[$start] === '/' || ltrim(substr($this->source, $end, self::LONGEST_KEYWORD))[0] === '/') {
+            return false;
+        }
+        for ($depth = $this->frame->bodyDepth; $depth < $this->depth; $depth++) {
+            if ($this->kinds[$depth] !== self::BRACE || preg_match('~(?:^|[^\w$.])try$~D', $this->textBefore($this->openings[$depth], self::LONGEST_KEYWORD)) !== 1) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    public function advance(int $end): bool
+    {
+        $this->readUntil($end);
+
+        return $this->offset === $end
+            && $this->isBalanced
+            && $this->frame->declarationDepth === PreparserFrame::NO_DECLARATION
+            && ($this->depth === 0 || in_array($this->kinds[$this->depth - 1], [self::BODY, self::BRACE, self::SWITCH_BRACE], true));
+    }
+
+    /** @return ?array<int,PreparsedFunction> */
+    public function finish(): ?array
+    {
+        return $this->run() ? $this->functions : null;
+    }
+
     private function run(): bool
     {
-        while ($this->isBalanced) {
+        $this->readUntil(PHP_INT_MAX);
+        $rest = preg_replace('~' . self::COMMENT . '~A', '', ltrim(substr($this->source, $this->offset, 1000)));
+        $this->closeExpressionBodies($this->offset);
+
+        return $this->isBalanced && $this->depth === 0 && !preg_match('~[(\[{`"\'\\\\]~', $rest);
+    }
+
+    private function readUntil(int $end): void
+    {
+        while ($this->isBalanced && $this->offset < $end) {
             $needsLists = $this->frame->declarationDepth === $this->depth || ($this->depth > 0 && $this->kinds[$this->depth - 1] === self::EXPRESSION_BODY);
             if (preg_match($needsLists ? self::LISTS : self::BRACKETS, $this->source, $match, 0, $this->offset) !== 1) {
+                break;
+            }
+            if ($this->offset + strlen($match[0]) > $end) {
+                $this->offset = preg_match(self::GAP, substr($this->source, $this->offset, $end - $this->offset)) === 1 ? $end : $this->offset;
                 break;
             }
             $this->lastEnd = $this->offset;
@@ -96,10 +189,6 @@ final class Preparser
                 $this->visitSimpleParameters($match[4], $match[5]);
             }
         }
-        $rest = preg_replace('~' . self::COMMENT . '~A', '', ltrim(substr($this->source, $this->offset, 1000)));
-        $this->closeExpressionBodies($this->offset);
-
-        return $this->isBalanced && $this->depth === 0 && !preg_match('~[(\[{`"\'\\\\]~', $rest);
     }
 
     private function insertSemicolon(array $match): void
@@ -215,6 +304,7 @@ final class Preparser
                 if ($this->depth === $frame->bodyDepth) {
                     $frame->declarationDepth = $this->depth;
                     $frame->expectsDeclarator = true;
+                    $frame->isSplittable = false;
                 }
                 break;
             case 4:
@@ -245,6 +335,16 @@ final class Preparser
                 break;
             case 11:
                 $this->superclassDepths[$this->depth] = true;
+                break;
+            case 12:
+                $frame->isSplittable = $frame->isSplittable && ($this->depth !== $frame->bodyDepth || $this->isOperand($start));
+                break;
+            case 13:
+                $frame->isSplittable = false;
+                break;
+            case 14:
+                $frame->isSplittable = false;
+                $frame->names[substr($this->source, $start, 5)] = true;
         }
     }
 
@@ -253,11 +353,31 @@ final class Preparser
         if (preg_match(self::FUNCTION_HEAD, $this->source, $match, 0, $this->offset) !== 1) {
             return;
         }
+        $this->frame->isSplittable = $this->frame->isSplittable && $this->isOperand($start);
         if (isset($match[1]) && $this->depth === $this->frame->bodyDepth && in_array($this->textBefore($start, 1), ['', ';', '{', '}'], true)) {
             $this->frame->declare($match[1]);
         }
         $this->offset += strlen($match[0]);
         $this->functionStart = $this->offset;
+    }
+
+    private function isOperand(int $start): bool
+    {
+        $before = $this->textBefore($start, self::LONGEST_KEYWORD);
+
+        return preg_match('~[=(,:?&|\[!+]$|(?:^|[^\w$.])(?:return|new|typeof|void|await|yield)$~D', $before) === 1
+            || (preg_match('~(?:^|[^\w$.])async$~D', $before) === 1 && $this->isOperand(strrpos($this->source, 'async', $start - strlen($this->source))));
+    }
+
+    private function declarePattern(int $start): void
+    {
+        if (preg_match(self::PATTERN, $this->source, $match, 0, $start) !== 1) {
+            $this->frame->isSplittable = false;
+            return;
+        }
+        foreach (preg_split('~\s*+,\s*+~', trim($match[1]), -1, PREG_SPLIT_NO_EMPTY) as $property) {
+            $this->frame->declared[ltrim(substr(strrchr(':' . $property, ':'), 1))] = true;
+        }
     }
 
     private function enterParameters(int $start, bool $isArrow): void
@@ -330,9 +450,11 @@ final class Preparser
                 $this->expectsControlParen = false;
                 break;
             case '[':
+                $this->visitPattern();
                 $this->push(self::BRACKET, $this->offset - 1);
                 break;
             case '{':
+                $this->visitPattern();
                 unset($this->superclassDepths[$this->depth]);
                 $this->push(self::BRACE, $this->offset - 1);
                 break;
@@ -359,6 +481,13 @@ final class Preparser
                 break;
             case ':':
                 $this->closeExpressionBodies($this->offset - 1);
+        }
+    }
+
+    private function visitPattern(): void
+    {
+        if ($this->frame->declarationDepth === $this->depth && $this->frame->expectsDeclarator) {
+            $this->declarePattern($this->offset - 1);
         }
     }
 
@@ -438,7 +567,9 @@ final class Preparser
             $this->functions[$frame->start] = new PreparsedFunction($end, $frame->isArrow, $frame->arity, implode(' ', array_keys($free)));
         }
         $this->frame = $frame->outer;
-        $this->frame->names += $free;
+        foreach ($free as $name => $_) {
+            $this->frame->names[$name] = true;
+        }
     }
 
     private function visitTemplate(): void

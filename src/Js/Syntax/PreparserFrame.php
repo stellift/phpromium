@@ -16,6 +16,7 @@ final class PreparserFrame
     public int $declarationDepth = self::NO_DECLARATION;
     public bool $expectsDeclarator = false;
     public int $arity = 0;
+    public bool $isSplittable = true;
 
     public function __construct(
         public readonly ?PreparserFrame $outer,

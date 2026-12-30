@@ -8,9 +8,9 @@ trait ParsesModules
 {
     private ?ModuleSyntax $module = null;
 
-    public static function parseModule(string $text, ?bool $isLazy = null): FunctionLiteral
+    public static function parseModule(string|ScriptSource $text, ?bool $isLazy = null): FunctionLiteral
     {
-        $source = new ScriptSource($text, $isLazy);
+        $source = $text instanceof ScriptSource ? $text : new ScriptSource($text, $isLazy);
         $parser = new self($source);
         $function = new FunctionLiteral('', FunctionLiteral::MODULE, true);
         $function->isStrict = true;
@@ -24,7 +24,7 @@ trait ParsesModules
         $parser->resolveLocalExports();
         self::declareHostParameters($function, $function->module->parameterNames());
         $function->scope->resolveReferences(true);
-        $function->locate($source, 0, strlen($text));
+        $function->locate($source, 0, strlen($source->text));
 
         return $function;
     }

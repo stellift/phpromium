@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Phpromium\Js\Syntax;
 
+use Phpromium\Js\Bytecode\Background\PrecompiledFunctions;
+use Phpromium\Js\Bytecode\CodeObject;
+
 final class ScriptSource
 {
     public const LAZY_LENGTH = 4_000;
@@ -13,10 +16,14 @@ final class ScriptSource
     private string $storedFunctions = '';
     /** @var list<array{int,string,string}> offset, text in the parsed source and text in the script itself */
     private array $edits = [];
+    /** @var array<int,int> ends of the functions compiled elsewhere by the offset of their parameters */
+    private array $compiledElsewhere = [];
+    public ?PrecompiledFunctions $precompiled = null;
 
-    public function __construct(public private(set) string $text, ?bool $isLazy = null)
+    /** @param ?array<int,PreparsedFunction> $functions */
+    public function __construct(public private(set) string $text, ?bool $isLazy = null, ?array $functions = null)
     {
-        $this->functions = $isLazy ?? strlen($text) >= self::LAZY_LENGTH ? Preparser::scan($text) ?? [] : [];
+        $this->functions = $functions ?? ($isLazy ?? strlen($text) >= self::LAZY_LENGTH ? Preparser::scan($text) ?? [] : []);
     }
 
     /** @return array<int,PreparsedFunction> */
@@ -31,6 +38,38 @@ final class ScriptSource
         unset($this->functions[$start]);
 
         return $function;
+    }
+
+    /** @return ?array{CodeObject,string} code of the function whose parameters start there, or of the segment within that scope */
+    public function takePrecompiled(int $start, int $end, ?StaticScope $segmentScope): ?array
+    {
+        $function = $segmentScope === null ? $this->precompiled?->take($start) : $this->precompiled?->takeSegment($start, $segmentScope);
+        if ($function !== null) {
+            $this->compiledElsewhere[$start] = $end;
+        }
+
+        return $function;
+    }
+
+    private function forgetCompiledElsewhere(): void
+    {
+        $compiled = $this->compiledElsewhere;
+        $this->compiledElsewhere = [];
+        $functions = $this->functions();
+        ksort($compiled);
+        ksort($functions);
+        $end = 0;
+        $starts = array_keys($compiled);
+        $next = 0;
+        foreach (array_keys($functions) as $start) {
+            while (isset($starts[$next]) && $starts[$next] <= $start) {
+                $end = max($end, $compiled[$starts[$next++]]);
+            }
+            if ($start < $end) {
+                unset($functions[$start]);
+            }
+        }
+        $this->functions = $functions;
     }
 
     public function hasUnparsedFunctionAt(int $offset): bool
@@ -58,6 +97,10 @@ final class ScriptSource
 
     public function storedFunctions(): string
     {
+        if ($this->compiledElsewhere !== []) {
+            $this->forgetCompiledElsewhere();
+        }
+
         return $this->functions === null ? $this->storedFunctions : serialize($this->functions);
     }
 

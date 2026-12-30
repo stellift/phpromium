@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Phpromium\Js\Syntax;
 
+use Closure;
+
 final class StaticScope
 {
     public const THIS = 'this';
@@ -12,6 +14,8 @@ final class StaticScope
     public const HOME_OBJECT = '%home';
     public const WITH_OBJECT = '%with';
     private const IMPLICIT = [self::THIS => true, self::ARGUMENTS => true, self::NEW_TARGET => true, self::HOME_OBJECT => true];
+
+    private static ?StaticScope $outside = null;
 
     /** @var array<string,Variable> */
     public array $variables = [];
@@ -31,12 +35,28 @@ final class StaticScope
 
     public function __serialize(): array
     {
-        return [$this->variables, $this->references, $this->heapSize, $this->isInsideWith, $this->parent, $this->function, $this->isFunctionScope, $this->isWith];
+        return [$this->variables, $this->references, $this->heapSize, $this->isInsideWith, $this->parent === self::$outside ? null : $this->parent, $this->function, $this->isFunctionScope, $this->isWith];
     }
 
     public function __unserialize(array $data): void
     {
-        [$this->variables, $this->references, $this->heapSize, $this->isInsideWith, $this->parent, $this->function, $this->isFunctionScope, $this->isWith] = $data;
+        [$this->variables, $this->references, $this->heapSize, $this->isInsideWith, $parent, $this->function, $this->isFunctionScope, $this->isWith] = $data;
+        $this->parent = $parent ?? self::$outside;
+    }
+
+    /**
+     * @template T
+     * @param Closure(): T $move
+     * @return T
+     */
+    public static function moveWithin(?StaticScope $outside, Closure $move): mixed
+    {
+        self::$outside = $outside;
+        try {
+            return $move();
+        } finally {
+            self::$outside = null;
+        }
     }
 
     public function declare(string $name, string $kind, int $position): Variable
@@ -55,7 +75,7 @@ final class StaticScope
     public function functionScope(): StaticScope
     {
         $scope = $this;
-        while (!$scope->isFunctionScope) {
+        while (!$scope->isFunctionScope || $scope->function->isSegment) {
             $scope = $scope->parent;
         }
 

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Phpromium\Js\Syntax;
 
+use Phpromium\Js\Bytecode\CodeObject;
+
 final class FunctionLiteral
 {
     public const SCRIPT = 'script';
@@ -22,6 +24,7 @@ final class FunctionLiteral
     public array $body = [];
     public bool $isStrict = false;
     public bool $isParsed = true;
+    public bool $isSegment = false;
     public bool $returnsCompletion = false;
     public bool $isImplicitConstructor = false;
     public ?string $selfName = null;
@@ -46,12 +49,12 @@ final class FunctionLiteral
     {
         $this->isParsed && $this->arity();
 
-        return [$this->name, $this->kind, $this->isAsync, $this->isGenerator, $this->scope, $this->outerScope, $this->parameters, $this->body, $this->isStrict, $this->isParsed, $this->isImplicitConstructor, $this->selfName, $this->parameterCount, $this->parametersStart, $this->arity, $this->source, $this->start, $this->end, $this->module];
+        return [$this->name, $this->kind, $this->isAsync, $this->isGenerator, $this->scope, $this->outerScope, $this->parameters, $this->body, $this->isStrict, $this->isParsed, $this->isImplicitConstructor, $this->selfName, $this->parameterCount, $this->parametersStart, $this->arity, $this->source, $this->start, $this->end, $this->module, $this->isSegment];
     }
 
     public function __unserialize(array $data): void
     {
-        [$this->name, $this->kind, $this->isAsync, $this->isGenerator, $this->scope, $this->outerScope, $this->parameters, $this->body, $this->isStrict, $this->isParsed, $this->isImplicitConstructor, $this->selfName, $this->parameterCount, $this->parametersStart, $this->arity, $this->source, $this->start, $this->end, $this->module] = $data;
+        [$this->name, $this->kind, $this->isAsync, $this->isGenerator, $this->scope, $this->outerScope, $this->parameters, $this->body, $this->isStrict, $this->isParsed, $this->isImplicitConstructor, $this->selfName, $this->parameterCount, $this->parametersStart, $this->arity, $this->source, $this->start, $this->end, $this->module, $this->isSegment] = $data;
     }
 
     public function isArrow(): bool
@@ -98,6 +101,29 @@ final class FunctionLiteral
             Parser::parseDeferred($this, $this->source);
             $this->isParsed = true;
         }
+    }
+
+    public function length(): int
+    {
+        return $this->end - $this->start;
+    }
+
+    /** @return ?array{CodeObject,string} */
+    public function takePrecompiled(): ?array
+    {
+        return $this->isParsed ? null : $this->source?->takePrecompiled($this->parametersStart, $this->isSegment ? $this->parametersStart + 1 : $this->end, $this->isSegment ? $this->outerScope : null);
+    }
+
+    public function adopt(FunctionLiteral $compiled): void
+    {
+        [$this->isStrict, $this->isImplicitConstructor, $this->parameterCount, $this->arity] = [$compiled->isStrict, $compiled->isImplicitConstructor, $compiled->parameterCount, $compiled->arity];
+        $this->isParsed = true;
+        $this->releaseSyntax();
+    }
+
+    public function moveTo(ScriptSource $source): void
+    {
+        $this->source = $source;
     }
 
     public function arity(): int

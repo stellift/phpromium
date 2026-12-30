@@ -41,9 +41,9 @@ final class Parser
         $this->token = $this->tokens[0];
     }
 
-    public static function parseScript(string $text, ?bool $isLazy = null): FunctionLiteral
+    public static function parseScript(string|ScriptSource $text, ?bool $isLazy = null): FunctionLiteral
     {
-        $source = new ScriptSource($text, $isLazy);
+        $source = $text instanceof ScriptSource ? $text : new ScriptSource($text, $isLazy);
         $parser = new self($source);
         $script = new FunctionLiteral('', FunctionLiteral::SCRIPT);
         $script->scope = new StaticScope(null, $script, true);
@@ -57,7 +57,7 @@ final class Parser
             self::declareHostParameters($script, [ModuleSyntax::IMPORT]);
         }
         $script->scope->resolveReferences(true);
-        $script->locate($source, 0, strlen($text));
+        $script->locate($source, 0, strlen($source->text));
 
         return $script;
     }
@@ -69,7 +69,11 @@ final class Parser
         $parser->function = $function->outerScope->function;
         $parser->scope = $function->outerScope;
         $parser->deferredFunction = $function;
-        $function->isArrow() ? $parser->parseArrowRest($function, $start) : $parser->parseFunctionRest($function, $start);
+        match (true) {
+            $function->isSegment => $parser->parseSegmentRest($function, $start),
+            $function->isArrow() => $parser->parseArrowRest($function, $start),
+            default => $parser->parseFunctionRest($function, $start),
+        };
         $source->take($start);
     }
 
@@ -152,6 +156,9 @@ final class Parser
     private function declare(string $name, string $kind, int $position): void
     {
         $scope = $kind === 'var' ? $this->scope->functionScope() : $this->scope;
+        if ($scope === $this->deferredFunction?->outerScope?->functionScope() && !isset($scope->variables[$name])) {
+            $this->fail('Undeclared variable of a segment');
+        }
         $scope->declare($name, $kind, $position);
     }
 
@@ -174,6 +181,9 @@ final class Parser
         }
         if ($token->type === Token::KEYWORD && ($statement = $this->parseKeywordStatement($token->value))) {
             return $statement;
+        }
+        if ($token->type === Token::FUNCTION && $token->value->isSegment()) {
+            return $this->deferSegment();
         }
         if ($token->type === Token::NAME) {
             if ($token->value === 'let' && $this->startsLetDeclaration()) {
@@ -615,6 +625,29 @@ final class Parser
         }
 
         return $function;
+    }
+
+    private function deferSegment(): array
+    {
+        $segment = new FunctionLiteral('', FunctionLiteral::ARROW);
+        $segment->isSegment = true;
+        $scope = $this->scope->functionScope();
+        foreach ($this->token->value->variableNames() as $name) {
+            $scope->declare($name, 'var', $this->token->start);
+            $this->scope->refer($name, true);
+        }
+        $callee = self::functionNode($this->deferFunction($segment, $this->token->start));
+
+        return ['type' => 'ExpressionStatement', 'expression' => ['type' => 'CallExpression', 'callee' => $callee, 'arguments' => [], 'optional' => false]];
+    }
+
+    private function parseSegmentRest(FunctionLiteral $segment, int $start): void
+    {
+        $this->withFunction($segment, $start, function () use ($segment): void {
+            while ($this->token->type !== Token::END) {
+                $segment->body[] = $this->parseStatement();
+            }
+        });
     }
 
     private function parseParameters(FunctionLiteral $function): void
