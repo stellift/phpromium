@@ -143,16 +143,18 @@ $check('a known script is not compiled again', (static function () use ($compile
 
     return $run($script) === $expected['try blocks'];
 })());
-$leftovers = glob("$directory/phpromium/compile-*/*");
+$leftovers = glob("$compiler->directory/*");
 $check('adopted files are gone', count(array_filter($leftovers, static fn(string $path) => str_contains($path, '.outline'))) === 0);
-$check('the directory is private', (fileperms(glob("$directory/phpromium/compile-*")[0]) & 0777) === 0700);
+$check('the directory is private', (fileperms($compiler->directory) & 0777) === 0700);
+$tasks = $compiler->directory;
 (new ReflectionProperty(BackgroundCompiler::class, 'shared'))->setValue(null, null);
 unset($compiler, $settle);
 gc_collect_cycles();
-for ($wait = 0; glob("$directory/phpromium/compile-*") !== [] && $wait < 400; $wait++) {
+for ($wait = 0; is_dir($tasks) && $wait < 400; $wait++) {
     usleep(5000);
+    clearstatcache();
 }
-$check('nothing is left behind', glob("$directory/phpromium/compile-*") === []);
+$check('nothing is left behind', !is_dir($tasks));
 $remove($directory);
 echo $failures === 0 ? "background compile: ok\n" : "$failures failures\n";
 exit($failures === 0 ? 0 : 1);

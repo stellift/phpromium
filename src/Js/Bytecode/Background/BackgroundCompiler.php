@@ -6,6 +6,7 @@ namespace Phpromium\Js\Bytecode\Background;
 
 use Closure;
 use Phpromium\Js\Bytecode\Cache\CodeStore;
+use Phpromium\Js\Bytecode\Cache\TemporaryFiles;
 use Phpromium\Js\Bytecode\CodeObject;
 use Phpromium\Js\Syntax\Parser;
 
@@ -29,13 +30,12 @@ final class BackgroundCompiler
     private array $finished = [];
 
     /** @param resource $connection */
-    private function __construct(private $connection, private readonly string $directory) {}
+    private function __construct(private $connection, public readonly string $directory) {}
 
     public static function start(): void
     {
-        $cache = function_exists('pcntl_fork') ? CodeStore::userDirectory() : null;
-        $directory = $cache === null ? '' : dirname($cache) . '/compile-' . bin2hex(random_bytes(8));
-        $pair = $cache !== null && self::$shared === null && @mkdir($directory, 0700, true) ? stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0) : false;
+        $directory = function_exists('pcntl_fork') && self::$shared === null && CodeStore::userDirectory() !== null ? TemporaryFiles::createDirectory() : null;
+        $pair = $directory !== null ? stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0) : false;
         $process = $pair === false ? -1 : @pcntl_fork();
         if ($process === 0) {
             fclose($pair[0]);

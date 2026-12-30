@@ -14,6 +14,7 @@ final class BytecodeStorage
 
     public int $length = 0;
     public bool $isTemporary = false;
+    private bool $isInMemory = true;
     private int $addedCount = 0;
     private int $savedLength = 0;
     /** @var list<CodeObject> */
@@ -42,14 +43,25 @@ final class BytecodeStorage
 
     public function append(string $bytecode): StoredBytecode
     {
-        $this->added ??= fopen('php://temp/maxmemory:' . self::MAX_BYTES_IN_MEMORY, 'w+b');
+        $this->added ??= fopen('php://memory', 'w+b');
         fseek($this->added, 0, SEEK_END);
         fwrite($this->added, $bytecode);
         $stored = new StoredBytecode($this, $this->length, strlen($bytecode));
         $this->length += strlen($bytecode);
         $this->addedCount++;
+        $this->isInMemory && $this->length - $this->savedLength > self::MAX_BYTES_IN_MEMORY && $this->moveToFile();
 
         return $stored;
+    }
+
+    private function moveToFile(): void
+    {
+        $file = TemporaryFiles::open();
+        rewind($this->added);
+        stream_copy_to_stream($this->added, $file);
+        fclose($this->added);
+        $this->added = $file;
+        $this->isInMemory = false;
     }
 
     public function read(int $offset, int $length): string
