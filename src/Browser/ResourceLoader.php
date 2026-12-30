@@ -60,16 +60,22 @@ final class ResourceLoader
 
     public function prefetch(string $baseUrl, string $markup): void
     {
-        preg_match_all('~<(?:script\b[^>]*?\ssrc|link\b(?=[^>]*?\srel\s*=\s*["\']?stylesheet\b)[^>]*?\shref)\s*=\s*(?:"([^"]+)"|\'([^\']+)\'|([^\s>"\']+))~i', $markup, $matches, PREG_SET_ORDER | PREG_UNMATCHED_AS_NULL);
+        preg_match_all('~<(?:script\b[^>]*?\ssrc|link\b(?=[^>]*?\srel\s*=\s*["\']?(?:stylesheet|preload|modulepreload)\b)[^>]*?\shref)\s*=\s*(?:"([^"]+)"|\'([^\']+)\'|([^\s>"\']+))[^>]*~i', $markup, $matches, PREG_SET_ORDER | PREG_UNMATCHED_AS_NULL);
         foreach ($matches as $match) {
-            $isModule = preg_match('~\stype\s*=\s*["\']?module\b~i', $match[0]) === 1;
-            $kind = match (true) {
-                stripos($match[0], '<script') !== 0 => null,
-                $isModule => ScriptCompilation::MODULE,
-                default => ScriptCompilation::SCRIPT,
-            };
+            $kind = self::scriptKind($match[0]);
             $transfer = $this->start($baseUrl, html_entity_decode($match[1] ?? $match[2] ?? $match[3]), scriptKind: $kind);
             $kind === null || $transfer->whenDone(static fn(Transfer $transfer) => ScriptCompilation::start($transfer, $kind));
         }
+    }
+
+    private static function scriptKind(string $tag): ?string
+    {
+        $isScript = stripos($tag, '<script') === 0;
+
+        return match (true) {
+            preg_match($isScript ? '~\stype\s*=\s*["\']?module\b~i' : '~\srel\s*=\s*["\']?modulepreload\b~i', $tag) === 1 => ScriptCompilation::MODULE,
+            $isScript, preg_match('~\sas\s*=\s*["\']?script\b~i', $tag) === 1 => ScriptCompilation::SCRIPT,
+            default => null,
+        };
     }
 }

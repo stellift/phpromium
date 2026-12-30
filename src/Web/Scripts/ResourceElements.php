@@ -92,10 +92,21 @@ final class ResourceElements
             unset($this->transfers[$node]);
             return;
         }
-        $transfer = $this->host->fetchResource($reference, $node->tag);
+        $kind = $node->tag === 'link' ? self::scriptKind($node) : null;
+        $transfer = $this->host->fetchResource($reference, $node->tag, $kind);
+        $kind === null || $transfer->whenDone(static fn(Transfer $transfer) => ScriptCompilation::start($transfer, $kind));
         $this->transfers[$node] = $transfer;
         $this->pending++;
         $transfer->whenDone(fn() => $this->host->tasks->schedule(fn() => $this->finish($node, $transfer, $affectsLayout), 0));
+    }
+
+    private static function scriptKind(Node $link): ?string
+    {
+        return match (true) {
+            preg_match('~\bmodulepreload\b~i', $link->attribute('rel') ?? '') === 1 => ScriptCompilation::MODULE,
+            strtolower($link->attribute('as') ?? '') === 'script' => ScriptCompilation::SCRIPT,
+            default => null,
+        };
     }
 
     private function finish(Node $node, Transfer $transfer, bool $affectsLayout): void
