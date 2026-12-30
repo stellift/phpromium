@@ -293,6 +293,7 @@ final class Preparser
         $start = $this->offset - strlen($parameters) - strlen($tail) - 2;
         $start = strrpos($this->source, '(', $start - strlen($this->source));
         $isArrow = $tail[0] === '=';
+        $this->expectsControlParen = $this->expectsControlParen && trim($parameters) !== '';
         $isAttached = $isArrow || !isset($this->superclassDepths[$this->depth]) && ($start === $this->functionStart || !$this->hasNewlineBetween(')', $this->offset));
         if ($this->expectsControlParen || !$isAttached) {
             $this->offset = $start + 1;
